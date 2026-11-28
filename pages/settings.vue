@@ -358,11 +358,10 @@
                 v-model="formShop.shop_printer_ip"
                 class="settings-field"
                 prepend-inner-icon="mdi-ip-network-outline"
-                label="Adresse IP de l'imprimante"
+                label="Adresse IP de SmartPrint principal"
                 type="text"
                 :disabled="!formShop.smart_print_app"
-                :rules="[(v) => !!v || 'Adresse IP requise']"
-                placeholder="Insérez l'adresse IP de l'imprimante"
+                :rules="[(v) => !formShop.smart_print_app || !!v || 'Adresse IP requise']"
                 required
                 dense
                 outlined
@@ -374,9 +373,32 @@
                 color="success"
               ></v-switch>
             </div>
+            <v-select
+              v-model="formShop.kitchen_printer_mode"
+              :items="kitchenPrinterModes"
+              label="Destination des tickets cuisine"
+              dense
+              outlined
+            ></v-select>
+            <v-text-field
+              v-if="formShop.kitchen_printer_mode === 'smartprint'"
+              v-model.trim="formShop.kitchen_printer_ip"
+              prepend-inner-icon="mdi-ip-network-outline"
+              label="Adresse IP du PC SmartPrint cuisine"
+              placeholder="192.168.1.20"
+              hint="Un seul PC garde SmartPrint actif. Les caisses du même réseau lui envoient les tickets cuisine."
+              :rules="[(value) => isKitchenPrinterIp(value) || 'Saisissez une adresse IPv4 locale.']"
+              persistent-hint
+              dense
+              outlined
+            ></v-text-field>
+            <div v-if="formShop.kitchen_printer_mode === 'cloud'" class="text-caption mb-3">
+              Dans Server Direct Print sur l’imprimante Epson, activez l’encodage URL et renseignez ces valeurs.
+              <div>URL <code>{{ staticURL }}/baseurl/api/v1/pullprintingjob?mode=epson-kitchen</code></div>
+              <div>ID <code>{{ kitchenPrinterShopId }}</code></div>
+            </div>
             <v-switch
               v-model="formShop.auto_print_order_tickets"
-              :disabled="!formShop.smart_print_app"
               class="mt-0"
               label="Imprimer automatiquement les tickets de commande validés"
               color="success"
@@ -628,7 +650,7 @@
         </div>
         <div class="settings-actionbar__actions">
           <v-btn
-            :disabled="!isValue || !isDirty"
+            :disabled="!isValue || !isDirty || !hasValidKitchenPrinter"
             :loading="loadingBtn"
             class="text-none"
             type="submit"
@@ -669,6 +691,7 @@ import {
 } from '@/helpers/discount'
 import { SHOP_THEME_PRESETS, normalizeShopTheme } from '@/helpers/shopThemes'
 const { normalizeShopHours } = require('@/helpers/shopHours')
+const { isKitchenPrinterIp } = require('@/helpers/orderTicket')
 export default {
   components: {
     Loading,
@@ -708,6 +731,11 @@ export default {
     AllPaymentsMethods: ['Chèque', 'Espèces ', 'Tickets Restaurants'],
     shopImg: null,
     imageUrl: null,
+    kitchenPrinterModes: [
+      { text: 'Réglage principal', value: 'default' },
+      { text: 'SmartPrint partagé sur le réseau', value: 'smartprint' },
+      { text: 'Epson Server Direct Print (cloud)', value: 'cloud' },
+    ],
     formShop: {
       shop_name: '',
       shop_description: '',
@@ -731,6 +759,8 @@ export default {
       shop_profile_image: '',
       shop_printer_ip: '',
       smart_print_app: '',
+      kitchen_printer_mode: 'default',
+      kitchen_printer_ip: '',
       auto_print_order_tickets: false,
       activate_tva: false,
       qr_payment_mode: 'stripe_before_order',
@@ -809,6 +839,13 @@ export default {
     },
     smart_print_app() {
       return this.$store.get('shop/smart_print_app')
+    },
+    hasValidKitchenPrinter() {
+      return this.formShop.kitchen_printer_mode !== 'smartprint' ||
+        isKitchenPrinterIp(this.formShop.kitchen_printer_ip)
+    },
+    kitchenPrinterShopId() {
+      return this.$store.get('users/user')?.shopid
     },
     auto_print_order_tickets() {
       return this.$store.get('shop/auto_print_order_tickets')
@@ -986,6 +1023,8 @@ export default {
         this.formShop.receipt_review_qr_label = this.receipt_review_qr_label
         this.formShop.cash_register_number = this.cash_register_number
         this.formShop.smart_print_app = this.smart_print_app
+        this.formShop.kitchen_printer_mode = this.$store.get('shop/kitchen_printer_mode')
+        this.formShop.kitchen_printer_ip = this.$store.get('shop/kitchen_printer_ip')
         this.formShop.auto_print_order_tickets =
           this.auto_print_order_tickets
         this.formShop.activate_tva = this.activate_tva
@@ -1008,6 +1047,7 @@ export default {
       })
   },
   methods: {
+    isKitchenPrinterIp,
     async copyPublicUrl(type) {
       const url =
         type === 'click-and-collect'
@@ -1064,7 +1104,7 @@ export default {
       }
     },
     async submitShopEdit() {
-      if (this.isValue) {
+      if (this.isValue && this.hasValidKitchenPrinter) {
         this.loadingBtn = true
         this.formShop.shop_hours = normalizeShopHours(this.formShop.shop_hours)
         this.formShop.shop_payment_methods = normalizePaymentMethods(

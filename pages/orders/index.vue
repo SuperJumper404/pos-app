@@ -555,7 +555,7 @@ export default {
     this.loadPage = true
     Promise.all([
       this.$store.dispatch('orders/getAllOrder'),
-      this.$store.dispatch('shop/getShopInfo'),
+      this.$store.dispatch('shop/getCurrentShopInfo'),
     ]).finally(() => {
       this.loadPage = false
       this.$nextTick(this.applyFit)
@@ -655,20 +655,14 @@ export default {
           shopInfo: this.shopInfo,
         })
 
-        if (this.shopInfo.smart_print_app) {
-          sendOrderTicket({
-            payload,
-            smartPrint: true,
-            printerIp: this.shopInfo.shop_printer_ip,
-            dispatch: this.$store.dispatch,
-          })
-        } else {
-          sendOrderTicket({
-            payload,
-            smartPrint: false,
-            dispatch: this.$store.dispatch,
-          })
-        }
+        sendOrderTicket({
+          payload,
+          smartPrint: this.shopInfo.smart_print_app,
+          printerIp: this.shopInfo.shop_printer_ip,
+          kitchenPrinterMode: this.$store.get('shop/kitchen_printer_mode'),
+          kitchenPrinterIp: this.$store.get('shop/kitchen_printer_ip'),
+          dispatch: this.$store.dispatch,
+        })
       } catch (error) {
         this.$store.dispatch('notifications/error', {
           message: error.message || "L'impression a échoué.",

@@ -28,6 +28,8 @@ export const state = () => ({
   shop_status: '',
   shop_printer_ip: '',
   smart_print_app: '',
+  kitchen_printer_mode: 'default',
+  kitchen_printer_ip: '',
   auto_print_order_tickets: false,
   activate_tva: false,
   kitchen_closed: false,
@@ -51,8 +53,11 @@ export const actions = {
       return dispatch('getShopInfo')
     }
 
-    if (sessionSubject === 'service_point' && shopId) {
-      return dispatch('getShopInfoClickAndCollect', shopId)
+    if (shopId && (sessionSubject === 'service_point' || [1, 4, 5].includes(access))) {
+      return dispatch('getShopInfoClickAndCollect', {
+        shopId,
+        token: localStorage.getItem('token'),
+      })
     }
 
     return dispatch('getShopInfo')
@@ -106,6 +111,13 @@ export const actions = {
         dispatch('set/shop_printer_ip', response.data.data[0].shop_printer_ip)
         dispatch('set/smart_print_app', response.data.data[0].smart_print_app)
         dispatch(
+          'set/kitchen_printer_mode',
+          response.data.data[0].kitchen_printer_mode || 'default'
+        )
+        dispatch(
+          'set/kitchen_printer_ip', response.data.data[0].kitchen_printer_ip || ''
+        )
+        dispatch(
           'set/auto_print_order_tickets',
           isEnabled(response.data.data[0].auto_print_order_tickets)
         )
@@ -158,8 +170,11 @@ export const actions = {
       })
   },
   getShopInfoClickAndCollect({ dispatch }, params) {
+    const { shopId, token } = typeof params === 'object' ? params : { shopId: params }
     return this.$axios
-      .get(`/baseurl/api/v1/shopInfo/click-and-collect/${params}`)
+      .get(`/baseurl/api/v1/shopInfo/click-and-collect/${shopId}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
       .then((response) => {
         console.log('Shop Info received CLick and Collect', response)
         // dispatch('set/insertId', response.data.data.insertId)
@@ -190,6 +205,13 @@ export const actions = {
         dispatch('set/shop_description', response.data.data.shop_description)
         dispatch('set/shop_printer_ip', response.data.data.shop_printer_ip)
         dispatch('set/smart_print_app', response.data.data.smart_print_app)
+        dispatch(
+          'set/kitchen_printer_mode',
+          response.data.data.kitchen_printer_mode || 'default'
+        )
+        dispatch(
+          'set/kitchen_printer_ip', response.data.data.kitchen_printer_ip || ''
+        )
         dispatch('set/activate_tva', response.data.data.activate_tva)
         console.log('Open Hours', JSON.parse(response.data.data.hours))
         dispatch('set/shop_hours', JSON.parse(response.data.data.hours))

@@ -397,6 +397,14 @@ export default {
             return {
               ...step,
               ...(keepChoiceOrder ? { keep_choice_order: true } : {}),
+              ...(previous && {
+                ...(previous.minimum_choices === step.minimum_choices
+                  ? { keep_minimum_choices: true }
+                  : { expected_minimum_choices: previous.minimum_choices }),
+                ...(previous.maximum_choices === step.maximum_choices
+                  ? { keep_maximum_choices: true }
+                  : { expected_maximum_choices: previous.maximum_choices }),
+              }),
               choices: step.choices.map((choice) =>
                 originalPrices.get(choice.step_choice_id) === choice.extra_price
                   ? { ...choice, keep_extra_price: true }
@@ -412,10 +420,13 @@ export default {
       }
       this.loadingBtn = false
       if (!configurationSaved) {
-        this.configurationError = PARTIAL_SAVE_MESSAGE
+        const reason = this.$store.get?.('products/message')
+        this.configurationError = reason
+          ? `${PARTIAL_SAVE_MESSAGE} ${reason}`
+          : PARTIAL_SAVE_MESSAGE
         this.stsMsg = true
-        this.$store.dispatch('products/set/message', PARTIAL_SAVE_MESSAGE)
-        this.$store.dispatch('notifications/error', PARTIAL_SAVE_MESSAGE)
+        this.$store.dispatch('products/set/message', this.configurationError)
+        this.$store.dispatch('notifications/error', this.configurationError)
         return
       }
 

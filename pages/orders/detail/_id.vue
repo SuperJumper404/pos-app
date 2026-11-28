@@ -1006,7 +1006,10 @@ export default {
       this.loadOrderDetail(id)
     },
   },
-  mounted() {
+  async mounted() {
+    if (this.canUseStaffOrderActions) {
+      await this.$store.dispatch('shop/getCurrentShopInfo')
+    }
     this.loadOrderDetail(this.id)
   },
   methods: {
@@ -1472,6 +1475,8 @@ export default {
           }),
           smartPrint: this.shopInfo.smart_print_app,
           printerIp: this.shopInfo.shop_printer_ip,
+          kitchenPrinterMode: this.$store.get('shop/kitchen_printer_mode'),
+          kitchenPrinterIp: this.$store.get('shop/kitchen_printer_ip'),
           dispatch: this.$store.dispatch,
         })
       } catch (error) {
