@@ -1,0 +1,70 @@
+name: Deploy Backend to Production
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy-compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Package source
+        run: git archive --format=tar.gz --output=backend-source.tar.gz HEAD
+
+      - name: Transfer source to Google VM
+        uses: appleboy/scp-action@v1
+        with:
+          host: 34.61.179.207
+          username: ns_ayness
+          password: roottoorroot
+          port: 22
+          source: backend-source.tar.gz
+          target: /home/ns_ayness/smarteat/
+          overwrite: true
+
+      - name: Deploy with Docker Compose
+        uses: appleboy/ssh-action@v1
+        with:
+          host: 34.61.179.207
+          username: ns_ayness
+          password: roottoorroot
+          port: 22
+          command_timeout: 30m
+          script: |
+            set -eu
+            cd /home/ns_ayness/smarteat/backend
+            test -f .env.production
+            if grep -q 'encrypted:' .env.production; then
+              echo 'Decrypt .env.production on the VM before deploying'
+              exit 1
+            fi
+            sudo -n docker info >/dev/null
+            id=$(sudo -n docker ps -q --filter label=com.docker.compose.service=app --filter publish=5005)
+            test "$(echo "$id" | wc -w)" -eq 1
+            label() { sudo -n docker inspect -f "{{ index .Config.Labels \"com.docker.compose.$1\" }}" "$id"; }
+            test "$(label project.working_dir)" = "$PWD"
+            project=$(label project)
+            files=$(label project.config_files)
+            test -n "$files"
+            set -- -p "$project" --env-file .env.production
+            IFS=,
+            for file in $files; do test -f "$file"; set -- "$@" -f "$file"; done
+            unset IFS
+            sudo -n tar -xzf ../backend-source.tar.gz --exclude='.env*' --exclude='*/.env*' --exclude='compose.vps.yml' --exclude='public' --exclude='uploads'
+            sudo -n env APP_ENV=production ENV_FILE=.env.production docker compose "$@" up -d --no-deps --force-recreate app
+            for attempt in $(seq 1 180); do
+              if curl -fsS --max-time 5 http://127.0.0.1:5005/baseurl/api/v1/testapi | grep -q '"success":true'; then exit 0; fi
+              sleep 5
+            done
+            exit 1

@@ -14,81 +14,87 @@ on:
         options:
           - compose
           - pm2
+      operation:
+        description: Vérification seule ou déploiement
+        type: choice
+        default: deploy
+        options:
+          - deploy
+          - preflight
 
 jobs:
   deploy-compose:
     if: ${{ github.event_name == 'push' || inputs.mode == 'compose' }}
     runs-on: smarteat-runner
+    timeout-minutes: 30
 
     steps:
       - name: Deploy on server with Docker Compose
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          OPERATION: ${{ inputs.operation || 'deploy' }}
+          DEPLOY_SHA: ${{ github.ref_name == 'staging' && github.sha || '' }}
         with:
           host: 192.168.1.99
           username: vscodeserver
           password: roottoorroot
           port: 22
-          script_stop: false
+          command_timeout: 25m
+          envs: OPERATION,DEPLOY_SHA
           script: |
-            set -e
-
-            APP_DIR=/home/vscodeserver/smarteat/frontend
-            BRANCH=staging
-            REPO_URL=https://github.com/SuperJumper404/pos-app.git
-            COMPOSE_FILE=compose.yml
-
+            bash -se <<'DEPLOY'
+            set -euo pipefail
             umask 077
-            BACKUP_DIR=/home/vscodeserver/smarteat-backups/frontend-$(date -u +%Y%m%d-%H%M%S)-$$
-            mkdir -p "$BACKUP_DIR"
-            test "$APP_DIR" = /home/vscodeserver/smarteat/frontend
-            if [ -d "$APP_DIR" ]; then
-              git -C "$APP_DIR" rev-parse HEAD > "$BACKUP_DIR/previous.sha"
-              if [ -f "$APP_DIR/.env.staging" ]; then cp "$APP_DIR/.env.staging" "$BACKUP_DIR/runtime.env.staging"; fi
-              tar -czf "$BACKUP_DIR/source.tar.gz" --exclude=node_modules --exclude=.git --exclude=.nuxt -C "$APP_DIR" .
-            fi
-            echo "STAGING_BACKUP_PATH=$BACKUP_DIR"
 
-            rm -rf "$APP_DIR"
-            git clone --branch "$BRANCH" "$REPO_URL" "$APP_DIR"
+            # Paramètres de l’environnement et du projet Docker Compose.
+            APP_DIR="/home/vscodeserver/smarteat/frontend"
+            BRANCH=staging
+            export ENV=staging
+            ENV_FILE=".env.$ENV"
+            compose() { docker compose -p frontend --env-file "$ENV_FILE" -f compose.yml "$@"; }
 
+            # Empêche deux déploiements simultanés du frontend sur ce serveur.
+            exec 9>"$HOME/.deploy-frontend.lock"
+            flock -w 60 9
             cd "$APP_DIR"
+            if [[ "$OPERATION" == preflight ]]; then
+              compose config --quiet
+              compose ps
+              curl -fsS --max-time 10 http://127.0.0.1:3000/clients/ -o /dev/null
+              exit 0
+            fi
+            test "$OPERATION" = deploy
 
-            PUBLIC_ENV_SOURCE=.env.staging
-            if [ -s "$BACKUP_DIR/runtime.env.staging" ]; then PUBLIC_ENV_SOURCE="$BACKUP_DIR/runtime.env.staging"; fi
-            SUPABASE_URL="$(grep -m1 '^SUPABASE_URL=' "$PUBLIC_ENV_SOURCE" | cut -d= -f2-)"
-            SUPABASE_ANON_KEY="$(grep -m1 '^SUPABASE_ANON_KEY=' "$PUBLIC_ENV_SOURCE" | cut -d= -f2-)"
-            SUPABASE_BUCKET="$(grep -m1 '^SUPABASE_BUCKET=' "$PUBLIC_ENV_SOURCE" | cut -d= -f2-)"
+            # Prépare la version et utilise le fichier .env versionné de cette cible.
+            mkdir -p "$HOME/smarteat-backups"
+            BACKUP_DIR=$(mktemp -d "$HOME/smarteat-backups/frontend.XXXXXX")
+            git clone --branch "$BRANCH" https://github.com/SuperJumper404/pos-app.git "$BACKUP_DIR/new-source"
+            cd "$BACKUP_DIR/new-source"
+            if [[ -n "$DEPLOY_SHA" ]]; then
+              git merge-base --is-ancestor "$DEPLOY_SHA" HEAD
+              git checkout -B "$BRANCH" "$DEPLOY_SHA"
+            fi
+            test -s "$ENV_FILE"
+            compose config --quiet
 
-            cat > .env.staging <<EOF
-            ENV=staging
-            NODE_ENV=staging
-            APP_PORT=3000
-            PORT=3000
-            HOST=0.0.0.0
-            CONTAINER_NAME=frontend_smart_eat_staging
-            SUPABASE_URL=${SUPABASE_URL}
-            SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
-            SUPABASE_BUCKET=${SUPABASE_BUCKET}
-            EOF
+            # Garde la version précédente pour restaurer le dossier si le remplacement échoue.
+            cd "$HOME"
+            mv -T "$APP_DIR" "$BACKUP_DIR/previous-source"
+            if ! mv -T "$BACKUP_DIR/new-source" "$APP_DIR"; then
+              mv -T "$BACKUP_DIR/previous-source" "$APP_DIR"
+              exit 1
+            fi
 
+            # Reconstruit le frontend et attend que le serveur HTTP réponde.
+            cd "$APP_DIR"
+            compose up -d --no-deps --force-recreate pos-app
+            curl -fsS --max-time 5 --retry 120 --retry-max-time 360 --retry-all-errors --retry-delay 3 http://127.0.0.1:3000/clients/ -o /dev/null
+            echo "Frontend déployé au commit $(git rev-parse HEAD)"
+            DEPLOY
 
-            set -a
-            . ./.env.staging
-            set +a
-
-            docker compose --env-file .env.staging -f "$COMPOSE_FILE" up -d --force-recreate
-
-            docker compose --env-file .env.staging -f "$COMPOSE_FILE" ps
-            ready=0
-            for attempt in $(seq 1 120); do
-              if curl --silent --fail --max-time 3 http://127.0.0.1:3000/clients/ -o /dev/null; then ready=1; break; fi
-              sleep 3
-            done
-            test "$ready" = 1
-            echo "STAGING_FRONTEND_COMMIT=$(git rev-parse HEAD)"
 
   deploy-pm2:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'pm2' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'pm2' && inputs.operation != 'preflight' }}
     runs-on: smarteat-runner
 
     steps:

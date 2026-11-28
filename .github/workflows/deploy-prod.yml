@@ -16,7 +16,7 @@ on:
           - pm2
 
       operation:
-        description: "V�rification seule ou d�ploiement"
+        description: "V�rification seule ou d�ploiement"
         required: false
         default: deploy
         type: choice
@@ -28,100 +28,72 @@ jobs:
   deploy-compose:
     if: ${{ github.event_name == 'push' || inputs.mode == 'compose' }}
     runs-on: smarteat-runner
+    timeout-minutes: 30
 
     steps:
       - name: Deploy on server with Docker Compose
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          OPERATION: ${{ inputs.operation || 'deploy' }}
+          DEPLOY_SHA: ${{ github.ref_name == 'master' && github.sha || '' }}
         with:
           host: 192.168.1.140
           username: smarteatprod
           password: root
           port: 22
-          script_stop: false
+          command_timeout: 25m
+          envs: OPERATION,DEPLOY_SHA
           script: |
-            set -e
+            bash -se <<'DEPLOY'
+            set -euo pipefail
+            umask 077
 
-            APP_DIR=/home/smarteatprod/smarteat/frontend
+            # Paramètres de l’environnement et du projet Docker Compose.
+            APP_DIR="/home/smarteatprod/smarteat/frontend"
             BRANCH=master
-            REPO_URL=https://github.com/SuperJumper404/pos-app.git
-            COMPOSE_FILE=compose.yml
+            export ENV=production
+            ENV_FILE=".env.$ENV"
+            compose() { docker compose -p frontend --env-file "$ENV_FILE" -f compose.yml "$@"; }
 
-            OPERATION='${{ inputs.operation || 'deploy' }}'
-            if [ "$OPERATION" = preflight ]; then
-              echo 'Production Docker inventory'
-              docker ps --format '{{.Names}} | {{.Image}} | {{.Status}} | {{.Ports}}'
-              for project in backend frontend; do
-                project_dir=/home/smarteatprod/smarteat/$project
-                if [ -d "$project_dir/.git" ]; then
-                  echo "$project commit: $(git -C "$project_dir" rev-parse HEAD)"
-                  git -C "$project_dir" status --short
-                fi
-              done
-              df -h /home/smarteatprod/smarteat
-              for source_file in /home/smarteatprod/smarteat/backend/src/routers/r_users.js /home/smarteatprod/smarteat/backend/src/helpers/platformSupport.js /home/smarteatprod/smarteat/frontend/static/backoffice-access.html; do
-                if [ -f "$source_file" ]; then sha256sum "$source_file"; fi
-              done
-              for wallet in /home/smarteatprod/.smarteat/apple-wallet/production/compose-wallet.sh /home/smarteatprod/.smarteat/apple-wallet/prod/compose-wallet.sh; do
-                if [ -x "$wallet" ]; then echo "Wallet Compose wrapper: $wallet"; fi
-              done
-              if docker ps --format '{{.Names}}' | grep -qx express_pos_app_production; then
-                docker exec express_pos_app_production node -e 'const mysql=require("mysql2/promise");(async()=>{const c=await mysql.createConnection(process.env.DATABASE_URL);const [v]=await c.query("SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 4");const [t]=await c.query("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN (?,?,?)",["customers","loyalty_members","customer_directory_contacts"]);console.log(JSON.stringify({schemaVersions:v.map(r=>r.version),featureTables:t.map(r=>r.table_name||r.TABLE_NAME)}));await c.end()})().catch(e=>{console.error("Production database preflight:",e.code||"unavailable");process.exitCode=1})'
-                docker inspect express_pos_app_production --format '{{range .Mounts}}{{.Type}} {{.Source}} -> {{.Destination}}{{println}}{{end}}'
-              else
-                echo 'Production app container not present under the expected name.'
-              fi
+            # Empêche deux déploiements simultanés du frontend sur ce serveur.
+            exec 9>"$HOME/.deploy-frontend.lock"
+            flock -w 60 9
+            cd "$APP_DIR"
+            if [[ "$OPERATION" == preflight ]]; then
+              compose config --quiet
+              compose ps
+              curl -fsS --max-time 10 http://127.0.0.1:3000/clients/ -o /dev/null
               exit 0
             fi
+            test "$OPERATION" = deploy
 
-
-            umask 077
-            BACKUP_DIR=/home/smarteatprod/smarteat-backups/frontend-$(date -u +%Y%m%d-%H%M%S)-$$
-            mkdir -p "$BACKUP_DIR"
-            test "$APP_DIR" = /home/smarteatprod/smarteat/frontend
-            if [ -d "$APP_DIR" ]; then
-              git -C "$APP_DIR" rev-parse HEAD > "$BACKUP_DIR/previous.sha"
-              if [ -f "$APP_DIR/.env.production" ]; then cp "$APP_DIR/.env.production" "$BACKUP_DIR/runtime.env.production"; fi
-              tar -czf "$BACKUP_DIR/source.tar.gz" --exclude=node_modules --exclude=.git --exclude=.nuxt -C "$APP_DIR" .
+            # Prépare la version et utilise le fichier .env versionné de cette cible.
+            mkdir -p "$HOME/smarteat-backups"
+            BACKUP_DIR=$(mktemp -d "$HOME/smarteat-backups/frontend.XXXXXX")
+            git clone --branch "$BRANCH" https://github.com/SuperJumper404/pos-app.git "$BACKUP_DIR/new-source"
+            cd "$BACKUP_DIR/new-source"
+            if [[ -n "$DEPLOY_SHA" ]]; then
+              git merge-base --is-ancestor "$DEPLOY_SHA" HEAD
+              git checkout -B "$BRANCH" "$DEPLOY_SHA"
             fi
-            echo "PRODUCTION_BACKUP_PATH=$BACKUP_DIR"
+            test -s "$ENV_FILE"
+            compose config --quiet
 
-            rm -rf "$APP_DIR"
-            git clone --branch "$BRANCH" "$REPO_URL" "$APP_DIR"
+            # Garde la version précédente pour restaurer le dossier si le remplacement échoue.
+            cd "$HOME"
+            mv -T "$APP_DIR" "$BACKUP_DIR/previous-source"
+            if ! mv -T "$BACKUP_DIR/new-source" "$APP_DIR"; then
+              mv -T "$BACKUP_DIR/previous-source" "$APP_DIR"
+              exit 1
+            fi
 
+            # Reconstruit le frontend et attend que le serveur HTTP réponde.
             cd "$APP_DIR"
+            compose up -d --no-deps --force-recreate pos-app
+            curl -fsS --max-time 5 --retry 120 --retry-max-time 360 --retry-all-errors --retry-delay 3 http://127.0.0.1:3000/clients/ -o /dev/null
+            echo "Frontend déployé au commit $(git rev-parse HEAD)"
+            DEPLOY
 
-            PUBLIC_ENV_SOURCE=.env.production
-            if [ -s "$BACKUP_DIR/runtime.env.production" ]; then PUBLIC_ENV_SOURCE="$BACKUP_DIR/runtime.env.production"; fi
-            SUPABASE_URL="$(grep -m1 '^SUPABASE_URL=' "$PUBLIC_ENV_SOURCE" | cut -d= -f2-)"
-            SUPABASE_ANON_KEY="$(grep -m1 '^SUPABASE_ANON_KEY=' "$PUBLIC_ENV_SOURCE" | cut -d= -f2-)"
-            SUPABASE_BUCKET="$(grep -m1 '^SUPABASE_BUCKET=' "$PUBLIC_ENV_SOURCE" | cut -d= -f2-)"
-
-            cat > .env.production <<EOF
-            ENV=production
-            NODE_ENV=production
-            APP_PORT=3000
-            PORT=3000
-            HOST=0.0.0.0
-            CONTAINER_NAME=frontend_smart_eat_production
-            SUPABASE_URL=${SUPABASE_URL}
-            SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
-            SUPABASE_BUCKET=${SUPABASE_BUCKET}
-            EOF
-
-
-            set -a
-            . ./.env.production
-            set +a
-
-            docker compose --env-file .env.production -f "$COMPOSE_FILE" up -d --force-recreate
-            docker compose --env-file .env.production -f "$COMPOSE_FILE" ps
-            ready=0
-            for attempt in $(seq 1 120); do
-              if curl --silent --fail --max-time 3 http://127.0.0.1:3000/clients/ -o /dev/null; then ready=1; break; fi
-              sleep 3
-            done
-            test "$ready" = 1
-            echo "PRODUCTION_FRONTEND_COMMIT=$(git rev-parse HEAD)"
 
   deploy-pm2:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'pm2' && inputs.operation != 'preflight' }}
