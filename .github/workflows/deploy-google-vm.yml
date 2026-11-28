@@ -1,4 +1,4 @@
-name: Deploy frontend to Google VM
+name: Deploy Frontend to Google VM
 
 on:
   workflow_dispatch:
@@ -22,58 +22,69 @@ concurrency:
 jobs:
   production:
     if: github.ref == 'refs/heads/master'
-    runs-on: ubuntu-latest
+    runs-on: smarteat-runner
     timeout-minutes: 30
     steps:
-      - name: Verify SSH identity and run Docker Compose
-        shell: bash
+      - name: Deploy on server with Docker Compose
+        uses: appleboy/ssh-action@v1.0.3
         env:
-          SSHPASS: ${{ secrets.GOOGLE_VM_PASSWORD }}
-          VM_KNOWN_HOSTS: ${{ secrets.GOOGLE_VM_KNOWN_HOSTS }}
           OPERATION: ${{ inputs.operation }}
-        run: |
-          set -euo pipefail
-          : "${SSHPASS:?Missing GOOGLE_VM_PASSWORD}" "${VM_KNOWN_HOSTS:?Missing GOOGLE_VM_KNOWN_HOSTS}"
-          if ! command -v sshpass >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y sshpass; fi
-          umask 077
-          mkdir -p ~/.ssh
-          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          sshpass -e ssh -o StrictHostKeyChecking=yes -o PreferredAuthentications=password \
-            -p 22 ns_ayness@34.61.179.207 \
-            bash -se -- "$OPERATION" "$GITHUB_SHA" <<'REMOTE'
-          set -euo pipefail
-          cd "$HOME/smarteat/frontend"
-          exec 9>"$HOME/.google-deploy-frontend.lock"
-          flock -w 60 9
-          test "$(git remote get-url origin)" = "https://github.com/SuperJumper404/pos-app.git"
-          test "$(git symbolic-ref --short HEAD)" = master
-          test -s .env.production
-          export ENV=production
-          compose=(docker compose -p frontend --env-file .env.production -f compose.yml)
-          "${compose[@]}" config --quiet
-          "${compose[@]}" ps
-          if [[ "$1" == preflight ]]; then
-            curl -fsS --max-time 10 http://127.0.0.1:3000/clients/ -o /dev/null
-            exit 0
-          fi
-          git fetch origin master
-          git merge-base --is-ancestor "$2" FETCH_HEAD
-          git merge-base --is-ancestor HEAD "$2"
-          # Refuse a source update that would replace the VM's production configuration.
-          git diff --quiet HEAD "$2" -- .env.production || {
-            echo "Production configuration changed upstream; reconcile it on the VM first." >&2
-            exit 1
-          }
-          git merge --ff-only "$2"
-          "${compose[@]}" config --quiet
-          "${compose[@]}" up -d --no-deps --force-recreate pos-app
-          for attempt in $(seq 1 180); do
-            if curl -fsS --max-time 4 http://127.0.0.1:3000/clients/ -o /dev/null; then
-              printf 'Healthy at commit %s\n' "$(git rev-parse HEAD)"
+          DEPLOY_SHA: ${{ github.sha }}
+        with:
+          host: 34.61.179.207
+          username: ns_ayness
+          password: ${{ secrets.GOOGLE_VM_PASSWORD }}
+          port: 22
+          fingerprint: SHA256:ZmotlkmXzO36LvM2XtOKb4Yiu0BBh18BMSWxjdjBQJY
+          command_timeout: 25m
+          envs: OPERATION,DEPLOY_SHA
+          script: |
+            bash -se <<'DEPLOY'
+            set -euo pipefail
+            umask 077
+
+            # Paramètres de l’environnement et du projet Docker Compose.
+            APP_DIR="$HOME/smarteat/frontend"
+            BRANCH=master
+            export ENV=production
+            ENV_FILE=".env.$ENV"
+            compose() { docker compose -p frontend --env-file "$ENV_FILE" -f compose.yml "$@"; }
+
+            # Empêche deux déploiements simultanés du frontend sur ce serveur.
+            exec 9>"$HOME/.deploy-frontend.lock"
+            flock -w 60 9
+            cd "$APP_DIR"
+            if [[ "$OPERATION" == preflight ]]; then
+              compose config --quiet
+              compose ps
+              curl -fsS --max-time 10 http://127.0.0.1:3000/clients/ -o /dev/null
               exit 0
             fi
-            sleep 5
-          done
-          "${compose[@]}" ps
-          exit 1
-          REMOTE
+            test "$OPERATION" = deploy
+
+            # Prépare la version et utilise le fichier .env versionné de cette cible.
+            mkdir -p "$HOME/smarteat-backups"
+            BACKUP_DIR=$(mktemp -d "$HOME/smarteat-backups/frontend.XXXXXX")
+            git clone --branch "$BRANCH" https://github.com/SuperJumper404/pos-app.git "$BACKUP_DIR/new-source"
+            cd "$BACKUP_DIR/new-source"
+            if [[ -n "$DEPLOY_SHA" ]]; then
+              git merge-base --is-ancestor "$DEPLOY_SHA" HEAD
+              git checkout -B "$BRANCH" "$DEPLOY_SHA"
+            fi
+            test -s "$ENV_FILE"
+            compose config --quiet
+
+            # Garde la version précédente pour restaurer le dossier si le remplacement échoue.
+            cd "$HOME"
+            mv -T "$APP_DIR" "$BACKUP_DIR/previous-source"
+            if ! mv -T "$BACKUP_DIR/new-source" "$APP_DIR"; then
+              mv -T "$BACKUP_DIR/previous-source" "$APP_DIR"
+              exit 1
+            fi
+
+            # Reconstruit le frontend et attend que le serveur HTTP réponde.
+            cd "$APP_DIR"
+            compose up -d --no-deps --force-recreate pos-app
+            curl -fsS --max-time 5 --retry 120 --retry-max-time 360 --retry-all-errors --retry-delay 3 http://127.0.0.1:3000/clients/ -o /dev/null
+            echo "Frontend déployé au commit $(git rev-parse HEAD)"
+            DEPLOY
