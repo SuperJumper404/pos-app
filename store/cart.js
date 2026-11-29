@@ -529,7 +529,8 @@ export const actions = {
     clearCheckoutAttempt(dispatch)
     return { ok: true, data: null, error: null }
   },
-  async cancelStripeCheckout({ dispatch, state }, orderId) {
+  async cancelStripeCheckout({ dispatch, state }, input) {
+    const { orderId, onlyUnprocessed = false } = typeof input === 'object' && input !== null ? input : { orderId: input }
     if (!orderId) {
       return {
         ok: false,
@@ -542,17 +543,24 @@ export const actions = {
     }
 
     try {
+      const provider = qrProvider(state?.clientOrderPayload)
       const response = await this.$axios.post(
-        `${qrPaymentEndpoint(qrProvider(state?.clientOrderPayload))}/${orderId}/cancel`,
-        {},
+        `${qrPaymentEndpoint(provider)}/${orderId}/cancel`,
+        onlyUnprocessed ? { onlyUnprocessed } : {},
         {
-          headers: { Authorization: `Bearer ${readAuthToken()}`, ...(state?.clientOrderPayload?.qrPaymentProvider === 'mollie' && { 'X-Checkout-Token': state.clientOrderToken }) },
+          skipGlobalErrorNotification: true,
+          headers: { Authorization: `Bearer ${readAuthToken()}`, ...(state?.clientOrderToken && { 'X-Checkout-Token': state.clientOrderToken }) },
         }
       )
+      const data = response?.data?.data
+      const canceled = provider === 'mollie' ? data?.state === 'canceled' : data?.canceled === true
+      if (!canceled) {
+        return { ok: false, data: null, error: { message: 'L’annulation du paiement reste à vérifier.' } }
+      }
       dispatch('set/message', response?.data?.message || '')
       return {
         ok: true,
-        data: response && response.data ? response.data.data : null,
+        data,
         error: null,
       }
     } catch (error) {

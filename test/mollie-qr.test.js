@@ -43,8 +43,9 @@ test('table QR payment persists its processor and shows the matching payment nam
   const module = { exports: {} }
   const code = babel.transformSync(cart.script.content, { babelrc: false, configFile: false,
     plugins: ['@babel/plugin-transform-modules-commonjs'] }).code
-  vm.compileFunction(code, ['module', 'exports', 'require'])(module, module.exports,
-    name => name.startsWith('@/helpers/') && name !== '@/helpers/price' ? require(path.join(root, name.slice(2))) : {})
+  vm.compileFunction(code, ['module', 'exports', 'require', 'localStorage'])(module, module.exports,
+    name => name.startsWith('@/helpers/') && name !== '@/helpers/price' ? require(path.join(root, name.slice(2))) : {},
+    { getItem: () => 'test-token' })
   const component = module.exports.default
   const current = { 'shop/active_payment_provider': 'mollie' }
   const vmState = { phoneLookupEnabled: true, $store: { get: key => current[key] },
@@ -95,9 +96,24 @@ test('table QR payment persists its processor and shows the matching payment nam
   await component.methods.orderWithoutPayment.call(counter)
   assert.equal(counter.counterPaymentBlocked, true)
   assert.equal(checks, 1)
-  counter.stripeQrClientSecret = 'test-fixture'
-  counter.stripe = { retrievePaymentIntent: async () => ({ paymentIntent: { status: 'succeeded' } }) }
+  counter.$store.get = () => 'fixture-checkout'
+  counter.$axios = { get: async () => ({ data: { data: { state: 'paid' } } }) }
   counter.finishQrCheckout = async orderId => results.push(orderId)
   await component.methods.refreshStripeQrPayment.call(counter)
   assert.equal(results.at(-1), 42)
+  assert.equal(checks, 1, 'provider success must advance immediately, without waiting for the clock')
+
+  const openDeadline = 222001
+  assert.equal(component.computed.qrPaymentSeconds.call({ qrPaymentDeadline: openDeadline, qrPaymentClockNow: 103000 }), 120)
+  assert.equal(component.computed.qrPaymentTimeLeft.call({ qrPaymentSeconds: 8 }), '0:08')
+  assert.equal(component.computed.qrPaymentSeconds.call({ qrPaymentDeadline: openDeadline, qrPaymentClockNow: 223000 }), 0)
+  counter.$axios.get = async () => ({ data: { data: { state: 'open', deadline: openDeadline, canRestart: true } } })
+  counter.updateQrPaymentClock = () => {}
+  counter.cancelPreparedStripeAttempt = async (orderId, onlyUnprocessed) => {
+    assert.equal(orderId, 42)
+    assert.equal(onlyUnprocessed, true)
+    return { ok: true }
+  }
+  await component.methods.refreshStripeQrPayment.call(counter)
+  assert.equal(counter.selectedCheckoutFlow, null)
 })

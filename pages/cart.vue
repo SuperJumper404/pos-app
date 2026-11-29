@@ -281,6 +281,11 @@
               hide-details
               @change="setOrderEditTakeaway"
             ></v-checkbox>
+            <div v-if="showQrPaymentClock" class="d-flex align-center mb-3">
+              <v-progress-circular indeterminate :size="18" :width="2" color="primary" class="mr-3" aria-hidden="true" />
+              <span v-if="qrPaymentSeconds > 0" role="timer">Temps restant <strong>{{ qrPaymentTimeLeft }}</strong></span>
+              <span v-else role="status">Vérification du paiement en cours…</span>
+            </div>
             <div v-if="showMollieBankOptions" class="cart-payment-choices mb-4">
               <v-btn
                 v-for="option in mollieBankOptions"
@@ -316,18 +321,17 @@
                 Continuer le paiement Mollie
               </v-btn>
               <v-alert
-                v-if="(isMollieQr && mollieWaiting) || stripeCounterPending || (showOrderWithoutPaymentButton && counterPaymentBlocked)"
+                v-if="showOrderWithoutPaymentButton && counterPaymentBlocked"
                 type="info"
                 text
                 role="status"
               >
-                <template v-if="showOrderWithoutPaymentButton && counterPaymentBlocked && isMollieBankQr && !mollieWaiting">
+                <template v-if="isMollieBankQr && !mollieWaiting">
                   Le paiement est encore ouvert. Vous pouvez le reprendre ou l’annuler sur la page de paiement.
                 </template>
-                <template v-else-if="showOrderWithoutPaymentButton && counterPaymentBlocked">
+                <template v-else>
                   Le paiement est en cours de vérification. Vous pourrez commander au comptoir si le paiement en ligne est annulé ou échoue.
                 </template>
-                <template v-else>Vérification du paiement en cours…</template>
               </v-alert>
               <div v-show="!isMollieQr && !stripeCounterPending" ref="stripePaymentElement"></div>
               <v-btn
@@ -361,7 +365,7 @@
                 class="cart-checkout-btn mt-2 text-none font-weight-bold"
                 @click="orderWithoutPayment"
               >
-                Commander
+                {{ phoneLookupEnabled ? 'Commander et payer au comptoir' : 'Commander' }}
                 <v-icon small right>mdi-cash-register</v-icon>
               </v-btn>
             </div>
@@ -427,7 +431,7 @@
                 class="cart-checkout-btn cart-checkout-btn--submit text-none font-weight-bold"
                 @click="orderWithoutPayment"
               >
-                Commander
+                {{ phoneLookupEnabled ? 'Commander et payer au comptoir' : 'Commander' }}
                 <v-icon small right>mdi-silverware-fork-knife</v-icon>
               </v-btn>
 
@@ -584,6 +588,10 @@ export default {
       next()
       return
     }
+    if (this.phoneLookupEnabled && this.stripeOrderId && !this.loadingBtn) {
+      next()
+      return
+    }
 
     const safeToLeave = await this.resetCheckoutAttempt()
     next(safeToLeave === true)
@@ -628,8 +636,10 @@ export default {
     mollieRefreshTimer: null,
     stripe: null,
     stripeCounterPending: false,
-    stripeQrClientSecret: '',
     stripeQrRefreshTimer: null,
+    qrPaymentDeadline: null,
+    qrPaymentClockNow: 0,
+    qrPaymentClock: null,
     stripeElements: null,
     stripePreparing: false,
     stripePaymentReady: false,
@@ -767,7 +777,17 @@ export default {
       return attempt?.stripe ? Boolean(attempt.mollie_bank_method) : this.mollieBankOptions.length > 0
     },
     showMollieBankOptions() {
-      return this.isMollieBankQr && this.isStripeCheckout && !this.stripeOrderId
+      return this.isMollieBankQr && this.isStripeCheckout && this.selectedCheckoutFlow === 'stripe' && !this.stripeOrderId
+    },
+    showQrPaymentClock() {
+      return this.phoneLookupEnabled && !this.checkoutFinalized &&
+        (this.stripePreparing || (Boolean(this.stripeOrderId) && this.stripePaymentReady))
+    },
+    qrPaymentSeconds() {
+      return this.qrPaymentDeadline == null ? 0 : Math.max(0, Math.ceil((this.qrPaymentDeadline - this.qrPaymentClockNow) / 1000))
+    },
+    qrPaymentTimeLeft() {
+      return `${Math.floor(this.qrPaymentSeconds / 60)}:${String(this.qrPaymentSeconds % 60).padStart(2, '0')}`
     },
     isQrStripeAvailable() {
       if (this.isMollieQr) return true
@@ -851,7 +871,7 @@ export default {
         Boolean(this.isMollieBankQr && this.stripeOrderId && !this.mollieCanPayAtCounter)
     },
     showFooterCheckoutButton() {
-      if (this.isMollieBankQr && this.isStripeCheckout) return false
+      if (this.showMollieBankOptions) return false
       return !(
         (this.isStripeCheckout || this.isStripeOrderEdit) &&
         this.stripePaymentReady
@@ -986,8 +1006,19 @@ export default {
       this.$store.dispatch('servicePoints/getAll'),
     ])
     this.loadPage = false
+    if (this.phoneLookupEnabled && this.$route?.query?.payment_intent) {
+      const query = { ...this.$route.query }
+      delete query.payment_intent
+      delete query.payment_intent_client_secret
+      delete query.redirect_status
+      await this.$router.replace({ query })
+    }
     if (this.isMollieQr && this.stripeOrderId) {
       await this.refreshMollieCheckout(this.stripeOrderId)
+      return
+    }
+    if (this.phoneLookupEnabled && this.stripeOrderId) {
+      await this.refreshStripeQrPayment(true)
       return
     }
     this.scheduleStripeAutoPrepare()
@@ -995,6 +1026,7 @@ export default {
   beforeDestroy() {
     this.teardownMollieCheckout()
     clearTimeout(this.stripeQrRefreshTimer)
+    this.stopQrPaymentClock()
     this.invalidateDeliveryTracking()
     this.clearStripeAutoPrepareTimeout()
   },
@@ -1275,7 +1307,7 @@ export default {
       await this.restoreCheckoutAttemptPayload(payload)
       return true
     },
-    async cancelPreparedStripeAttempt(orderId = this.stripeOrderId) {
+    async cancelPreparedStripeAttempt(orderId = this.stripeOrderId, onlyUnprocessed = false) {
       if (!orderId) {
         return {
           ok: false,
@@ -1293,18 +1325,18 @@ export default {
         if (!activeResult.ok || Number(activeOrderId) === Number(orderId)) {
           return activeResult
         }
-        return this.cancelPreparedStripeAttempt(orderId)
+        return this.cancelPreparedStripeAttempt(orderId, onlyUnprocessed)
       }
 
       this.stripeCancellationOrderId = orderId
       this.stripeCancellationPromise = (async () => {
         const result = await this.$store.dispatch(
           'cart/cancelStripeCheckout',
-          orderId
+          onlyUnprocessed ? { orderId, onlyUnprocessed } : orderId
         )
         if (!result || !result.ok) {
           this.checkoutErrorMessage =
-            result?.error?.message || 'Impossible d’annuler le paiement Stripe.'
+            result?.error?.message || 'Impossible d’annuler le paiement en ligne.'
           const boundPayload = this.$store.get('cart/clientOrderPayload')
           if (boundPayload) {
             await this.restoreCheckoutAttemptPayload(boundPayload)
@@ -1509,7 +1541,7 @@ export default {
       this.clearStripeAutoPrepareTimeout()
       clearTimeout(this.stripeQrRefreshTimer)
       this.stripeQrRefreshTimer = null
-      this.stripeQrClientSecret = ''
+      this.stopQrPaymentClock()
       this.stripeCounterPending = false
       this.stripe = null
       this.stripeElements = null
@@ -1979,13 +2011,13 @@ export default {
           this.stripeElements = this.stripe.elements({
             clientSecret: payment.clientSecret,
           })
-          if (this.phoneLookupEnabled) this.stripeQrClientSecret = payment.clientSecret
           const paymentElement = this.stripeElements.create('payment')
           paymentElement.mount(this.$refs.stripePaymentElement)
           this.stripePaymentReady = true
           this.stripePaymentIntentId = payment.paymentIntentId
           this.stripeOrderId = payment.orderId
           this.stripeCheckoutSignature = checkoutSignature
+          if (this.phoneLookupEnabled) this.scheduleStripeQrRefresh(0)
           return false
         } catch (error) {
           this.checkoutErrorMessage =
@@ -2016,6 +2048,24 @@ export default {
       this.mollieCanPayAtCounter = false
       this.mollieBankCheckoutUrl = ''
     },
+    updateQrPaymentClock(deadline) {
+      this.qrPaymentDeadline = Number.isFinite(deadline) ? deadline : null
+      this.qrPaymentClockNow = Date.now()
+      if (this.qrPaymentDeadline !== null && !this.qrPaymentClock && this.qrPaymentDeadline > this.qrPaymentClockNow) {
+        this.qrPaymentClock = setInterval(() => {
+          this.qrPaymentClockNow = Date.now()
+          if (this.qrPaymentClockNow >= this.qrPaymentDeadline) {
+            clearInterval(this.qrPaymentClock)
+            this.qrPaymentClock = null
+          }
+        }, 1000)
+      }
+    },
+    stopQrPaymentClock() {
+      clearInterval(this.qrPaymentClock)
+      this.qrPaymentClock = null
+      this.qrPaymentDeadline = null
+    },
     scheduleMollieRefresh(orderId) {
       clearTimeout(this.mollieRefreshTimer)
       if (this._isDestroyed || !orderId || this.checkoutFinalized) return
@@ -2030,6 +2080,7 @@ export default {
       }
       try {
         const result = await this.$axios.get(`${qrPaymentEndpoint('mollie')}/${orderId}`, {
+          skipGlobalErrorNotification: true,
           headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'X-Checkout-Token': token },
         })
         if (this._isDestroyed || token !== this.$store.get('cart/clientOrderToken') || this.checkoutFinalized) return
@@ -2056,12 +2107,14 @@ export default {
         this.resetStripePaymentElement()
         await this.$store.dispatch('cart/completeCheckout')
         this.selectedCheckoutFlow = null
+        this.mollieBankMethod = null
         this.checkoutErrorMessage = wasBankPayment
           ? 'Le paiement Mollie n’a pas abouti. Vous pouvez réessayer.'
           : 'La tentative de paiement a expiré. Vous pouvez réessayer.'
         return
       }
       this.mollieWaiting = state !== 'open'
+      this.updateQrPaymentClock(payment.deadline)
       this.mollieCanPayAtCounter = payment.canPayAtCounter === true
       this.mollieBankCheckoutUrl = this.isMollieBankQr && state === 'open' ? payment.checkoutUrl || '' : ''
       this.stripePaymentReady = true
@@ -2085,6 +2138,7 @@ export default {
       this.checkoutFinalized = true
       this.teardownMollieCheckout()
       clearTimeout(this.stripeQrRefreshTimer)
+      this.stopQrPaymentClock()
       this.$store.set('stateDialog', false)
       this.$store.dispatch('cart/markOrderSent', orderId)
       this.$store.dispatch('cart/setTotal', 0)
@@ -2093,54 +2147,103 @@ export default {
       await this.$store.dispatch('cart/completeCheckout')
       this.$router.push('/ordersStatuses')
     },
-    scheduleStripeQrRefresh() {
+    scheduleStripeQrRefresh(delay = 5000) {
       clearTimeout(this.stripeQrRefreshTimer)
-      if (this._isDestroyed || this.checkoutFinalized || !this.stripeQrClientSecret) return
-      this.stripeQrRefreshTimer = setTimeout(() => this.refreshStripeQrPayment(), 5000)
+      if (this._isDestroyed || this.checkoutFinalized || !this.phoneLookupEnabled || !this.stripeOrderId) return
+      this.stripeQrRefreshTimer = setTimeout(() => this.refreshStripeQrPayment(), delay)
     },
-    async refreshStripeQrPayment() {
-      const secret = this.stripeQrClientSecret
+    async refreshStripeQrPayment(restore = false) {
       const orderId = this.stripeOrderId
-      if (!secret || !orderId || !this.stripe || this.checkoutFinalized) return
-      let status
-      try {
-        const { paymentIntent } = await this.stripe.retrievePaymentIntent(secret)
-        status = paymentIntent?.status
-      } catch (_) {
-        // Keep checking without presenting a new payment form after a network error.
-      }
-      if (this._isDestroyed || this.checkoutFinalized || secret !== this.stripeQrClientSecret) return
-      if (status === 'succeeded') {
-        await this.finishQrCheckout(orderId)
-      } else if (status === 'canceled') {
-        this.resetStripePaymentElement()
-        await this.$store.dispatch('cart/completeCheckout')
-        this.selectedCheckoutFlow = null
-        this.checkoutErrorMessage = 'Le paiement en ligne a été annulé. Vous pouvez aussi commander au comptoir.'
-      } else if (['requires_payment_method', 'requires_confirmation', 'requires_action'].includes(status)) {
-        this.stripeCounterPending = false
-      } else {
+      const token = this.$store.get('cart/clientOrderToken')
+      if (!token || !orderId || this.checkoutFinalized) return
+      if (this.loadingBtn || this.stripeCancellationPromise) {
         this.scheduleStripeQrRefresh()
+        return
       }
+      try {
+        const result = await this.$axios.get(`${qrPaymentEndpoint('stripe')}/${orderId}`, {
+          skipGlobalErrorNotification: true,
+          headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'X-Checkout-Token': token },
+        })
+        if (this._isDestroyed || this.checkoutFinalized || orderId !== this.stripeOrderId ||
+            token !== this.$store.get('cart/clientOrderToken')) return
+        if (this.loadingBtn || this.stripeCancellationPromise) {
+          this.scheduleStripeQrRefresh()
+          return
+        }
+        const payment = result.data.data
+        if (payment.state === 'paid') {
+          await this.finishQrCheckout(orderId)
+          return
+        }
+        this.updateQrPaymentClock(payment.deadline)
+        if (payment.canRestart) {
+          const canceled = await this.cancelPreparedStripeAttempt(orderId, true)
+          if (this._isDestroyed || this.checkoutFinalized) return
+          if (canceled?.ok) {
+            this.selectedCheckoutFlow = null
+            this.checkoutErrorMessage = 'Le paiement en ligne n’a pas abouti. Choisissez comment payer.'
+            return
+          }
+          if (canceled?.error?.code === 'STRIPE_PAYMENT_ALREADY_SUCCEEDED') {
+            await this.finishQrCheckout(orderId)
+            return
+          }
+        }
+        this.stripeCounterPending = payment.state === 'awaiting_payment' || payment.canRestart === true
+        if (this.stripeCounterPending) this.stripePaymentReady = true
+        if (restore && !this.stripeCounterPending && !this.stripe) {
+          await this.prepareStripePaymentElement(true)
+        }
+      } catch (error) {
+        if (orderId === this.stripeOrderId && !this.checkoutFinalized) {
+          if (error.response?.status === 404) {
+            const canceled = await this.cancelPreparedStripeAttempt(orderId, true)
+            if (canceled?.ok) {
+              this.selectedCheckoutFlow = null
+              this.checkoutErrorMessage = 'Le paiement en ligne n’a pas abouti. Choisissez comment payer.'
+              return
+            }
+          }
+          this.stripeCounterPending = true
+          this.stripePaymentReady = true
+        }
+      }
+      this.scheduleStripeQrRefresh()
     },
     async confirmStripePayment() {
       if (!this.guardCheckoutConfirmation()) return
 
       this.loadingBtn = true
 
-      const result = await this.stripe.confirmPayment({
-        elements: this.stripeElements,
-        redirect: 'if_required',
-        confirmParams: {
-          return_url: this.isOrderEditActive
-            ? `${window.location.origin}/orders/detail/${this.orderEditId}`
-            : `${window.location.origin}/ordersStatuses`,
-        },
-      })
-
-      this.loadingBtn = false
+      let result
+      try {
+        result = await this.stripe.confirmPayment({
+          elements: this.stripeElements,
+          redirect: 'if_required',
+          confirmParams: {
+            return_url: this.isOrderEditActive
+              ? `${window.location.origin}/orders/detail/${this.orderEditId}`
+              : `${window.location.origin}${this.phoneLookupEnabled ? '/cart/' : '/ordersStatuses'}`,
+          },
+        })
+      } catch (_) {
+        if (this.phoneLookupEnabled) {
+          this.stripeCounterPending = true
+          this.scheduleStripeQrRefresh(0)
+          return
+        }
+        this.$store.dispatch('notifications/error', 'Impossible de vérifier le paiement. Réessayez.')
+        return
+      } finally {
+        this.loadingBtn = false
+      }
 
       if (result.error) {
+        if (this.phoneLookupEnabled && result.error.type !== 'validation_error') {
+          await this.refreshStripeQrPayment()
+          return
+        }
         this.$store.dispatch(
           'notifications/error',
           result.error.message || 'Le paiement a échoué.'
@@ -2148,9 +2251,13 @@ export default {
         return
       }
 
-      if (this.phoneLookupEnabled && ['processing', 'requires_capture'].includes(result.paymentIntent?.status)) {
-        this.stripeCounterPending = true
-        this.scheduleStripeQrRefresh()
+      if (this.phoneLookupEnabled) {
+        if (result.paymentIntent?.status === 'succeeded') {
+          await this.finishQrCheckout(this.stripeOrderId)
+        } else {
+          this.stripeCounterPending = true
+          this.scheduleStripeQrRefresh(0)
+        }
         return
       }
 
