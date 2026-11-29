@@ -426,6 +426,47 @@ test('Google staff actor changes cancel old address reads and clear checkout pri
   } finally { late.resolve({ data: proof('private') }); checkout.$destroy() }
 })
 
+test('staff phone lookup loads only the latest customer addresses and preserves a manually entered delivery address', async () => {
+  const first = deferred()
+  const f = fixture(call => call.path.endsWith('/61/addresses') ? first.promise
+    : call.path.endsWith('/62/addresses') ? { data: [{ id: '72', label: 'Adresse 1' }] } : null)
+  await f.dispatch('resetForShop', 7)
+  const checkout = f.component({ value: 'delivery' })
+  try {
+    const manual = proof('manual-entry')
+    checkout.resolution = manual
+    const addressContext = checkout.addressContext
+    const stale = checkout.applyPhoneProfile({ id: '61' })
+    await checkout.applyPhoneProfile({ id: '62' })
+    assert.deepEqual(copy(checkout.addresses), [{ id: '72', label: 'Adresse 1' }])
+    first.resolve({ data: [{ id: '71', label: 'Autre client' }] })
+    await stale
+    assert.equal(checkout.profileId, '62')
+    assert.equal(checkout.addresses[0].id, '72')
+    assert.equal(checkout.addressContext, addressContext)
+    assert.equal(checkout.resolution, manual)
+    checkout.applyPhoneProfile(null)
+    assert.equal(checkout.profileId, null)
+    assert.deepEqual(copy(checkout.addresses), [])
+  } finally { first.resolve({ data: [] }); checkout.$destroy() }
+})
+
+test('a verified web profile fills empty contact fields and clears only its own suggestions on logout', () => {
+  const { selectVerifiedProfile } = load('pages/cart.vue').default.methods
+  const page = {
+    isSiteCheckout: true, deliveryAttemptLocked: false, checkoutShopId: 7,
+    verifiedProfileFields: {}, formuser: { customer: '', phone: '06 23 45 67 89' },
+  }
+  selectVerifiedProfile.call(page, { shopId: 8, name: 'Other restaurant', contactPhone: '' })
+  assert.equal(page.formuser.customer, '')
+  selectVerifiedProfile.call(page, { shopId: 7, name: 'Client connu', contactPhone: '+33623456789' })
+  assert.equal(page.formuser.customer, 'Client connu')
+  assert.equal(page.formuser.phone, '06 23 45 67 89')
+  selectVerifiedProfile.call(page, null)
+  assert.equal(page.formuser.customer, '')
+  assert.equal(page.formuser.phone, '06 23 45 67 89')
+})
+
 test('Google actual Vuetify preserves saved addresses on initialization', async () => {
   if (!process.env.GOOGLE_SAVED_VUETIFY_CHILD) {
     const env = { ...process.env, GOOGLE_SAVED_VUETIFY_CHILD: '1' }
@@ -1238,6 +1279,8 @@ test('cashier delivery dialog shares Menu contacts and note, selects a profile a
   try {
     const dialog = page.$refs.expressDelivery
     const checkout = dialog.$refs.checkout
+    assert.doesNotMatch(checkout.$el.textContent, /Creer une fiche client|Confirmer ce total/)
+    assert.equal(checkout.addresses.length, 0)
     assert.equal(dialog.customer, 'Alice')
     assert.equal(dialog.phone, '0700000000')
     assert.equal(dialog.remark, 'Sans couverts')
@@ -1257,10 +1300,14 @@ test('cashier delivery dialog shares Menu contacts and note, selects a profile a
     assert.equal(page.expressRemark, 'Sans pain')
     await checkout.onResolved({ ...proof('dialog'), complement: 'Etage 2', instructions: 'Sonner B' })
     await drainVue()
-    assert.equal(dialog.canConfirm, false)
-    checkout.confirmQuote()
-    await drainVue()
+    assert.equal(checkout.ready, false)
     assert.equal(dialog.canConfirm, true)
+    assert.match(dialog.$el.textContent, /Total TTC/)
+    page.cartItem[0].qty = 2
+    dialog.confirm()
+    assert.equal(page.expressDeliveryDialog, true, 'A total calculated for a different cart cannot be confirmed')
+    page.cartItem[0].qty = 1
+    await drainVue()
     dialog.confirm()
     await drainVue()
     assert.equal(page.expressDeliveryDialog, false)
@@ -1304,8 +1351,7 @@ test('cashier delivery replaces a rejected quote only after unlocking and requir
     assert.equal(checkout.ready, false)
     assert.equal(page.expressDeliveryReady, false)
     assert.equal(page.expressDeliveryDialog, true)
-    checkout.confirmQuote()
-    await drainVue()
+    assert.equal(dialog.canConfirm, true)
     dialog.confirm()
     await drainVue()
     await page.submitExpressPayLater()

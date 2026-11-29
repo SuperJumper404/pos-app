@@ -1,24 +1,24 @@
 <template>
-  <section class="delivery-checkout">
+  <section class="delivery-checkout" :class="{ 'delivery-checkout--dialog': orderDialog }">
     <v-select v-if="!hideMode" :value="value" :items="modes" label="Mode de remise" outlined :disabled="disabled || locked" @change="selectMode" />
+    <template v-if="site && !locked">
+      <div class="delivery-account-actions">
+        <span v-if="session"><v-icon small>mdi-account-check-outline</v-icon> Compte connecté</span>
+        <v-btn v-if="session" text :disabled="disabled" @click="logout">Continuer en invité</v-btn>
+        <v-btn v-else text :disabled="disabled" @click="loginOpen = !loginOpen"><v-icon left>mdi-account-outline</v-icon>{{ loginOpen ? 'Continuer en invité' : 'Retrouver mon profil' }}</v-btn>
+      </div>
+      <CustomerCodeLogin v-if="loginOpen && !session" :shop-id="shopId" :initial-phone="customerPhone" />
+      <v-alert v-if="accountError" type="warning" text>{{ accountError }}</v-alert>
+    </template>
     <template v-if="value === 'delivery'">
       <v-alert v-if="!available && !locked" type="warning" text role="alert">La livraison est indisponible. Votre panier est conserve.</v-alert>
       <template v-if="!locked">
-        <template v-if="site">
-          <div class="delivery-account-actions">
-            <span v-if="session"><v-icon small>mdi-account-check-outline</v-icon> Compte connecte</span>
-            <v-btn v-if="session" text :disabled="disabled" @click="logout">Continuer en invite</v-btn>
-            <v-btn v-else text :disabled="disabled" @click="loginOpen = !loginOpen"><v-icon left>mdi-account-outline</v-icon>{{ loginOpen ? 'Continuer en invite' : 'Se connecter' }}</v-btn>
-          </div>
-          <CustomerCodeLogin v-if="loginOpen && !session" :shop-id="shopId" />
-          <v-alert v-if="accountError" type="warning" text>{{ accountError }}</v-alert>
-        </template>
-        <template v-else>
+        <template v-if="!site && !orderDialog">
           <v-text-field v-model="customerQuery" label="Client : nom ou contact" outlined :disabled="disabled" @keydown.enter.prevent="searchCustomers">
             <template #append><v-btn icon :disabled="disabled || searching" aria-label="Trouver un client" title="Trouver un client" @click="searchCustomers"><v-icon>mdi-magnify</v-icon></v-btn></template>
           </v-text-field>
-          <v-select :value="profileId" :items="profiles" item-text="name" item-value="id" label="Fiche client" outlined clearable :disabled="disabled" @change="selectProfile" />
-          <v-expansion-panels flat>
+          <v-select :value="profileId" :items="profiles" :item-text="profileLabel" item-value="id" label="Fiche client" outlined clearable :disabled="disabled" @change="selectProfile" />
+          <v-expansion-panels v-if="!phoneProfile" flat>
             <v-expansion-panel><v-expansion-panel-header>Creer une fiche client</v-expansion-panel-header><v-expansion-panel-content>
               <template v-if="!customerDraft">
                 <v-text-field v-model="newCustomer.name" label="Nom" outlined />
@@ -28,15 +28,19 @@
             </v-expansion-panel-content></v-expansion-panel>
           </v-expansion-panels>
         </template>
-        <v-select :value="selectedAddressId" :items="addressOptions" item-text="label" item-value="id" label="Adresse de livraison" outlined :disabled="disabled" @change="selectAddress">
+        <v-select v-if="!orderDialog || addresses.length" :value="selectedAddressId" :items="addressOptions" item-text="label" item-value="id" :label="orderDialog ? 'Carnet d’adresses' : 'Adresse de livraison'" outlined :dense="orderDialog" :disabled="disabled" :class="{ 'delivery-saved-book': orderDialog && selectedAddress }" @change="selectAddress">
+          <template v-if="orderDialog" #selection="{ item }"><span class="delivery-saved-selection">{{ savedAddressText(item) }}</span></template>
           <template #item="{ item }"><div><strong>{{ item.label }}</strong><CustomerAddressSummary v-if="item.id" :value="item" :loader="displayAddress" :context-key="bookContext" /></div></template>
         </v-select>
-        <DeliveryAddressInput :key="addressContext" ref="addressInput" :value="selectedAddress" :context-key="addressContext" :resolver="resolveAddress" :suggester="suggestAddresses" :disabled="disabled || !available" @resolved="onResolved" />
-        <div v-if="distanceLabel" class="mb-3" aria-live="polite">
-          <v-chip small outlined color="primary" title="Distance à vol d’oiseau">{{ distanceLabel }}</v-chip>
-          <v-chip v-if="preview && !preview.inRange" small outlined color="error" class="ml-2">Hors zone de livraison</v-chip>
+        <DeliveryAddressInput :key="addressContext" ref="addressInput" :value="selectedAddress" :context-key="addressContext" :resolver="resolveAddress" :suggester="suggestAddresses" :disabled="disabled || !available" :compact="orderDialog" @resolved="onResolved" />
+        <div v-if="distanceLabel || (orderDialog && canEditFee)" class="delivery-address-meta">
+          <div v-if="distanceLabel" aria-live="polite">
+            <v-chip small outlined color="primary" title="Distance à vol d’oiseau">{{ distanceLabel }}</v-chip>
+            <v-chip v-if="preview && !preview.inRange" small outlined color="error" class="ml-2">Hors zone de livraison</v-chip>
+          </div>
+          <v-btn v-if="orderDialog && canEditFee && !showFeeOptions" text class="text-none" color="primary" :disabled="disabled" @click="showFeeOptions = true">Modifier les frais</v-btn>
         </div>
-        <v-select v-if="canChooseFee && (recommendedFee !== null || (preview && preview.inRange))" :value="feeSelection"
+        <v-select v-if="canEditFee && (!orderDialog || showFeeOptions)" :value="feeSelection"
           :items="feeChoices" label="Frais de livraison" outlined dense :disabled="disabled"
           @change="selectFee" />
         <v-text-field v-if="canChooseFee && feeSelection === 'custom' && resolution" :value="customFee"
@@ -47,15 +51,15 @@
         <v-btn v-if="site && session && resolution && !selectedAddressId" text :disabled="disabled || saving" @click="saveAddress"><v-icon left>mdi-content-save-outline</v-icon>Ajouter au carnet</v-btn>
       </template>
       <v-alert v-if="error || (!currentQuote && previewError)" type="error" text role="alert">{{ error || previewError }}</v-alert>
-      <div v-if="currentQuote" class="delivery-totals" aria-live="polite">
+      <div v-if="currentQuote && !orderDialog" class="delivery-totals" aria-live="polite">
         <div><span>Produits</span><span>{{ money(currentQuote.itemsTotalCents) }}</span></div>
         <div v-if="currentQuote.itemsDiscountCents"><span>Remise produits</span><span>-{{ money(currentQuote.itemsDiscountCents) }}</span></div>
         <div><span>Livraison</span><span>{{ money(currentQuote.deliveryFeeCents) }}</span></div>
         <div class="font-weight-bold"><span>Total</span><span>{{ money(currentQuote.grandTotalCents) }}</span></div>
       </div>
       <v-btn v-if="!locked && resolution && !currentQuote" text :loading="loading" :disabled="disabled || !available" @click="refreshQuote"><v-icon left>mdi-refresh</v-icon>Actualiser le devis</v-btn>
-      <v-btn v-if="!locked && currentQuote && !ready" block color="primary" :disabled="disabled || loading || !available" @click="confirmQuote"><v-icon left>mdi-check</v-icon>Confirmer ce total</v-btn>
-      <p v-if="ready" role="status"><v-icon small color="success">mdi-check-circle-outline</v-icon> Total confirme</p>
+      <v-btn v-if="!orderDialog && !locked && currentQuote && !ready" block color="primary" :disabled="disabled || loading || !available" @click="confirmQuote"><v-icon left>mdi-check</v-icon>Confirmer ce total</v-btn>
+      <p v-if="ready && !orderDialog" role="status"><v-icon small color="success">mdi-check-circle-outline</v-icon> Total confirme</p>
     </template>
   </section>
 </template>
@@ -67,6 +71,7 @@ import CustomerAddressSummary from '@/components/customer/CustomerAddressSummary
 import { operatorIdentity } from '@/store/delivery'
 const { buildAddressDisplayQueue } = require('@/helpers/deliveryAddressDisplay')
 const { parseDeclarationCents } = require('@/helpers/cashReconciliation')
+const { completePhone } = require('@/helpers/clientPhone')
 
 export default {
   components: { DeliveryAddressInput, CustomerCodeLogin, CustomerAddressSummary },
@@ -79,13 +84,16 @@ export default {
     disabled: { type: Boolean, default: false },
     locked: { type: Boolean, default: false },
     hideMode: { type: Boolean, default: false },
+    orderDialog: { type: Boolean, default: false },
     cashier: { type: Boolean, default: false },
     customerDraft: { type: Object, default: null },
+    phoneProfile: { type: Object, default: null },
   },
-  data: () => ({ resolution: null, currentQuote: null, confirmedBasis: null, sequence: 0, loading: false,
-    error: '', loginOpen: false, selectedAddressId: null, profileId: null, customerQuery: '', searching: false,
+  data: () => ({ resolution: null, currentQuote: null, quotedBasis: null, confirmedBasis: null, sequence: 0, loading: false,
+    error: '', loginOpen: false, selectedAddressId: null, profileId: null, profileAddresses: [],
+    automaticProfileId: null, addressDraftVersion: 0, customerQuery: '', searching: false,
     newCustomer: { name: '', contactPhone: '' }, saving: false, expiryTimer: null, actorEpoch: 0,
-    preview: null, previewError: '', feeSelection: 'auto', customFee: '', recommendedFee: null }),
+    preview: null, previewError: '', feeSelection: 'auto', customFee: '', recommendedFee: null, showFeeOptions: false }),
   computed: {
     delivery() { return this.$store.state.delivery },
     customerToCreate() { return this.customerDraft || this.newCustomer },
@@ -95,8 +103,13 @@ export default {
     accountError() { return this.account && this.account.error && this.account.error.message },
     modes() { return [...(this.site ? [] : [{ text: 'Sur place', value: 'dine_in' }]), { text: 'Emporter', value: 'takeaway' },
       ...(this.available || this.value === 'delivery' ? [{ text: 'Livraison', value: 'delivery', disabled: !this.available }] : [])] },
-    profiles() { return this.delivery.profiles },
-    addresses() { return this.session ? this.account.addresses : this.profileId ? this.delivery.addresses : [] },
+    customerPhone() { return completePhone(this.customerDraft?.contactPhone) },
+    profiles() {
+      if (!this.phoneProfile || this.delivery.profiles.some(profile => profile.id === this.phoneProfile.id)) return this.delivery.profiles
+      const { id, name, phone, email } = this.phoneProfile
+      return [{ id, name, contactPhone: phone, contactEmail: email }, ...this.delivery.profiles]
+    },
+    addresses() { return this.session ? this.account.addresses : this.profileAddresses },
     addressOptions() { return [{ id: null, label: 'Nouvelle adresse' }, ...this.addresses] },
     selectedAddress() { return this.addresses.find(address => address.id === this.selectedAddressId) || null },
     distanceLabel() {
@@ -105,6 +118,7 @@ export default {
       return `${new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(meters / 1000)} km`
     },
     canChooseFee() { return this.cashier && !this.site },
+    canEditFee() { return this.canChooseFee && (this.recommendedFee !== null || Boolean(this.preview?.inRange)) },
     feeOverrideCents() {
       if (!this.canChooseFee || this.feeSelection === 'auto') return undefined
       return this.feeSelection === 'custom' ? parseDeclarationCents(this.customFee) : this.feeSelection
@@ -120,8 +134,14 @@ export default {
       ]
     },
     bookContext() { return `${this.shopId}:${this.session ? this.account.epoch : this.profileId || 'guest'}:${this.actorEpoch}` },
-    addressContext() { return `${this.bookContext}:${this.selectedAddressId || 'new'}` },
+    addressContext() {
+      return this.selectedAddressId ? `${this.bookContext}:${this.selectedAddressId}`
+        : `${this.shopId}:${this.session ? this.account.epoch : 'guest'}:${this.actorEpoch}:new:${this.addressDraftVersion}`
+    },
     basis() { return JSON.stringify({ shop: this.shopId, cart: this.cart, discount: this.discount, resolution: this.resolution, account: this.session && this.session.customerId, feeOverrideCents: this.feeOverrideCents }) },
+    canConfirmQuote() {
+      return Boolean(!this.disabled && !this.locked && this.available && !this.loading && this.currentQuote && this.quotedBasis === this.basis)
+    },
     ready() { return Boolean(!this.locked && this.available && !this.loading && this.currentQuote &&
       this.confirmedBasis === this.basis && Date.parse(this.currentQuote.expiresAt) > Date.now()) },
   },
@@ -130,8 +150,25 @@ export default {
     cart: { deep: true, handler() { this.refreshQuote() } },
     discount: { deep: true, handler() { this.refreshQuote() } },
     shopId() { this.openShop() },
-    value(value) { if (value === 'delivery') this.refreshQuote(); else this.invalidate() },
-    session() { if (this.locked) return; this.selectedAddressId = null; this.resolution = null; this.resetAddressPricing(); this.invalidate(); this.loadBook() },
+    value(value) {
+      if (value !== 'delivery') return this.invalidate()
+      this.applyPhoneProfile(this.phoneProfile)
+      this.refreshQuote()
+    },
+    phoneProfile(value) { this.applyPhoneProfile(value) },
+    customerPhone(value, previous) {
+      if (this.site || this.locked || !previous || !this.profileId || this.automaticProfileId) return
+      const selected = this.profiles.find(profile => profile.id === this.profileId)
+      if (value !== completePhone(selected?.contactPhone)) this.selectProfile(null)
+    },
+    session() {
+      if (this.locked) return
+      this.$emit('verified-profile', null)
+      if (this.value === 'delivery') {
+        this.selectedAddressId = null; this.resolution = null; this.resetAddressPricing(); this.invalidate()
+      }
+      this.loadBook()
+    },
     ready(value) { this.$emit('ready', value) },
   },
   mounted() { this.openShop() },
@@ -146,7 +183,8 @@ export default {
   methods: {
     clearActorContext() {
       this.actorEpoch++; this.sequence++; clearTimeout(this.expiryTimer); this.addressDisplayQueue.clear()
-      this.profileId = null; this.selectedAddressId = null; this.resolution = null; this.currentQuote = null; this.confirmedBasis = null
+      this.profileId = null; this.automaticProfileId = null; this.profileAddresses = []
+      this.selectedAddressId = null; this.resolution = null; this.currentQuote = null; this.confirmedBasis = null
       this.resetAddressPricing()
       this.customerQuery = ''; this.newCustomer = { name: '', contactPhone: '' }; this.error = ''; this.loading = false
       this.$store.commit('delivery/CLEAR_ADDRESS_CONTEXT')
@@ -160,6 +198,7 @@ export default {
       this.feeSelection = 'auto'
       this.customFee = ''
       this.recommendedFee = null
+      this.showFeeOptions = false
     },
     selectFee(value) {
       this.feeSelection = value
@@ -177,7 +216,7 @@ export default {
     applyCustomFee() {
       if (this.feeSelection === 'custom' && this.feeOverrideCents !== null && !this.loading && !this.currentQuote) return this.refreshQuote()
     },
-    invalidate() { if (this.locked) return; this.sequence++; this.confirmedBasis = null; this.currentQuote = null; this.loading = false; clearTimeout(this.expiryTimer); this.$emit('quote', null); this.$emit('ready', false) },
+    invalidate() { if (this.locked) return; this.sequence++; this.quotedBasis = null; this.confirmedBasis = null; this.currentQuote = null; this.loading = false; clearTimeout(this.expiryTimer); this.$emit('quote', null); this.$emit('ready', false) },
     selectMode(mode) { if (!this.locked && (!this.site || mode !== 'dine_in') && (mode !== 'delivery' || this.available)) this.$emit('input', mode) },
     async openShop() {
       if (this.locked) return
@@ -186,11 +225,23 @@ export default {
       this.resetAddressPricing()
       this.selectedAddressId = null
       this.profileId = null
+      this.automaticProfileId = null
+      this.profileAddresses = []
       await this.$store.dispatch('delivery/loadSettings', this.shopId)
       if (this.site && this.account.shopId !== this.shopId) await this.$store.dispatch('customer/loadSession', { shopId: this.shopId })
       await this.loadBook()
+      this.applyPhoneProfile(this.phoneProfile)
     },
-    loadBook() { if (this.session) return this.$store.dispatch('customer/loadAddresses') },
+    async loadBook() {
+      const session = this.session
+      if (!session) return
+      const addressRead = this.$store.dispatch('customer/loadAddresses')
+      if (this.site) {
+        const profile = await this.$store.dispatch('customer/loadProfile')
+        if (!this._isDestroyed && !this.locked && this.session === session && profile) this.$emit('verified-profile', profile)
+      }
+      await addressRead
+    },
     async logout() { await this.$store.dispatch('customer/logout'); this.loginOpen = false },
     async searchCustomers() {
       this.searching = true
@@ -207,16 +258,42 @@ export default {
       } catch (_) { this.error = 'La fiche client ne peut pas etre creee. Reessayez.' }
       finally { this.searching = false }
     },
-    async selectProfile(id) {
+    selectProfile(id) {
+      this.automaticProfileId = null
+      this.addressDraftVersion++
       this.profileId = id
       this.selectedAddressId = null
       this.resolution = null
       this.resetAddressPricing()
       this.invalidate()
       this.$emit('customer', this.profiles.find(profile => profile.id === id) || null)
-      if (id) {
-        try { await this.$store.dispatch('delivery/loadAddresses', id) }
-        catch (_) { this.error = 'Le carnet est indisponible. Saisissez une adresse pour cette commande.' }
+      return this.loadProfileAddresses(id)
+    },
+    profileLabel(profile) { return profile.name || profile.contactPhone || 'Client sans nom' },
+    savedAddressText(item) {
+      if (!item.id) return item.label
+      const address = this.resolution?.addressSnapshot || item.addressSnapshot
+      const locality = [address?.postalCode, address?.city].filter(Boolean).join(' ')
+      return [address?.street, locality].filter(Boolean).join(', ') || item.label
+    },
+    applyPhoneProfile(profile) {
+      if (this.site || this.locked || this.value !== 'delivery' || this._isDestroyed) return
+      const id = profile?.id || null
+      if (id === this.profileId || (!id && !this.automaticProfileId)) return
+      if (this.selectedAddressId) this.selectAddress(null)
+      this.profileId = id
+      this.automaticProfileId = id
+      return this.loadProfileAddresses(id)
+    },
+    async loadProfileAddresses(id) {
+      this.profileAddresses = []
+      if (!id) return
+      const scope = this.bookContext
+      try {
+        const addresses = await this.$store.dispatch('delivery/loadAddresses', id)
+        if (!this._isDestroyed && scope === this.bookContext) this.profileAddresses = addresses || []
+      } catch (_) {
+        if (!this._isDestroyed && scope === this.bookContext) this.error = 'Le carnet est indisponible. Saisissez une adresse pour cette commande.'
       }
     },
     async selectAddress(id) {
@@ -270,13 +347,14 @@ export default {
       if (this._isDestroyed || sequence !== this.sequence || basis !== this.basis) return null
       this.loading = false
       this.currentQuote = result
+      this.quotedBasis = result ? basis : null
       if (result) this.recommendedFee = result.suggestedFeeCents ?? result.deliveryFeeCents
       this.error = result ? '' : this.delivery.error || 'Le devis est indisponible. Votre panier est conserve.'
       this.$emit('quote', result)
       return result
     },
     confirmQuote() {
-      if (this.disabled || this.locked || !this.available || !this.currentQuote || this.loading) return
+      if (!this.canConfirmQuote) return
       if (Date.parse(this.currentQuote.expiresAt) <= Date.now()) { this.refreshQuote(); return }
       this.confirmedBasis = this.basis
       this.$emit('ready', true)
@@ -296,9 +374,10 @@ export default {
       this.invalidate()
       if (this.locked || !quote || quote.shopId !== this.shopId) return
       this.currentQuote = quote
+      this.quotedBasis = this.basis
       this.recommendedFee = quote.suggestedFeeCents ?? quote.deliveryFeeCents
       this.$emit('quote', quote)
-      this.error = 'Le prix a change. Confirmez le nouveau total avant de payer.'
+      this.error = 'Le prix a changé. Vérifiez le nouveau total avant de valider.'
     },
   },
 }
@@ -306,6 +385,11 @@ export default {
 
 <style scoped>
 .delivery-checkout { min-width: 0; margin-block: 16px; }
+.delivery-checkout--dialog { margin-block: 0; }
+.delivery-address-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; }
+.delivery-saved-selection { min-width: 0; overflow-wrap: anywhere; }
+.delivery-saved-book ::v-deep .v-select__selections { flex-wrap: nowrap; }
+.delivery-saved-book ::v-deep .v-select__selections input { flex: 0 0 0; min-width: 0; padding: 0; }
 .delivery-checkout .v-btn { min-height: 44px; height: auto; white-space: normal; }
 .delivery-checkout ::v-deep .v-btn__content { white-space: normal; }
 .delivery-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }

@@ -125,6 +125,13 @@ export const actions = {
       request => request('get', '/customer-auth/channels', undefined, false),
       channels => context.commit('CHANNELS', channels), { busy: false })
   },
+  loadProfile(context) {
+    if (!context.state.session) return null
+    return scoped(this.$customerApi, context, async (request, { session }) => {
+      const profile = await request('get', '/customer/profile')
+      return profile && profile.id === session.customerId && Number(profile.shopId) === session.shopId ? profile : null
+    }, null, { busy: false, reportError: false })
+  },
   clearChallenge({ commit }) {
     commit('CHALLENGE', null)
     commit('ERROR', null)

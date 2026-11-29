@@ -34,13 +34,18 @@ const matchingFrozenPhoneSession = (root, { phone, shopId, session, member } = {
 
 // Pages supply phoneLookupInput/Enabled and, optionally, name and invalidation hooks.
 const phoneLookupMixin = {
-  data: () => ({ clientPhoneTimer: null, clientPhoneGeneration: 0 }),
+  data: () => ({ clientPhoneTimer: null, clientPhoneGeneration: 0, clientPhoneSuggestedName: null }),
   computed: {
-    phoneLookupScope() { return JSON.stringify([phoneOwner(this.$store.state), this.phoneLookupEnabled]) },
-    clientPhoneResult() { return this.phoneLookupEnabled && this.$store.state.clientPhone && this.$store.state.clientPhone.result || null },
+    clientLookupEnabled() { return this.phoneLookupEnabled },
+    phoneLookupScope() { return JSON.stringify([phoneOwner(this.$store.state), this.clientLookupEnabled]) },
+    clientPhoneResult() {
+      const state = this.$store.state.clientPhone
+      return this.clientLookupEnabled && state && state.phone === completePhone(this.phoneLookupInput)
+        && state.owner === phoneOwner(this.$store.state) ? state.result : null
+    },
     clientPhonePoints() { return availablePoints(this.clientPhoneResult) },
     clientPhoneMessage() {
-      if (!this.phoneLookupEnabled) return ''
+      if (!this.clientLookupEnabled) return ''
       const state = this.$store.state.clientPhone || {}
       if (state.busy) return 'Recherche du client…'
       if (state.result && state.result.status === 'ambiguous') return 'Plusieurs fiches correspondent à ce téléphone. Le restaurant pourra les rapprocher.'
@@ -65,7 +70,12 @@ const phoneLookupMixin = {
       this.$store.dispatch('clientPhone/reset')
       if (invalidate && this.invalidatePhoneLoyalty) this.invalidatePhoneLoyalty()
       const phone = completePhone(this.phoneLookupInput)
-      if (!this.phoneLookupEnabled || !phone) return
+      const previous = this.clientPhoneSuggestedName
+      if (previous && (previous.phone !== phone || previous.scope !== this.phoneLookupScope)) {
+        if (this.clearClientPhoneName && this.phoneLookupName === previous.name) this.clearClientPhoneName()
+        this.clientPhoneSuggestedName = null
+      }
+      if (!this.clientLookupEnabled || !phone) return
       const scope = this.phoneLookupScope
       this.clientPhoneTimer = setTimeout(async () => {
         if (this._isDestroyed || generation !== this.clientPhoneGeneration || scope !== this.phoneLookupScope) return

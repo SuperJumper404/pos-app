@@ -173,12 +173,15 @@
             :discount="deliveryDiscount"
             :site="isSiteCheckout"
             :cashier="!isSiteCheckout"
+            :customer-draft="{ name: formuser.customer, contactPhone: formuser.phone }"
+            :phone-profile="clientPhoneResult && clientPhoneResult.customer"
             :disabled="loadingBtn || stripePreparing"
             :locked="deliveryAttemptLocked"
             @quote="acceptDeliveryQuote"
             @address="deliveryResolution = $event"
             @ready="deliveryConfirmed = $event"
             @customer="selectDeliveryCustomer"
+            @verified-profile="selectVerifiedProfile"
           />
           <v-alert v-if="deliveryAttemptLocked" type="info" text>
             Cette tentative reste liee a son adresse et a son total initial.
@@ -245,13 +248,13 @@
                 label="Numéro de téléphone"
                 :rules="customerPhoneRules"
                 placeholder="06 12 34 56 78"
-                :hint="phoneLookupEnabled ? 'Votre numéro permet de retrouver votre fiche client.' : ''"
-                :persistent-hint="phoneLookupEnabled"
+                :hint="isSiteCheckout ? 'Confirmez ce numéro pour accéder à votre profil.' : clientLookupEnabled ? 'Le numéro permet de retrouver la fiche client.' : ''"
+                :persistent-hint="clientLookupEnabled || isSiteCheckout"
                 validate-on-blur
                 class="mb-5"
                 :required="customerPhoneRequired"
               ></v-text-field>
-              <p v-if="clientPhoneResult && clientPhonePoints != null" class="mt-n4 mb-4 text-body-2" role="status"><strong>{{ clientPhoneResult.created ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</p>
+              <p v-if="clientPhoneResult && clientPhonePoints != null" class="mt-n4 mb-4 text-body-2" role="status"><strong>{{ clientPhoneResult.created && !clientPhoneResult.knownFromHistory ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</p>
               <p v-else-if="clientPhoneMessage" class="mt-n4 mb-4 text-body-2 text--secondary" role="status">{{ clientPhoneMessage }}</p>
               <v-checkbox
                 v-if="!deliveryContext"
@@ -695,11 +698,17 @@ export default {
       notes: '',
       isTakeaway: false,
     },
+    verifiedProfileFields: {},
     // Pour le moment on a que l'espece
     items: ['Carte Bleu ', 'Espèce', 'Ticket Restaurant'],
   }),
   computed: {
     phoneLookupInput() { return this.formuser.phone },
+    phoneLookupName() { return this.formuser.customer },
+    clientLookupEnabled() {
+      const user = this.$store.state.users?.user || {}
+      return this.phoneLookupEnabled || (user.session_subject === 'staff' && this.deliveryContext && !this.isOrderEditActive)
+    },
     phoneLookupEnabled() {
       const user = this.$store.state.users && this.$store.state.users.user || {}
       return user.session_subject === 'service_point' && (user.source || user.order_source) === 'table_qr' && !this.isSiteCheckout && !this.isDelivery && !this.isOrderEditActive
@@ -1203,6 +1212,28 @@ export default {
       if (this.deliveryAttemptLocked || !profile) return
       this.formuser.customer = profile.name
       this.formuser.phone = profile.contactPhone || ''
+    },
+    selectVerifiedProfile(profile) {
+      if (!this.isSiteCheckout || this.deliveryAttemptLocked) return
+      for (const [key, value] of Object.entries(this.verifiedProfileFields)) {
+        if (this.formuser[key] === value) this.formuser[key] = ''
+      }
+      this.verifiedProfileFields = {}
+      if (!profile || Number(profile.shopId) !== this.checkoutShopId) return
+      for (const [key, value] of [['customer', profile.name], ['phone', profile.contactPhone]]) {
+        if (value && !String(this.formuser[key] || '').trim()) {
+          this.formuser[key] = value
+          this.verifiedProfileFields[key] = value
+        }
+      }
+    },
+    onClientPhoneResolved(result) {
+      if (this.deliveryAttemptLocked || String(this.formuser.customer || '').trim() || result?.status !== 'resolved' || !result.customer?.name) return
+      this.formuser.customer = result.customer.name
+      this.clientPhoneSuggestedName = { phone: result.phone, name: result.customer.name, scope: this.phoneLookupScope }
+    },
+    clearClientPhoneName() {
+      if (!this.deliveryAttemptLocked) this.formuser.customer = ''
     },
     acceptDeliveryQuote(quote) {
       this.deliveryConfirmed = false

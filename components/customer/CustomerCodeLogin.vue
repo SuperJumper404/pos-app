@@ -55,7 +55,10 @@
 
 <script>
 export default {
-  props: { mode: { type: String, default: 'login', validator: value => ['login', 'link'].includes(value) } },
+  props: {
+    mode: { type: String, default: 'login', validator: value => ['login', 'link'].includes(value) },
+    initialPhone: { type: String, default: '' },
+  },
   data() {
     return { channel: '', destination: '', code: '', submitting: false, validationError: '', now: Date.now(), timer: null }
   },
@@ -88,7 +91,12 @@ export default {
   watch: {
     availableChannels: {
       immediate: true,
-      handler(items) { if (!items.some(item => item.value === this.channel)) this.channel = items.length ? items[0].value : '' },
+      handler(items) {
+        if (items.some(item => item.value === this.channel)) return
+        const preferred = (this.initialPhone && items.find(item => item.value !== 'email')) || items[0]
+        this.channel = preferred?.value || ''
+        if (this.channel && this.channel !== 'email' && this.initialPhone) this.destination = this.initialPhone
+      },
     },
   },
   mounted() {

@@ -1,8 +1,8 @@
 <template>
   <div class="delivery-address-input">
-    <v-autocomplete v-if="!manual"
+    <v-autocomplete v-if="!manual && !(compact && storedChoice)"
       :value="googleChoice || storedChoice" :search-input.sync="query" :items="storedChoice ? [storedChoice] : suggestions" item-text="label" item-value="placeId"
-      return-object no-filter clearable outlined label="Rechercher une adresse" autocomplete="off" maxlength="255"
+      return-object no-filter clearable outlined :dense="compact" label="Rechercher une adresse" autocomplete="off" maxlength="255"
       :disabled="disabled" :loading="searching || resolving" :menu-props="{ maxHeight: 320, contentClass: 'delivery-address-menu' }"
       :no-data-text="searching ? 'Recherche en cours...' : searched ? 'Aucune adresse trouvee' : 'Adresse'"
       @change="chooseSuggestion"
@@ -25,7 +25,7 @@
         <v-icon left>mdi-map-marker-check-outline</v-icon>Vérifier l’adresse
       </v-btn>
     </template>
-    <v-btn v-if="!manual || suggester" text small class="text-none mb-2" :disabled="disabled" @click="toggleManual">
+    <v-btn v-if="(!manual || suggester) && !(compact && storedChoice)" text small class="text-none mb-2" :disabled="disabled" @click="toggleManual">
       {{ manual ? 'Revenir à la recherche' : 'Saisir l’adresse manuellement' }}
     </v-btn>
     <v-expansion-panels v-if="showInstructions" flat>
@@ -62,6 +62,7 @@ export default {
     suggester: { type: Function, default: null },
     disabled: { type: Boolean, default: false },
     showInstructions: { type: Boolean, default: true },
+    compact: { type: Boolean, default: false },
     contextKey: { type: [String, Number], default: '' },
   },
   data() {
