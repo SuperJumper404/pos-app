@@ -11,7 +11,7 @@
     </v-alert>
 
     <v-select
-      v-if="settings.mollie.connected"
+      v-if="settings.mollie.connected && profiles.length"
       v-model="profileId"
       :items="profiles"
       item-text="name"
@@ -21,8 +21,18 @@
       outlined
       dense
     />
+    <v-text-field
+      v-else-if="settings.mollie.connected && profilesLoaded"
+      v-model.trim="profileId"
+      :disabled="Boolean(busy) || settings.activeProvider === 'mollie'"
+      label="Identifiant du profil Mollie"
+      hint="Copiez l’identifiant pfl_ du profil dans Réglages → Profils chez Mollie."
+      persistent-hint
+      outlined
+      dense
+    />
     <v-btn
-      v-if="profileId && profileId !== settings.mollie.profileId"
+      v-if="isValidProfile && profileId !== settings.mollie.profileId"
       text
       color="primary"
       class="mb-3 text-none"
@@ -46,11 +56,14 @@
       color="primary"
       class="text-none"
       :loading="busy === 'activate'"
-      :disabled="Boolean(busy)"
+      :disabled="Boolean(busy) || (selectedProvider === 'mollie' && !hasSavedProfile)"
       @click="activate"
     >
       Activer {{ providerLabel(selectedProvider) }}
     </v-btn>
+    <p v-if="selectedProvider === 'mollie' && !hasSavedProfile" class="mt-2 mb-0">
+      Enregistrez un profil Mollie pour activer le prestataire.
+    </p>
   </section>
 </template>
 
@@ -66,12 +79,21 @@ export default {
     providers,
     settings: null,
     profiles: [],
+    profilesLoaded: false,
     profileId: null,
     selectedProvider: 'stripe',
     busy: '',
     message: '',
     messageType: 'warning',
   }),
+  computed: {
+    isValidProfile() {
+      return typeof this.profileId === 'string' && /^pfl_[a-z0-9]{1,60}$/i.test(this.profileId)
+    },
+    hasSavedProfile() {
+      return this.isValidProfile && this.profileId === this.settings?.mollie.profileId
+    },
+  },
   mounted() {
     this.reload()
   },
@@ -93,6 +115,8 @@ export default {
       this.$emit('settings', settings)
     },
     async reload() {
+      this.message = ''
+      this.profilesLoaded = false
       try {
         const { data } = await this.$axios.get(endpoint, this.options())
         this.applySettings(data.data)
@@ -103,6 +127,8 @@ export default {
         }
       } catch (error) {
         if (this.settings) this.showError(error)
+      } finally {
+        this.profilesLoaded = true
       }
     },
     showError(error) {
@@ -110,6 +136,7 @@ export default {
       this.message = error.response?.data?.message || 'Impossible de vérifier le prestataire. Réessayez.'
     },
     async saveProfile() {
+      if (!this.isValidProfile || this.busy) return
       this.busy = 'profile'
       this.message = ''
       try {
@@ -125,6 +152,7 @@ export default {
       }
     },
     async activate() {
+      if (this.busy || (this.selectedProvider === 'mollie' && !this.hasSavedProfile)) return
       this.busy = 'activate'
       this.message = ''
       try {
