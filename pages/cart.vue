@@ -760,8 +760,10 @@ export default {
       return this.isQrClient && isCounterPaymentAllowed(this.qrPaymentMode)
     },
     isMollieQr() {
+      const configuredProvider = this.$store.get('shop/qr_payment_provider')
       return this.phoneLookupEnabled && qrProvider(this.$store.get('cart/clientOrderPayload'),
-        this.$store.get('shop/active_payment_provider'), this.mollieBankMethods) === 'mollie'
+        configuredProvider || this.$store.get('shop/active_payment_provider'),
+        configuredProvider ? [] : this.mollieBankMethods) === 'mollie'
     },
     mollieBankMethods() {
       const methods = this.$store.get('shop/mollie_qr_bank_methods')

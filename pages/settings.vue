@@ -458,16 +458,17 @@
             <PaymentProviderSettings
               v-if="isAdmin"
               ref="paymentProviderSettings"
-              @settings="paymentProviderSettings = $event"
+              @settings="applyPaymentProviderSettings"
             />
             <v-select
               v-if="isAdmin && paymentProviderSettings && paymentProviderSettings.mollie.connected"
-              v-model="terminalProvider"
-              :items="['stripe', 'mollie']"
+              :value="terminalProvider || activePaymentProvider"
+              :items="[{ text: 'Stripe', value: 'stripe' }, { text: 'Mollie', value: 'mollie' }]"
               class="mt-5"
-              label="Terminaux à configurer"
+              label="Terminaux à afficher"
               outlined
               dense
+              @input="terminalProvider = $event"
             />
             <StripeTerminalReaders
               v-if="isAdmin"
@@ -1122,6 +1123,10 @@ export default {
       } catch (error) {
         return false
       }
+    },
+    applyPaymentProviderSettings(settings) {
+      if (settings.activeProvider !== this.paymentProviderSettings?.activeProvider) this.terminalProvider = null
+      this.paymentProviderSettings = settings
     },
     refreshPaymentProviders() {
       this.$refs.paymentProviderSettings?.reload()

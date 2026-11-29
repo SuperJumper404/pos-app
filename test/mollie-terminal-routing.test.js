@@ -221,17 +221,32 @@ test('Mollie activation displays the server refusal and keeps Stripe active', as
   const instance = {
     ...component.data(),
     $axios: axios,
-    selectedProvider: 'mollie',
     hasSavedProfile: true,
     settings: { activeProvider: 'stripe' },
   }
   for (const [name, method] of Object.entries(component.methods)) instance[name] = method.bind(instance)
 
-  await instance.activate()
+  await instance.activate('terminal', 'mollie')
 
   assert.equal(instance.message, message)
   assert.equal(instance.messageType, 'warning')
   assert.equal(instance.settings.activeProvider, 'stripe')
   assert.equal(instance.busy, '')
   assert.deepEqual(notifications, [])
+
+  const requests = []
+  const settings = { activeProvider: 'stripe', qrProvider: 'mollie', mollie: { profileId: 'pfl_saved' } }
+  instance.$store = { dispatch() {} }
+  instance.$emit = () => {}
+  instance.$axios = { patch: async (_endpoint, payload) => {
+    requests.push(payload)
+    return { data: { data: settings } }
+  } }
+  await instance.activate('qr', 'mollie')
+  assert.deepEqual(requests, [{ provider: 'mollie', channel: 'qr' }])
+  const channels = component.computed.channels.call(instance)
+  assert.deepEqual(channels.map(({ key, active, target }) => [key, active, target]), [
+    ['qr', 'mollie', 'stripe'],
+    ['terminal', 'stripe', 'mollie'],
+  ])
 })

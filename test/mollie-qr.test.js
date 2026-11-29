@@ -51,6 +51,12 @@ test('table QR payment persists its processor and shows the matching payment nam
   const vmState = { phoneLookupEnabled: true, $store: { get: key => current[key] },
     roundPrice: value => value, total: 12, formuser: {}, dataCart: [], isMollieQr: true }
   assert.equal(component.computed.isMollieQr.call(vmState), true)
+  current['shop/qr_payment_provider'] = 'stripe'
+  vmState.mollieBankMethods = ['bancontact']
+  assert.equal(component.computed.isMollieQr.call(vmState), false, 'the selected QR provider takes precedence over terminal settings')
+  current['shop/qr_payment_provider'] = 'mollie'
+  current['shop/active_payment_provider'] = 'stripe'
+  assert.equal(component.computed.isMollieQr.call(vmState), true)
   const payload = component.methods.buildOrderPayload.call(vmState, 'Stripe', true)
   assert.equal(payload.qrPaymentProvider, 'mollie')
   assert.equal(payload.payment, 'Mollie')
