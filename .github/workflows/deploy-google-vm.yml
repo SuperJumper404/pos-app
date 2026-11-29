@@ -29,13 +29,16 @@ jobs:
         shell: bash
         env:
           SSHPASS: ${{ secrets.GOOGLE_VM_PASSWORD }}
+          VM_KNOWN_HOSTS: ${{ secrets.GOOGLE_VM_KNOWN_HOSTS }}
           OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
+          : "${SSHPASS:?Missing GOOGLE_VM_PASSWORD}" "${VM_KNOWN_HOSTS:?Missing GOOGLE_VM_KNOWN_HOSTS}"
           if ! command -v sshpass >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y sshpass; fi
           umask 077
           mkdir -p ~/.ssh
-          sshpass -e ssh -o PreferredAuthentications=password \
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o PreferredAuthentications=password \
             -p 22 ns_ayness@34.61.179.207 \
             bash -se -- "$OPERATION" "$GITHUB_SHA" <<'REMOTE'
           set -euo pipefail
