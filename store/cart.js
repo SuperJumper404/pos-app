@@ -149,6 +149,7 @@ const buildCheckoutPayload = (params, clientOrderToken) => ({
     ? { service_point_id: params.servicePointId || params.service_point_id }
     : { customerID: params.customerID }),
   payment: params.payment,
+  ...(params.mollieBankMethod && { mollie_bank_method: params.mollieBankMethod }),
   is_takeaway: params.isTakeaway === true,
   remark: params.remark,
   phone: params.phone,
@@ -397,6 +398,7 @@ export const actions = {
       const response = payload.fulfillment_type === 'delivery' || params.customerSession
         ? await dispatch('delivery/checkoutRequest', { endpoint, payload, customerSession: params.customerSession }, { root: true })
         : await this.$axios.post(endpoint, payload, {
+        ...(payload.mollie_bank_method && { skipGlobalErrorNotification: true }),
         headers: {
           Authorization: `Bearer ${readAuthToken()}`,
         },
@@ -420,7 +422,9 @@ export const actions = {
           data = financialData
         }
       }
-      if (data && data.orderId) commit('ADD_ORDER_SENT', data.orderId)
+      if (data && data.orderId && (!payload.mollie_bank_method || data.state === 'paid')) {
+        commit('ADD_ORDER_SENT', data.orderId)
+      }
       dispatch('set/message', response?.data?.message || '')
       if (stripe) {
         if (data && data.orderId) {

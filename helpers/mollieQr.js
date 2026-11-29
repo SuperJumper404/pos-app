@@ -1,5 +1,5 @@
-const qrProvider = (saved, active) =>
-  (saved && saved.stripe ? saved.qrPaymentProvider : active) === 'mollie' ? 'mollie' : 'stripe'
+const qrProvider = (saved, active, bankMethods = []) =>
+  (saved && saved.stripe ? saved.qrPaymentProvider : bankMethods.length ? 'mollie' : active) === 'mollie' ? 'mollie' : 'stripe'
 
 const qrPaymentEndpoint = provider => provider === 'mollie'
   ? '/baseurl/api/v1/mollie/payments/qr-table'

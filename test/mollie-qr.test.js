@@ -1,6 +1,17 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
 const { qrProvider, qrPaymentEndpoint, mountMollieCheckout } = require('../helpers/mollieQr')
+
+test('a bank QR override routes new orders to Mollie and preserves the original method on retry', () => {
+  const { buildCheckoutIntentSignature } = require('../helpers/counterCheckout')
+  const input = { payment: 'Mollie', stripe: true, dataCart: [], total: 10 }
+  assert.equal(qrProvider(null, 'stripe', ['bancontact', 'paybybank']), 'mollie')
+  assert.equal(qrProvider({ stripe: true }, 'stripe', ['bancontact', 'paybybank']), 'stripe')
+  assert.notEqual(
+    buildCheckoutIntentSignature({ ...input, mollieBankMethod: 'bancontact' }),
+    buildCheckoutIntentSignature({ ...input, mollieBankMethod: 'paybybank' })
+  )
+})
 test('a saved legacy attempt stays on Stripe and a Mollie attempt survives a provider switch', () => {
   assert.equal(qrProvider({ stripe: true }, 'mollie'), 'stripe')
   assert.equal(qrProvider({ stripe: true, qrPaymentProvider: 'mollie' }, 'stripe'), 'mollie')

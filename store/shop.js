@@ -36,6 +36,7 @@ export const state = () => ({
   clickAndCollectServicePoint: null,
   qr_payment_mode: 'stripe_before_order',
   active_payment_provider: 'stripe',
+  mollie_qr_bank_methods: [],
   stripe_connected: false,
   stripe_onboarding_complete: false,
   stripe_charges_enabled: false,
@@ -75,6 +76,7 @@ export const actions = {
           'set/active_payment_provider',
           response.data.data[0].active_payment_provider === 'mollie' ? 'mollie' : 'stripe'
         )
+        dispatch('set/mollie_qr_bank_methods', [])
         console.log('Shop Info received', response)
         // dispatch('set/insertId', response.data.data.insertId)
         dispatch('set/shop_name', response.data.data[0].shop_name)
@@ -185,6 +187,7 @@ export const actions = {
           'set/active_payment_provider',
           response.data.data.active_payment_provider === 'mollie' ? 'mollie' : 'stripe'
         )
+        dispatch('set/mollie_qr_bank_methods', response.data.data.mollie_qr_bank_methods || [])
         console.log('Shop Info received CLick and Collect', response)
         // dispatch('set/insertId', response.data.data.insertId)
         dispatch('set/shop_name', response.data.data.shop_name)

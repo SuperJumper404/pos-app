@@ -281,14 +281,40 @@
               hide-details
               @change="setOrderEditTakeaway"
             ></v-checkbox>
+            <div v-if="showMollieBankOptions" class="cart-payment-choices mb-4">
+              <v-btn
+                v-for="option in mollieBankOptions"
+                :key="option.value"
+                type="button"
+                block
+                outlined
+                color="primary"
+                class="cart-checkout-btn mb-2 text-none"
+                :disabled="!isValue || loadingBtn || stripePreparing || hasReconfigurationRequired"
+                @click="startMollieBankPayment(option.value)"
+              >
+                {{ option.text }}
+              </v-btn>
+            </div>
             <div
               v-show="showStripePaymentPanel"
               class="stripe-checkout-panel mb-4"
             >
-              <div v-show="isMollieQr && !mollieWaiting">
+              <div v-show="isMollieQr && !isMollieBankQr && !mollieWaiting">
                 <div ref="mollieWallets"></div>
                 <div ref="mollieCard"></div>
               </div>
+              <v-btn
+                v-if="isMollieBankQr && mollieBankCheckoutUrl"
+                type="button"
+                block
+                color="primary"
+                class="cart-checkout-btn mb-2 text-none"
+                :disabled="stripeConfirmationDisabled"
+                @click="resumeMollieBankPayment"
+              >
+                Continuer le paiement Mollie
+              </v-btn>
               <v-alert v-if="isMollieQr && mollieWaiting" type="info" text>
                 Vérification du paiement en cours…
               </v-alert>
@@ -584,6 +610,8 @@ export default {
     loadingBtn: false,
     loadPage: false,
     mollieWaiting: false,
+    mollieBankMethod: null,
+    mollieBankCheckoutUrl: '',
     mollieCleanup: null,
     mollieRefreshTimer: null,
     stripe: null,
@@ -706,7 +734,25 @@ export default {
     },
     isMollieQr() {
       return this.phoneLookupEnabled && qrProvider(this.$store.get('cart/clientOrderPayload'),
-        this.$store.get('shop/active_payment_provider')) === 'mollie'
+        this.$store.get('shop/active_payment_provider'), this.mollieBankMethods) === 'mollie'
+    },
+    mollieBankMethods() {
+      const methods = this.$store.get('shop/mollie_qr_bank_methods')
+      return Array.isArray(methods) ? methods : []
+    },
+    mollieBankOptions() {
+      return [
+        { text: 'Bancontact', value: 'bancontact' },
+        { text: 'Pay by Bank', value: 'paybybank' },
+      ].filter(option => this.mollieBankMethods.includes(option.value))
+    },
+    isMollieBankQr() {
+      if (!this.isMollieQr) return false
+      const attempt = this.$store.get('cart/clientOrderPayload')
+      return attempt?.stripe ? Boolean(attempt.mollie_bank_method) : this.mollieBankOptions.length > 0
+    },
+    showMollieBankOptions() {
+      return this.isMollieBankQr && this.isStripeCheckout && !this.stripeOrderId
     },
     isQrStripeAvailable() {
       if (this.isMollieQr) return true
@@ -785,6 +831,7 @@ export default {
       )
     },
     showFooterCheckoutButton() {
+      if (this.isMollieBankQr && this.isStripeCheckout) return false
       return !(
         (this.isStripeCheckout || this.isStripeOrderEdit) &&
         this.stripePaymentReady
@@ -1153,6 +1200,7 @@ export default {
       this.restoringCheckoutPayload = true
       if (this.isQrClient && payload.fulfillment_type !== 'delivery') {
         this.selectedCheckoutFlow = payload.stripe === true ? 'stripe' : 'order'
+        this.mollieBankMethod = payload.mollie_bank_method || null
       }
       if (payload.fulfillment_type === 'delivery') {
         this.$store.dispatch('delivery/setDiscount', { type: payload.discount_type || 'none', value: payload.discount_value || 0 })
@@ -1411,7 +1459,7 @@ export default {
       this.stripeAutoPrepareTimeout = null
     },
     shouldPrepareStripeCheckout() {
-      if (this.isDelivery) return false
+      if (this.isDelivery || this.isMollieBankQr) return false
       if (this.isOrderEditActive) return false
       if (this.repriceDialog || this.customizationDialog) return false
       if (this.isFlexibleQrCheckout && this.selectedCheckoutFlow !== 'stripe') return false
@@ -1436,7 +1484,7 @@ export default {
       }, 600)
     },
     resetStripePaymentElement() {
-      if (this.mollieRefreshTimer || this.mollieCleanup || this.mollieWaiting) this.teardownMollieCheckout()
+      if (this.mollieRefreshTimer || this.mollieCleanup || this.mollieWaiting || this.mollieBankCheckoutUrl) this.teardownMollieCheckout()
       this.clearStripeAutoPrepareTimeout()
       this.stripe = null
       this.stripeElements = null
@@ -1627,6 +1675,28 @@ export default {
           error?.message || 'Impossible d’initialiser le paiement Stripe.'
       }
     },
+    async startMollieBankPayment(method) {
+      if (!this.showMollieBankOptions || !this.mollieBankMethods.includes(method) ||
+          this.stripePreparing || this.loadingBtn || !this.isValue || this.hasReconfigurationRequired) return
+      if (this.isKitchenClosed) {
+        this.kitchenClosedSnackbar = true
+        return
+      }
+      if (!this.guardCustomerPhone()) return
+      this.mollieBankMethod = method
+      this.selectedCheckoutFlow = 'stripe'
+      if (!this.checkoutPayloadCanStart) {
+        this.guardCheckoutConfirmation()
+        return
+      }
+      await this.prepareStripePaymentElement(true)
+      if (this.mollieBankCheckoutUrl) this.resumeMollieBankPayment()
+    },
+    resumeMollieBankPayment() {
+      if (this.isMollieBankQr && this.mollieBankCheckoutUrl && this.guardCheckoutConfirmation()) {
+        window.location.assign(this.mollieBankCheckoutUrl)
+      }
+    },
     async paymentBtn() {
       if (!this.guardDeliveryPayment()) return
       if (this.isKitchenClosed && !this.isOrderEditActive) {
@@ -1639,6 +1709,7 @@ export default {
       this.selectedCheckoutFlow = flow
 
       if (flow === 'stripe') {
+        if (this.isMollieBankQr) return
         if (!this.stripePaymentReady) {
           if (!this.checkoutPayloadCanStart) {
             this.guardCheckoutConfirmation()
@@ -1768,6 +1839,7 @@ export default {
         dataCart: this.dataCart,
         stripe,
         ...(stripe && this.isMollieQr ? { qrPaymentProvider: 'mollie' } : {}),
+        ...(stripe && this.isMollieBankQr && this.mollieBankMethod ? { mollieBankMethod: this.mollieBankMethod } : {}),
         repriceConfirmation: repriceConfirmation || (this.isDelivery && this.$store.get('cart/clientOrderStatus') === 'reprice_required' && this.deliveryConfirmed),
       }
     },
@@ -1892,6 +1964,7 @@ export default {
       if (this.mollieCleanup) this.mollieCleanup()
       this.mollieCleanup = null
       this.mollieWaiting = false
+      this.mollieBankCheckoutUrl = ''
     },
     scheduleMollieRefresh(orderId) {
       clearTimeout(this.mollieRefreshTimer)
@@ -1936,6 +2009,7 @@ export default {
         return
       }
       this.mollieWaiting = state !== 'open'
+      this.mollieBankCheckoutUrl = this.isMollieBankQr && state === 'open' ? payment.checkoutUrl || '' : ''
       this.stripePaymentReady = true
       if (state === 'open' && payment.clientAccessToken && !this.mollieCleanup) {
         try {

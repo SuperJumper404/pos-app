@@ -2,7 +2,11 @@
   <section v-if="settings" aria-label="Prestataire de paiement">
     <v-divider class="my-5" />
     <h4 class="mb-2">Prestataire de paiement</h4>
-    <p class="mb-3">
+    <p v-if="settings.qrBankMethods && settings.qrBankMethods.length" class="mb-3">
+      Mollie traite les nouveaux paiements QR par Bancontact et Pay by Bank.
+      {{ providerLabel(settings.activeProvider) }} traite les nouveaux paiements TPE.
+    </p>
+    <p v-else class="mb-3">
       {{ providerLabel(settings.activeProvider) }} traite les nouveaux paiements QR et TPE.
     </p>
 
