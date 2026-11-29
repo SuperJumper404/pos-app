@@ -162,6 +162,9 @@ export default function ({ $axios, redirect, store }) {
 
   $axios.onError(async (error) => {
     const status = error.response && error.response.status
+    // Nuxt Axios treats a fulfilled error handler as a recovered request.
+    if (status !== 401 && error.config?.skipGlobalErrorNotification) throw error
+
     const backendMessage =
       error.response && error.response.data && error.response.data.message
     const message = backendMessage || errorMessageByStatus(status)

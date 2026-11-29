@@ -191,3 +191,47 @@ test('Mollie reader choices and historical payments retain distinct provider lab
   assert.equal(normalizePaymentMethod('Caisse', 'mollie_terminal'), 'TPE Mollie')
   assert.equal(normalizePaymentMethod('Caisse', 'stripe_terminal'), 'TPE Stripe')
 })
+
+test('Mollie activation displays the server refusal and keeps Stripe active', async () => {
+  const root = path.resolve(__dirname, '..')
+  const pluginPath = path.join(root, 'plugins/axios.js')
+  const plugin = compileFunction(
+    readFileSync(pluginPath, 'utf8').replace('export default', 'return'),
+    ['require']
+  )(createRequire(pluginPath))
+  const message = 'Terminez la vérification du compte et du profil auprès de Mollie.'
+  const axios = require('axios').create({
+    adapter: config => Promise.reject(Object.assign(new Error('Conflict'), {
+      config,
+      response: {
+        status: 409,
+        data: { success: false, message, data: { code: 'MOLLIE_PROFILE_NOT_READY' } },
+      },
+    })),
+  })
+  axios.onError = handler => axios.interceptors.response.use(
+    undefined,
+    error => handler(error) || Promise.reject(error)
+  )
+  const notifications = []
+  plugin({ $axios: axios, store: { dispatch: (...args) => notifications.push(args) } })
+
+  const source = parseComponent(readFileSync(path.join(root, 'components/settings/PaymentProviderSettings.vue'), 'utf8')).script.content
+  const component = compileFunction(source.replace('export default', 'return'), ['localStorage'])({ getItem: () => 'admin' })
+  const instance = {
+    ...component.data(),
+    $axios: axios,
+    selectedProvider: 'mollie',
+    hasSavedProfile: true,
+    settings: { activeProvider: 'stripe' },
+  }
+  for (const [name, method] of Object.entries(component.methods)) instance[name] = method.bind(instance)
+
+  await instance.activate()
+
+  assert.equal(instance.message, message)
+  assert.equal(instance.messageType, 'warning')
+  assert.equal(instance.settings.activeProvider, 'stripe')
+  assert.equal(instance.busy, '')
+  assert.deepEqual(notifications, [])
+})
