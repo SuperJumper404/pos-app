@@ -166,6 +166,17 @@ test('staff order details show phone, delivery destination and any existing loya
   assert.doesNotMatch(await render(archived, staff, false), /order-customer-contact/)
 })
 
+test('the Nuxt Vue 2 template transpiler accepts order contact views', () => {
+  const compiler = require('vue-template-compiler')
+  const transpile = require('vue-template-es2015-compiler')
+  for (const relative of ['pages/orders/detail/_id.vue', 'pages/history/index.vue', 'components/orders/OrderCustomerContact.vue']) {
+    const source = fs.readFileSync(path.join(root, relative), 'utf8')
+    const compiled = compiler.compile(compiler.parseComponent(source).template.content)
+    assert.deepEqual(compiled.errors, [], relative)
+    assert.doesNotThrow(() => transpile(`function render() {${compiled.render}}`), relative)
+  }
+})
+
 test('paid staff details retain the order contact name and fall back to the linked fiche', async () => {
   const source = fs.readFileSync(path.join(root, 'pages/orders/detail/_id.vue'), 'utf8')
   const template = source.match(/<div class="order-detail-customer__name"[\s\S]*?<\/div>/)[0]
@@ -177,7 +188,8 @@ test('paid staff details retain the order contact name and fall back to the link
     const profile = { customer: { ...member.customer, name: 'Canonical name' }, loyalty: null }
     const order = { shopid: 7, customer: name, payment_status: 'paid', clientProfile: profile }
     const store = { state: { authenticated: true, users: { user: { shopid: 7, access: 4, session_subject: 'staff' } } } }
-    const page = new Vue({ data: () => ({ orderSummary: order }), computed: { clientProfile: options.computed.clientProfile },
+    const { clientProfile, orderCustomerName } = options.computed
+    const page = new Vue({ data: () => ({ orderSummary: order }), computed: { clientProfile, orderCustomerName },
       beforeCreate() { this.$store = store }, render: vm.compileFunction(compiled.render, []), staticRenderFns: compiled.staticRenderFns.map(code => vm.compileFunction(code, [])) })
     const html = await renderer.renderToString(page)
     assert(html.includes(name || profile.customer.name))

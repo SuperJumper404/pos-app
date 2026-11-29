@@ -78,7 +78,7 @@
             <v-icon color="primary" aria-hidden="true">mdi-account-outline</v-icon>
             <div class="order-detail-customer__content">
               <span class="order-detail-header__label">Client</span>
-              <div class="order-detail-customer__name">{{ orderSummary.customer || clientProfile?.customer.name || '—' }}</div>
+              <div class="order-detail-customer__name">{{ orderCustomerName }}</div>
               <OrderCustomerContact :order="orderSummary" show-email />
             </div>
           </section>
@@ -668,6 +668,9 @@ export default {
   },
 
   computed: {
+    orderCustomerName() {
+      return this.orderSummary?.customer || this.clientProfile?.customer.name || '—'
+    },
     clientProfile() {
       const user = this.$store.state.users && this.$store.state.users.user || {}
       const order = this.orderSummary
