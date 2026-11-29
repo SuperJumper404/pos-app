@@ -634,9 +634,10 @@ export const actions = {
         `${qrPaymentEndpoint(qrProvider(state?.clientOrderPayload))}/${orderId}/pay-at-counter`,
         {},
         {
+          skipGlobalErrorNotification: true,
           headers: {
             Authorization: `Bearer ${localStorage.getItem('token')}`,
-            ...(state?.clientOrderPayload?.qrPaymentProvider === 'mollie' && { 'X-Checkout-Token': state.clientOrderToken }),
+            ...(state?.clientOrderToken && { 'X-Checkout-Token': state.clientOrderToken }),
           },
         }
       )
@@ -651,13 +652,11 @@ export const actions = {
         return true
       })
       .catch((error) => {
-        dispatch('set/message', error.response?.data?.message)
-        dispatch(
-          'notifications/error',
-          error.response?.data?.message || 'Impossible d’envoyer la commande.',
-          { root: true }
-        )
-        return false
+        const result = error.response?.data
+        if (result?.data?.state) return result.data
+        const message = result?.message || 'Impossible d’envoyer la commande.'
+        dispatch('set/message', message)
+        return { error: message }
       })
   },
 }

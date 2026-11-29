@@ -65,4 +65,39 @@ test('table QR payment persists its processor and shows the matching payment nam
   }
   await component.methods.applyMollieCheckout.call(bankCheckout, { state: 'canceled' })
   assert.equal(bankCheckout.checkoutErrorMessage, 'Le paiement Mollie n’a pas abouti. Vous pouvez réessayer.')
+
+  const counter = {
+    isMollieBankQr: true,
+    stripeOrderId: 42,
+    guardCheckoutConfirmation: () => true,
+    formuser: {},
+    $store: { dispatch: async () => { throw new Error('A blocked payment must not be sent to the counter') } },
+  }
+  Object.defineProperty(counter, 'counterPaymentBlocked', {
+    get: () => component.computed.counterPaymentBlocked.call(counter),
+  })
+  await component.methods.orderWithoutPayment.call(counter)
+  const results = []
+  counter.mollieCanPayAtCounter = true
+  counter.$store.dispatch = async () => ({ state: 'paid', orderId: 42 })
+  counter.applyMollieCheckout = async payment => results.push(payment.state)
+  await component.methods.orderWithoutPayment.call(counter)
+  assert.deepEqual(results, ['paid'])
+  counter.$store.dispatch = async () => ({ state: 'canceled', orderId: 42 })
+  counter.submitOrderWithoutStripe = async method => results.push(method)
+  await component.methods.orderWithoutPayment.call(counter)
+  assert.deepEqual(results, ['paid', 'canceled', 'Paiement au comptoir'])
+
+  counter.isMollieBankQr = false
+  counter.$store.dispatch = async () => ({ state: 'awaiting_payment', orderId: 42 })
+  let checks = 0
+  counter.scheduleStripeQrRefresh = () => { checks++ }
+  await component.methods.orderWithoutPayment.call(counter)
+  assert.equal(counter.counterPaymentBlocked, true)
+  assert.equal(checks, 1)
+  counter.stripeQrClientSecret = 'test-fixture'
+  counter.stripe = { retrievePaymentIntent: async () => ({ paymentIntent: { status: 'succeeded' } }) }
+  counter.finishQrCheckout = async orderId => results.push(orderId)
+  await component.methods.refreshStripeQrPayment.call(counter)
+  assert.equal(results.at(-1), 42)
 })
