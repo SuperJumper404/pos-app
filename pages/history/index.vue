@@ -108,6 +108,7 @@
           <td v-if="item.entryType === 'order'" :colspan="headers.length + 1">
             <v-progress-linear v-if="detailsLoadingIds.includes(item.id)" indeterminate color="primary" aria-label="Chargement des détails de commande" />
             <v-alert v-if="detailsErrorIds.includes(item.id)" type="error" text dense>Les détails de cette commande sont indisponibles. <v-btn small text @click="loadOrderDetails(item)">Réessayer</v-btn></v-alert>
+            <OrderContactPhone :order="getArchivedOrderDetailsByOrderId(item.id)[0] || item" class="my-3" />
             <v-card
               v-for="(itm, i) in getArchivedOrderDetailsByOrderId(item.id)"
               :key="i"
@@ -322,6 +323,7 @@
 </template>
 <script>
 import TakeawayChip from '@/components/orders/TakeawayChip'
+import OrderContactPhone from '@/components/orders/OrderContactPhone.vue'
 import VatBreakdown from '@/components/orders/VatBreakdown'
 import TerminalPaymentAttachments from '@/components/history/TerminalPaymentAttachments.vue'
 import formatdate from '@/helpers/formatdate'
@@ -334,7 +336,7 @@ const {
 } = require('@/helpers/paymentStatus')
 const { attemptStorageKey, positiveId, terminalStatusText, terminalStatusColor } = require('@/helpers/standaloneTerminal')
 export default {
-  components: { TakeawayChip, VatBreakdown, TerminalPaymentAttachments },
+  components: { TakeawayChip, VatBreakdown, TerminalPaymentAttachments, OrderContactPhone },
   mixins: [formatdate, price],
   middleware: 'auth',
   data() {

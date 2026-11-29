@@ -114,7 +114,41 @@ test('client summary requires authenticated same-shop staff, including paid orde
   ctx.$store.state.users.user = { shopid: 7, access: 2, session_subject: 'service_point' }; assert.equal(options.computed.clientProfile.call(ctx), null)
 })
 
-test('paid and archived staff details retain the order contact when canonical contact fields are empty', async () => {
+test('order details show the checkout phone first, with a fallback to the matching client fiche for staff', async () => {
+  const orderSource = fs.readFileSync(path.join(root, 'pages/orders/detail/_id.vue'), 'utf8')
+  const historySource = fs.readFileSync(path.join(root, 'pages/history/index.vue'), 'utf8')
+  assert.match(orderSource, /<OrderContactPhone :order="orderSummary"/)
+  assert.match(historySource, /<OrderContactPhone :order="getArchivedOrderDetailsByOrderId\(item.id\)\[0\] \|\| item"/)
+  const relative = 'components/orders/OrderContactPhone.vue'
+  const parsed = require('vue-template-compiler').parseComponent(fs.readFileSync(path.join(root, relative), 'utf8'))
+  const view = require('vue-template-compiler').compile(parsed.template.content)
+  const options = load(relative).default
+  const renderer = require('vue-server-renderer').createRenderer()
+  const phone = '06 22 22 22 22'
+  const profile = { customer: { shopId: 7, phone: '+33611111111' } }
+  const render = async (order, user, authenticated = true) => {
+    const page = new Vue({
+      ...options, propsData: { order }, beforeCreate() { this.$store = { state: { authenticated, users: { user } } } },
+      render: vm.compileFunction(view.render, []), staticRenderFns: view.staticRenderFns.map(code => vm.compileFunction(code, [])),
+    })
+    try { return await renderer.renderToString(page) } finally { page.$destroy() }
+  }
+  const staff = { session_subject: 'staff', shopid: 7, access: 1 }
+  const archived = { shopid: 7, phone, clientProfile: profile }
+  const html = await render(archived, staff)
+  assert.match(html, /Téléphone/)
+  assert.match(html, /href="tel:\+33622222222"/)
+  assert(html.includes(phone))
+  assert(!html.includes(profile.customer.phone))
+  assert.match(await render({ shopid: 7, phone }, staff), /href="tel:\+33622222222"/)
+  assert.match(await render({ ...archived, phone: ' ' }, staff), /href="tel:\+33611111111"/)
+  assert.doesNotMatch(await render({ ...archived, phone: '', clientProfile: { customer: { ...profile.customer, shopId: 8 } } }, staff), /Téléphone/)
+  assert.doesNotMatch(await render(archived, { ...staff, shopid: 8 }), /Téléphone/)
+  assert.doesNotMatch(await render(archived, { ...staff, session_subject: 'service_point' }), /Téléphone/)
+  assert.doesNotMatch(await render(archived, staff, false), /Téléphone/)
+})
+
+test('paid and archived staff details retain the order name when the client fiche has no name', async () => {
   const source = fs.readFileSync(path.join(root, 'pages/orders/detail/_id.vue'), 'utf8')
   const template = source.match(/<v-card v-if="clientProfile"[\s\S]*?<\/v-card>/)[0]
   const compiled = require('vue-template-compiler').compile(template)
@@ -131,7 +165,7 @@ test('paid and archived staff details retain the order contact when canonical co
         beforeCreate() { this.$store = store }, render: vm.compileFunction(compiled.render, []), staticRenderFns: compiled.staticRenderFns.map(code => vm.compileFunction(code, [])) })
       const html = await renderer.renderToString(page)
       assert(html.includes(hasContact ? 'Canonical name' : 'Order contact'))
-      assert(html.includes(hasContact ? '+33611111111' : '+33622222222'))
+      assert(!html.includes(hasContact ? '+33611111111' : '+33622222222'), 'the phone is displayed with the order contact')
       assert(html.includes('contact@example.invalid'))
       assert.equal(JSON.stringify(profile), before, 'display fallbacks do not update the canonical profile')
       page.$destroy()

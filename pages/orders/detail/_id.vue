@@ -24,6 +24,7 @@
             <div class="order-detail-header__field">
               <span class="order-detail-header__label">Client</span>
               <strong>{{ orderSummary.customer || '—' }}</strong>
+              <OrderContactPhone :order="orderSummary" />
             </div>
             <div class="order-detail-header__field">
               <span class="order-detail-header__label">Table</span>
@@ -85,7 +86,6 @@
         <v-card-title class="subtitle-1">Fiche client</v-card-title>
         <v-card-text>
           <p class="mb-1 font-weight-medium">{{ clientProfile.customer.name || orderSummary.customer || 'Client sans nom' }}</p>
-          <p class="mb-1">{{ clientProfile.customer.phone || orderSummary.phone }}</p>
           <p v-if="clientProfile.customer.email" class="mb-1">{{ clientProfile.customer.email }}</p>
           <template v-if="clientProfile.loyalty">
             <p class="mb-1">Carte de fidélité {{ clientProfile.loyalty.cardNumber }}</p>
@@ -578,6 +578,7 @@
 
 <script>
 import OrderEditModal from '@/components/orders/OrderEditModal'
+import OrderContactPhone from '@/components/orders/OrderContactPhone.vue'
 import TakeawayChip from '@/components/orders/TakeawayChip'
 import VatBreakdown from '@/components/orders/VatBreakdown'
 import DeliveryCheckout from '@/components/delivery/DeliveryCheckout.vue'
@@ -615,6 +616,7 @@ const {
 export default {
   components: {
     OrderEditModal,
+    OrderContactPhone,
     TakeawayChip,
     VatBreakdown,
     DeliveryCheckout,
