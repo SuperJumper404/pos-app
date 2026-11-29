@@ -32,7 +32,7 @@ test('Mollie mounts eligible wallet buttons and the card entry for one session',
   unmount()
 })
 
-test('table QR payment persists its processor and shows the matching payment name in restored carts', () => {
+test('table QR payment persists its processor and shows the matching payment name in restored carts', async () => {
   const fs = require('node:fs')
   const path = require('node:path')
   const vm = require('node:vm')
@@ -57,4 +57,12 @@ test('table QR payment persists its processor and shows the matching payment nam
   assert.equal(component.computed.isMollieQr.call(vmState), false)
   vmState.phoneLookupEnabled = false
   assert.equal(component.computed.isMollieQr.call(vmState), false)
+
+  const bankCheckout = {
+    isMollieBankQr: true,
+    resetStripePaymentElement() {},
+    $store: { dispatch() {} },
+  }
+  await component.methods.applyMollieCheckout.call(bankCheckout, { state: 'canceled' })
+  assert.equal(bankCheckout.checkoutErrorMessage, 'Le paiement Mollie n’a pas abouti. Vous pouvez réessayer.')
 })

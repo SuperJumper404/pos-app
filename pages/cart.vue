@@ -2002,10 +2002,13 @@ export default {
         return
       }
       if (state === 'canceled') {
+        const wasBankPayment = this.isMollieBankQr
         this.resetStripePaymentElement()
         await this.$store.dispatch('cart/completeCheckout')
         this.selectedCheckoutFlow = null
-        this.checkoutErrorMessage = 'La tentative de paiement a expiré. Vous pouvez réessayer.'
+        this.checkoutErrorMessage = wasBankPayment
+          ? 'Le paiement Mollie n’a pas abouti. Vous pouvez réessayer.'
+          : 'La tentative de paiement a expiré. Vous pouvez réessayer.'
         return
       }
       this.mollieWaiting = state !== 'open'
