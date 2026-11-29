@@ -8,11 +8,16 @@ const HOST = process.env.HOST || '0.0.0.0'
 
 const distPath = path.join(__dirname, 'dist')
 const indexPath = path.join(distPath, 'index.html')
+const applePayAssociation = '.well-known/apple-developer-merchantid-domain-association'
 
 // Log de chaque requête entrante
 app.use((req, res, next) => {
   console.log(`[REQ] ${req.method} ${req.originalUrl}`)
   next()
+})
+
+app.get(`/${applePayAssociation}`, (req, res) => {
+  res.sendFile(applePayAssociation, { root: distPath, dotfiles: 'allow' })
 })
 
 app.use(
