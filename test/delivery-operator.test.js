@@ -403,6 +403,84 @@ test('settings display the saved departure address without resubmitting its disp
   component.$destroy()
 })
 
+test('the departure address saves in its own section without applying or discarding the other settings', async () => {
+  const original = settings()
+  const origin = { provider: 'google_places', placeId: 'new-departure' }
+  const originDisplay = { ...origin, street: '8 rue des Oliviers', postalCode: '06300', city: 'Nice' }
+  const updated = { ...original, origin, originDisplay, revision: 4 }
+  const f = fixture(admin, call => call.method === 'put' ? { data: updated } : { data: original })
+  await f.dispatch('operatorLoad', { resource: 'settings' })
+  const component = mountedComponent(f, 'DeliverySettings')
+  component.form.enabled = false
+  component.form.bands[0].feeCents = null
+  component.toggleOrigin()
+  await Vue.nextTick()
+  assert.match(component.$el.textContent, /Enregistrer cette adresse/)
+  await component.saveOrigin()
+  assert.equal(f.calls.filter(call => call.method === 'put').length, 0)
+  component.onResolved({ addressSnapshot: originDisplay, addressResolutionToken: 'verified-origin' })
+  await component.saveOrigin()
+  const put = f.calls.find(call => call.method === 'put')
+  assert.equal(put.body.originResolutionToken, 'verified-origin')
+  assert.equal(put.body.expectedRevision, original.revision)
+  assert.equal(put.body.enabled, true)
+  assert.deepEqual(put.body.bands, original.bands)
+  assert.equal(component.form.enabled, false)
+  assert.equal(component.form.bands[0].feeCents, null)
+  assert.equal(component.form.revision, 4)
+  assert.deepEqual(component.form.origin, origin)
+  assert.equal(component.editingOrigin, false)
+  assert.match(component.$el.textContent, /Adresse de départ enregistrée/)
+  component.$destroy()
+})
+
+test('saving the other delivery settings does not submit a pending address change', async () => {
+  const original = settings()
+  const f = fixture(admin, call => ({ data: call.method === 'put'
+    ? { ...original, enabled: false, revision: 4 } : original }))
+  await f.dispatch('operatorLoad', { resource: 'settings' })
+  const component = f.component('DeliverySettings')
+  component.toggleOrigin()
+  component.onResolved({
+    addressSnapshot: { provider: 'google_places', placeId: 'draft-departure' },
+    addressResolutionToken: 'verified-origin',
+  })
+  component.form.enabled = false
+  await component.save()
+  const put = f.calls.find(call => call.method === 'put')
+  assert.deepEqual(put.body.origin, original.origin)
+  assert.equal(put.body.originResolutionToken, undefined)
+  assert.equal(component.editingOrigin, true)
+  assert.equal(component.originResolution.addressResolutionToken, 'verified-origin')
+  component.$destroy()
+})
+
+test('a conflicting departure save can be retried without making a stale settings draft current', async () => {
+  let record = settings()
+  const origin = { provider: 'google_places', placeId: 'new-departure' }
+  const f = fixture(admin, call => {
+    if (call.method !== 'put') return { data: record }
+    if (call.body.expectedRevision !== record.revision) return { status: 409, code: 'DELIVERY_VERSION_CONFLICT' }
+    record = { ...record, revision: record.revision + 1, origin }
+    return { data: record }
+  })
+  await f.dispatch('operatorLoad', { resource: 'settings' })
+  const component = mountedComponent(f, 'DeliverySettings')
+  component.form.bands[0].feeCents = 500
+  component.toggleOrigin()
+  component.onResolved({ addressSnapshot: origin, addressResolutionToken: 'verified-origin' })
+  record = { ...record, revision: 4, bands: [{ upToMeters: 3000, feeCents: 600 }] }
+  await component.saveOrigin()
+  assert.equal(component.editingOrigin, true)
+  assert.match(component.$el.textContent, /Impossible d’enregistrer l’adresse/)
+  await component.saveOrigin()
+  assert.equal(record.revision, 5)
+  assert.equal(record.bands[0].feeCents, 600)
+  assert.equal(component.form.bands[0].feeCents, 500)
+  assert.equal(component.form.revision, 3)
+  component.$destroy()
+})
+
 test('cash handover shows the expected amount and previews the signed difference before submission', async () => {
   const f = fixture()
   const component = mountedComponent(f, 'DeliveryCashRemittances')

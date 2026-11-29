@@ -1,27 +1,31 @@
 <template>
   <section aria-label="Réglages de livraison" class="delivery-settings">
     <v-progress-linear v-if="!form && !operator.error" indeterminate aria-label="Chargement des réglages" />
-    <v-form v-if="form" @submit.prevent="save">
-      <section class="settings-section" aria-labelledby="delivery-origin-heading">
-        <h2 id="delivery-origin-heading">Adresse de départ des livraisons</h2>
-        <p class="settings-help">C’est le point de départ utilisé pour calculer la distance et les frais jusqu’au client.</p>
-        <div class="origin-preview">
-          <v-icon aria-hidden="true" color="primary">mdi-map-marker-outline</v-icon>
-          <div class="origin-content">
-            <address v-if="originDisplay && originDisplay.street">
-              <strong>{{ originDisplay.street }}</strong>
-              <div v-if="originDisplay.postalCode || originDisplay.city">{{ originDisplay.postalCode }} {{ originDisplay.city }}</div>
-              <img v-if="originDisplay.provider === 'google_places'" src="/google-maps-attribution.png" alt="Google Maps" height="18">
-            </address>
-            <div v-else-if="!form.origin">Aucune adresse de départ configurée.</div>
-            <div v-else-if="form.origin.provider === 'google_places'">Le point de départ est enregistré. L’adresse est indisponible pour le moment.</div>
-            <div v-else>Un point de départ est enregistré. Recherchez l’adresse pour la vérifier ou modifier le point.</div>
-            <small v-if="originResolution" role="status">Nouvelle adresse sélectionnée. Enregistrez les réglages pour l’appliquer.</small>
-          </div>
-          <v-btn text color="primary" class="text-none" :disabled="saving" @click="toggleOrigin">{{ editingOrigin ? 'Annuler la modification' : form.origin ? 'Modifier l’adresse' : 'Ajouter une adresse' }}</v-btn>
+    <section v-if="form" class="settings-section" aria-labelledby="delivery-origin-heading">
+      <h2 id="delivery-origin-heading">Adresse de départ des livraisons</h2>
+      <p class="settings-help">C’est le point de départ utilisé pour calculer la distance et les frais jusqu’au client.</p>
+      <div class="origin-preview">
+        <v-icon aria-hidden="true" color="primary">mdi-map-marker-outline</v-icon>
+        <div class="origin-content">
+          <address v-if="originDisplay && originDisplay.street">
+            <strong>{{ originDisplay.street }}</strong>
+            <div v-if="originDisplay.postalCode || originDisplay.city">{{ originDisplay.postalCode }} {{ originDisplay.city }}</div>
+            <img v-if="originDisplay.provider === 'google_places'" src="/google-maps-attribution.png" alt="Google Maps" height="18">
+          </address>
+          <div v-else-if="!form.origin">Aucune adresse de départ configurée.</div>
+          <div v-else-if="form.origin.provider === 'google_places'">Le point de départ est enregistré. L’adresse est indisponible pour le moment.</div>
+          <div v-else>Un point de départ est enregistré. Recherchez l’adresse pour la vérifier ou modifier le point.</div>
         </div>
-        <DeliveryAddressInput v-if="editingOrigin" class="origin-input mt-4" :resolver="resolveOrigin" :suggester="suggestAddresses" :disabled="saving" :context-key="operator.identity" :show-instructions="false" @resolved="onResolved" />
-      </section>
+        <v-btn text color="primary" class="text-none" :disabled="saving" @click="toggleOrigin">{{ editingOrigin ? 'Annuler la modification' : form.origin ? 'Modifier l’adresse' : 'Ajouter une adresse' }}</v-btn>
+      </div>
+      <div v-if="editingOrigin" class="origin-input mt-4">
+        <DeliveryAddressInput :resolver="resolveOrigin" :suggester="suggestAddresses" :disabled="saving" :context-key="operator.identity" :show-instructions="false" @resolved="onResolved" />
+        <v-alert v-if="originSaveFailed" type="error" text role="alert">Impossible d’enregistrer l’adresse. Vérifiez la sélection et réessayez.</v-alert>
+        <v-btn color="primary" type="button" class="text-none mt-2" :loading="savingOrigin" :disabled="!canSaveOrigin || saving" @click="saveOrigin">Enregistrer cette adresse</v-btn>
+      </div>
+      <v-alert v-if="originSaved" type="success" text role="status" class="mt-3 mb-0">Adresse de départ enregistrée.</v-alert>
+    </section>
+    <v-form v-if="form" @submit.prevent="save">
       <section class="settings-section" aria-labelledby="delivery-availability-heading">
         <h2 id="delivery-availability-heading">Disponibilité</h2>
         <v-switch v-model="form.enabled" label="Accepter les nouvelles commandes en livraison" hide-details :disabled="saving" />
@@ -47,8 +51,8 @@
         <v-text-field v-if="form.freeDeliveryEnabled" :value="euros(form.freeDeliveryThresholdCents)" inputmode="decimal" label="Montant des articles TTC" suffix="€" outlined dense hide-details class="settings-field mt-3" :disabled="saving" @input="form.freeDeliveryThresholdCents = cents($event)" />
       </section>
       <v-alert v-if="validationError" type="warning" text>{{ validationError }}</v-alert>
-      <v-alert v-if="saved" type="success" text role="status">Réglages de livraison enregistrés.</v-alert>
-      <v-btn color="primary" type="submit" class="text-none" :loading="saving" :disabled="saving"><v-icon left>mdi-content-save-outline</v-icon>Enregistrer les réglages</v-btn>
+      <v-alert v-if="saved" type="success" text role="status">Autres réglages enregistrés.</v-alert>
+      <v-btn color="primary" type="submit" class="text-none" :loading="savingSettings" :disabled="saving"><v-icon left>mdi-content-save-outline</v-icon>Enregistrer les autres réglages</v-btn>
     </v-form>
   </section>
 </template>
@@ -60,12 +64,15 @@ const clone = value => JSON.parse(JSON.stringify(value))
 const validCents = value => Number.isSafeInteger(value) && value >= 0
 export default {
   components: { DeliveryAddressInput },
-  data: () => ({ form: null, saving: false, saved: null, editingOrigin: false, originResolution: null,
+  data: () => ({ form: null, savingSettings: false, saved: null,
+    editingOrigin: false, originResolution: null, savingOrigin: false, originSaved: false, originSaveFailed: false,
     vatRates: [{ text: '5,5 %', value: 5.5 }, { text: '10 %', value: 10 }, { text: '20 %', value: 20 }] }),
   computed: {
     operator() { return this.$store.state.delivery.operator },
     settings() { return this.operator.settings },
-    originDisplay() { return this.originResolution ? this.originResolution.addressSnapshot : this.settings?.originDisplay },
+    originDisplay() { return this.settings?.originDisplay },
+    saving() { return this.savingSettings || this.savingOrigin },
+    canSaveOrigin() { return Boolean(this.editingOrigin && this.originResolution?.addressResolutionToken) },
     validationError() {
       const value = this.form
       if (!value) return 'Chargement des réglages.'
@@ -81,27 +88,23 @@ export default {
       }
       if (value.bands.length && previous !== value.maxDistanceMeters) return 'Le dernier palier doit atteindre exactement le rayon maximal.'
       if (value.enabled && (!point || !value.maxDistanceMeters || !value.bands.length || value.fiscalPolicy.vatRate === null)) return 'Pour activer la livraison, renseignez l’adresse de départ, au moins un palier de frais et la TVA.'
-      if (this.editingOrigin && !this.originResolution) return 'Sélectionnez une adresse vérifiée ou annulez la modification de l’adresse.'
       return ''
     },
   },
   watch: {
-    settings: { immediate: true, handler(value) { if (value) this.useSettings(value) } },
+    settings: { immediate: true, handler(value) { if (value && !this.savingOrigin) this.useSettings(value) } },
   },
   methods: {
     useSettings(value) {
       this.form = clone(value)
       delete this.form.originDisplay
-      this.originResolution = null
       this.saved = null
-      this.editingOrigin = false
     },
     toggleOrigin() {
       this.editingOrigin = !this.editingOrigin
-      if (!this.editingOrigin && this.settings) {
-        this.form.origin = clone(this.settings.origin)
-        this.originResolution = null
-      }
+      this.originResolution = null
+      this.originSaved = false
+      this.originSaveFailed = false
     },
     kilometers(meters) { return Number.isInteger(meters) ? String(meters / 1000).replace('.', ',') : '' },
     setBandDistance(index, input) {
@@ -123,17 +126,40 @@ export default {
     cents(value) { const text = String(value).replace(',', '.'); if (!/^\d+(\.\d{1,2})?$/.test(text)) return null; const [whole, part = ''] = text.split('.'); const amount = Number(whole) * 100 + Number(part.padEnd(2, '0')); return validCents(amount) ? amount : null },
     resolveOrigin(payload) { return this.$store.dispatch('delivery/resolveAddress', { ...payload, personal: false }) },
     suggestAddresses(payload) { return this.$store.dispatch('delivery/suggestAddresses', { ...payload, personal: false }) },
-    onResolved(value) { this.originResolution = value; if (value) this.form.origin = value.addressSnapshot.provider === 'google_places'
-      ? { provider: 'google_places', placeId: value.addressSnapshot.placeId } : { latitude: value.addressSnapshot.latitude, longitude: value.addressSnapshot.longitude } },
+    onResolved(value) {
+      this.originResolution = value
+      this.originSaveFailed = false
+    },
+    async saveOrigin() {
+      if (!isDeliveryAdmin(this.$store.state.users.user) || !this.settings || !this.canSaveOrigin || this.saving) return
+      const payload = clone(this.settings)
+      delete payload.originDisplay
+      payload.originResolutionToken = this.originResolution.addressResolutionToken
+      this.savingOrigin = true
+      this.originSaveFailed = false
+      try {
+        const result = await this.$store.dispatch('delivery/operatorSaveSettings', payload)
+        if (!result) {
+          this.originSaveFailed = true
+          return
+        }
+        // An address save must not let an older settings draft overwrite changes by another admin.
+        if (this.form.revision === payload.revision) this.form.revision = result.revision
+        this.form.origin = clone(result.origin)
+        this.toggleOrigin()
+        this.originSaved = true
+      } finally {
+        this.savingOrigin = false
+      }
+    },
     async save() {
       if (!isDeliveryAdmin(this.$store.state.users.user) || this.validationError || this.saving) return
-      this.saving = true; this.saved = null
+      this.savingSettings = true; this.saved = null
       const payload = clone(this.form)
       if (!payload.freeDeliveryEnabled) payload.freeDeliveryThresholdCents = null
-      if (this.originResolution) payload.originResolutionToken = this.originResolution.addressResolutionToken
       const result = await this.$store.dispatch('delivery/operatorSaveSettings', payload)
       if (result) { this.useSettings(result); this.saved = result.revision }
-      this.saving = false
+      this.savingSettings = false
     },
   },
 }
@@ -149,7 +175,6 @@ h2 { font-size: 20px; font-weight: 600; }
 .origin-content { flex: 1; min-width: 0; padding-top: 4px; overflow-wrap: anywhere; }
 .origin-content address { font-style: normal; }
 .origin-content img { display: block; margin-top: 6px; }
-.origin-content small { display: block; margin-top: 6px; color: var(--se-color-text-muted); }
 .origin-input, .settings-field { max-width: 460px; }
 .fee-band { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(100px, 1fr) minmax(100px, 1fr) 44px; gap: 12px; align-items: center; margin-bottom: 10px; }
 @media (max-width: 599px) {
