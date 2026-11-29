@@ -6,6 +6,77 @@ const { resolve } = require('node:path')
 const { compileFunction } = require('node:vm')
 const { qrPaymentResponse } = require('../helpers/qrCheckoutRecovery')
 
+function autoResumeFixture() {
+  const { createQrAutoResume } = require('../helpers/qrCheckoutRecovery')
+  const state = { token: 'attempt', waiting: true, busy: false, online: true, visible: true, retryable: true }
+  const timers = new Map()
+  const calls = []
+  const resume = createQrAutoResume({
+    read: () => state,
+    retry: async () => { calls.push(state.token) },
+    setTimer: (work, delay) => { const id = Symbol(); timers.set(id, { work, delay }); return id },
+    clearTimer: id => timers.delete(id),
+  })
+  return { state, timers, calls, resume, tick: async () => {
+    const [id, timer] = timers.entries().next().value
+    timers.delete(id)
+    await timer.work()
+    return timer.delay
+  } }
+}
+
+test('QR resumes on reconnect even when the original request is still unwinding', async () => {
+  const { state, resume, timers, calls, tick } = autoResumeFixture()
+  state.online = false
+  resume.schedule()
+  assert.equal(timers.size, 0)
+  state.online = true
+  state.busy = true
+  resume.schedule({ wake: true })
+  assert.equal(timers.size, 0)
+  state.busy = false
+  resume.schedule()
+  resume.schedule()
+  assert.equal(timers.size, 1)
+  assert.equal(await tick(), 0)
+  assert.deepEqual(calls, ['attempt'])
+  state.waiting = false
+  resume.schedule()
+  assert.equal(timers.size, 0)
+})
+
+test('QR recovery retries transient failures three times and drops work when the cart changes', async () => {
+  const { state, resume, timers, calls, tick } = autoResumeFixture()
+  state.retryable = false
+  resume.schedule()
+  assert.equal(timers.size, 0)
+  state.retryable = true
+  resume.schedule()
+  const delays = [await tick(), await tick(), await tick()]
+  assert.ok(delays[0] < delays[1] && delays[1] < delays[2])
+  assert.equal(timers.size, 0)
+  assert.equal(calls.length, 3)
+  resume.schedule({ wake: true })
+  assert.equal(timers.size, 1)
+  state.token = 'another-cart'
+  await tick()
+  assert.equal(calls.length, 3)
+  resume.dispose()
+  assert.equal(timers.size, 0)
+})
+
+test('QR auto recovery leaves a price change or a rescanning requirement to the customer', async () => {
+  const { isQrAutoRetryable } = require('../helpers/qrCheckoutRecovery')
+  assert.equal(isQrAutoRetryable({ status: 503 }), true)
+  assert.equal(isQrAutoRetryable({ code: 'QR_SESSION_UNAVAILABLE' }), true)
+  assert.equal(isQrAutoRetryable({ status: 409, code: 'ORDER_REPRICE_REQUIRED' }), false)
+  assert.equal(isQrAutoRetryable({ code: 'QR_RESCAN_REQUIRED' }), false)
+  const { state, resume, timers } = autoResumeFixture()
+  state.allowed = false
+  resume.schedule({ wake: true, reset: true })
+  assert.equal(timers.size, 0)
+})
+
 const storeFile = resolve(__dirname, '../store/cart.js')
 const source = readFileSync(storeFile, 'utf8')
   .replace(/^import .*$/gm, '')

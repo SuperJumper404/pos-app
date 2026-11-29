@@ -187,9 +187,11 @@
             <v-btn v-if="$store.get('cart/clientOrderPayload').customerContextId" text :to="{ path: '/compte', query: { shopId: checkoutShopId } }"><v-icon left>mdi-account-outline</v-icon>Compte de cette commande</v-btn>
           </v-alert>
           <v-alert v-if="qrCheckoutAwaitingReceipt" type="info" text role="status">
-            Votre panier est conservé pendant la vérification de la commande.
+            {{ qrRecoveryOnline
+              ? 'Votre panier est conservé pendant la vérification de la commande.'
+              : 'Connexion interrompue. SmartEat reprendra la vérification dès son retour.' }}
             <v-btn small text color="primary" class="d-block text-none mt-2"
-              :loading="loadingBtn || stripePreparing" :disabled="loadingBtn || stripePreparing"
+              :loading="loadingBtn || stripePreparing" :disabled="loadingBtn || stripePreparing || !qrRecoveryOnline"
               @click="resumeTableCheckout">
               Vérifier la commande
             </v-btn>
@@ -562,7 +564,7 @@ const {
   isStripePaymentRequired,
 } = require('@/helpers/checkoutAccess')
 const { shouldAutoPrepareStripeCheckout } = require('@/helpers/stripeCheckout')
-const { qrPaymentResponse } = require('@/helpers/qrCheckoutRecovery')
+const { qrPaymentResponse, createQrAutoResume, isQrAutoRetryable } = require('@/helpers/qrCheckoutRecovery')
 export default {
   components: {
     Loading,
@@ -671,6 +673,8 @@ export default {
     customizationRecoveryMessage: '',
     checkoutErrorMessage: '',
     qrStripeResumeRequired: false,
+    qrRecoveryOnline: true,
+    qrRecoveryError: null,
     repriceDialog: false,
     cancelDialog: false,
     cancelLoading: false,
@@ -736,6 +740,9 @@ export default {
     },
     qrOrderFormLocked() {
       return this.qrCheckoutAwaitingReceipt || this.qrBoundOnlinePayment
+    },
+    qrRecoveryBusy() {
+      return this.loadingBtn || this.stripePreparing || this.loadPage
     },
     pendingDeliveryAddress() {
       const address = this.$store.get('cart/clientOrderPayload')?.deliveryAddressSnapshot
@@ -938,6 +945,15 @@ export default {
     },
   },
   watch: {
+    qrCheckoutAwaitingReceipt() {
+      this.qrAutoResume?.schedule()
+    },
+    qrRecoveryBusy() {
+      this.qrAutoResume?.schedule()
+    },
+    qrRecoveryError() {
+      this.qrAutoResume?.schedule()
+    },
     deliveryTrackingScope: {
       sync: true,
       handler() { this.invalidateDeliveryTracking() },
@@ -1039,8 +1055,9 @@ export default {
       delete query.redirect_status
       await this.$router.replace({ query })
     }
+    if (this.phoneLookupEnabled && !this._isDestroyed) this.startQrAutoResume()
     if (this.qrCheckoutAwaitingReceipt) {
-      await this.resumeTableCheckout()
+      this.qrAutoResume?.schedule({ wake: true })
       return
     }
     if (this.isMollieQr && this.stripeOrderId) {
@@ -1054,6 +1071,7 @@ export default {
     this.scheduleStripeAutoPrepare()
   },
   beforeDestroy() {
+    this.stopQrAutoResume()
     this.teardownMollieCheckout()
     clearTimeout(this.stripeQrRefreshTimer)
     this.stopQrPaymentClock()
@@ -1061,6 +1079,51 @@ export default {
     this.clearStripeAutoPrepareTimeout()
   },
   methods: {
+    startQrAutoResume() {
+      this.qrRecoveryOnline = navigator.onLine !== false
+      this.qrAutoResume = createQrAutoResume({
+        read: () => {
+          const retryable = isQrAutoRetryable(this.qrRecoveryError)
+          return {
+            token: this.$store.get('cart/clientOrderToken'),
+            waiting: this.qrCheckoutAwaitingReceipt,
+            busy: this.qrRecoveryBusy,
+            online: this.qrRecoveryOnline,
+            visible: !document.hidden,
+            allowed: !this.qrRecoveryError || retryable,
+            retryable: retryable || this.qrStripeResumeRequired,
+          }
+        },
+        retry: async () => {
+          try {
+            await this.resumeTableCheckout()
+          } catch (_) {
+            if (!this._isDestroyed) {
+              this.handleCheckoutError({ message: 'La vérification est indisponible. Votre panier est conservé.' })
+            }
+          }
+        },
+      })
+      window.addEventListener('online', this.onQrRecoveryConnection)
+      window.addEventListener('offline', this.onQrRecoveryConnection)
+      window.addEventListener('pageshow', this.onQrRecoveryConnection)
+      document.addEventListener('visibilitychange', this.onQrRecoveryConnection)
+    },
+    stopQrAutoResume() {
+      if (!this.qrAutoResume) return
+      this.qrAutoResume.dispose()
+      window.removeEventListener('online', this.onQrRecoveryConnection)
+      window.removeEventListener('offline', this.onQrRecoveryConnection)
+      window.removeEventListener('pageshow', this.onQrRecoveryConnection)
+      document.removeEventListener('visibilitychange', this.onQrRecoveryConnection)
+    },
+    onQrRecoveryConnection(event) {
+      this.qrRecoveryOnline = navigator.onLine !== false
+      this.qrAutoResume?.schedule({
+        wake: this.qrRecoveryOnline && !document.hidden,
+        reset: event.type === 'online',
+      })
+    },
     invalidatePhoneLoyalty() {
       const user = this.$store.state.users && this.$store.state.users.user || {}
       if (!this.phoneLookupEnabled && user.session_subject !== 'service_point') return
@@ -1164,15 +1227,16 @@ export default {
       } finally { this.loadingBtn = false }
     },
     async resumeTableCheckout() {
-      if (this.loadingBtn || this.stripePreparing || this.checkoutFinalized) return
+      if (this.loadingBtn || this.stripePreparing || this.checkoutFinalized || !this.qrRecoveryOnline) return
       const attempt = this.$store.get('cart/clientOrderPayload')
       if (!attempt) return
+      this.qrRecoveryError = null
+      this.checkoutErrorMessage = ''
       if (attempt.stripe) {
         await this.prepareStripePaymentElement(true, false, true)
         return
       }
       this.loadingBtn = true
-      this.checkoutErrorMessage = ''
       try {
         const result = await this.$store.dispatch('cart/retryCheckout')
         if (result.ok) await this.applyTableCheckoutReceipt(result.data)
@@ -1496,6 +1560,7 @@ export default {
     },
     handleCheckoutError(error, flow, paymentMethod) {
       if (!error) return
+      if (this.phoneLookupEnabled) this.qrRecoveryError = error
       this.checkoutErrorMessage = error.message || 'Commande impossible.'
       if (error.code === 'PAYMENT_PROVIDER_CHANGED') {
         if (this.phoneLookupEnabled && this.$store.get('cart/clientOrderStatus') !== 'prewrite_rejected') return

@@ -20,6 +20,67 @@ const canVerifyAfterFailure = (error) => {
     error?.response?.data?.data?.code === 'CHECKOUT_ALREADY_PROCESSED'
 }
 
+const isQrAutoRetryable = (error) => Boolean(error && (
+  ['QR_SESSION_UNAVAILABLE', 'QR_SESSION_BUSY', 'QR_LOAD_FAILED'].includes(error.code) ||
+  (Number(error.status) >= 500 || [408, 429].includes(Number(error.status))) ||
+  (!error.status && !isTableSessionError(error) && error.code !== 'CHECKOUT_ATTEMPT_UNRESOLVED')
+))
+
+function createQrAutoResume({ read, retry, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  const delays = [2000, 5000, 10000]
+  let token
+  let timer = null
+  let attempts = 0
+  let wakePending = false
+  let running = false
+  let disposed = false
+
+  const clear = () => {
+    if (timer !== null) clearTimer(timer)
+    timer = null
+  }
+  const ready = (state) => state.token && state.waiting && state.online && state.visible && state.allowed !== false
+
+  function schedule({ wake = false, reset = false } = {}) {
+    if (disposed) return
+    const state = read()
+    if (state.token !== token || reset) {
+      clear()
+      token = state.token
+      attempts = 0
+      wakePending = false
+    }
+    if (!ready(state)) {
+      clear()
+      wakePending = false
+      return
+    }
+    if (wake) {
+      clear()
+      wakePending = true
+    }
+    if (running || state.busy || timer !== null ||
+        (!wakePending && (!state.retryable || attempts >= delays.length))) return
+    const attemptToken = token
+    timer = setTimer(async () => {
+      timer = null
+      const current = read()
+      if (disposed || !ready(current) || current.token !== attemptToken || current.busy) return
+      wakePending = false
+      attempts++
+      running = true
+      try {
+        await retry()
+      } finally {
+        running = false
+        schedule()
+      }
+    }, wakePending ? 0 : delays[attempts])
+  }
+
+  return { schedule, dispose() { disposed = true; clear() } }
+}
+
 const createQrCheckoutTransport = ({ ensure, readToken, current }) => {
   let ready
   let renewed = false
@@ -116,4 +177,4 @@ async function recoverQrCheckout({ reconcileFirst, provider, lookup, post, resum
 }
 
 module.exports = { tableCheckoutIdentity, sameTableCheckout, qrCheckoutError, hasOrderId, qrPaymentResponse,
-  isTableSessionError, createQrCheckoutTransport, recoverQrCheckout }
+  isTableSessionError, isQrAutoRetryable, createQrAutoResume, createQrCheckoutTransport, recoverQrCheckout }
