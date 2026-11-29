@@ -195,7 +195,7 @@ test('operator role gate denies courier and forged primary flags; one Delivery e
   const layout = load('layouts/default.vue').default
   const entries = layout.computed.navigationItems.call({ userAccess: 0, list: [], modulePermissions: null, isPrimaryAdmin: true })
   assert.equal(entries.filter(item => item.to === '/livraison').length, 1)
-  assert.deepEqual(new Vue({ ...page, store: fixture().store }).tabs.map(tab => tab.text), ['Commandes', "Remises d'especes", 'Reglages'])
+  assert.deepEqual(new Vue({ ...page, store: fixture().store }).tabs.map(tab => tab.text), ['Commandes à livrer', 'Remise d’espèces', 'Réglages de livraison'])
 })
 
 test('delivery no longer mounts courier management and cash/settings keep their correct tabs', async () => {
@@ -299,7 +299,7 @@ test('all operational missions and independently recent 100 closed are retained,
     assert.equal(component.filteredMissions.length, 120)
     component.filter = 'closed'
     assert.equal(component.filteredMissions.length, 100)
-    assert.match(component.historyLabel, /100.*recent|recent.*100/i)
+    assert.match(component.historyLabel, /100.*récentes/i)
     assert.equal(component.actionsFor(rows[219]).includes('correctTerminal'), user.access === 0)
     component.$destroy()
   }
@@ -388,6 +388,38 @@ test('external-card refund explicitly declares independent terminal operation an
   component.$destroy()
 })
 
+test('settings display the saved departure address without resubmitting its display fields', async () => {
+  const origin = { provider: 'google_places', placeId: 'fixture' }
+  const originDisplay = { ...origin, street: '8 rue des Oliviers', postalCode: '06300', city: 'Nice' }
+  const record = { ...settings(), origin, originDisplay }
+  const f = fixture(admin, call => call.path === '/delivery/settings' ? { data: record } : null)
+  await f.dispatch('operatorLoad', { resource: 'settings' })
+  const component = mountedComponent(f, 'DeliverySettings')
+  assert.match(component.$el.textContent, /8 rue des Oliviers/)
+  await component.save()
+  const put = f.calls.find(call => call.method === 'put')
+  assert.deepEqual(put.body.origin, origin)
+  assert.equal(put.body.originDisplay, undefined)
+  component.$destroy()
+})
+
+test('cash handover shows the expected amount and previews the signed difference before submission', async () => {
+  const f = fixture()
+  const component = mountedComponent(f, 'DeliveryCashRemittances')
+  await component.selectHolder(11)
+  assert.match(component.$el.textContent, /À remettre à la caisse/)
+  component.received = '10,00'
+  await Vue.nextTick()
+  assert.match(component.$el.textContent, /Manque à la remise/)
+  assert.equal(component.remittanceDifference, -250)
+  component.received = '15,00'
+  await Vue.nextTick()
+  assert.match(component.$el.textContent, /Excédent à la remise/)
+  assert.equal(component.remittanceDifference, 250)
+  assert.equal(f.calls.some(call => call.method === 'post'), false)
+  component.$destroy()
+})
+
 test('settings validate actual Task2 shape: explicit fee VAT, valid origin/bands, zero minimum, optional free and UTC503', async () => {
   const f = fixture(admin, call => call.method === 'put' ? { status: 503, code: 'DELIVERY_UTC_SESSION_REQUIRED' } : null)
   await f.dispatch('operatorLoad', { resource: 'settings' })
@@ -455,13 +487,13 @@ test('mounted Vue renders terminal correction and account actions only for admin
     const dispatch = mountedComponent(f, 'DeliveryDispatch')
     dispatch.filter = 'closed'
     await Vue.nextTick()
-    assert.equal(dispatch.$el.textContent.includes('Corriger une erreur terminale'), user.access === 0)
+    assert.equal(dispatch.$el.textContent.includes('Corriger une livraison clôturée'), user.access === 0)
     const couriers = mountedComponent(f, 'DeliveryCouriers')
     assert.equal(couriers.$el.textContent.includes('Ajouter un livreur'), user.access === 0)
     const cash = mountedComponent(f, 'DeliveryCashRemittances')
     await cash.selectHolder(11)
     await Vue.nextTick()
-    assert.equal(cash.$el.textContent.includes('Regularisation administrative'), user.access === 0)
+    assert.equal(cash.$el.textContent.includes('Corriger le solde d’espèces'), user.access === 0)
     dispatch.$destroy(); couriers.$destroy(); cash.$destroy()
   }
 })

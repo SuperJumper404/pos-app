@@ -2,11 +2,11 @@
   <v-container fluid class="delivery-workspace">
     <header class="delivery-heading">
       <h1>Livraison</h1>
-      <v-btn icon :loading="busy" title="Actualiser la livraison" aria-label="Actualiser la livraison" @click="refresh"><v-icon>mdi-refresh</v-icon></v-btn>
+      <v-btn outlined class="text-none" :loading="busy" @click="refresh"><v-icon left small>mdi-refresh</v-icon>Actualiser</v-btn>
     </header>
     <template v-if="scopeReady">
-      <v-tabs v-model="tab" show-arrows class="mb-5">
-        <v-tab v-for="item in tabs" :key="item.value" :disabled="item.value === 'settings' && !admin">{{ item.text }}</v-tab>
+      <v-tabs v-model="tab" show-arrows class="delivery-tabs mb-5" aria-label="Tâches de livraison">
+        <v-tab v-for="item in visibleTabs" :key="item.value"><v-icon left small>{{ item.icon }}</v-icon>{{ item.text }}</v-tab>
       </v-tabs>
       <v-alert v-if="error" type="error" text role="alert">{{ error }}</v-alert>
       <DeliveryDispatch v-show="tab === 0" :key="`dispatch:${actorKey}`" />
@@ -26,17 +26,21 @@ const { isDeliveryAdmin, canOperateDelivery } = require('@/helpers/staffRoles')
 export default {
   components: { DeliveryDispatch, DeliveryCashRemittances, DeliverySettings },
   middleware: ['auth', 'delivery'],
-  data: () => ({ tab: 0, tabs: [{ value: 'missions', text: 'Commandes' },
-    { value: 'cash', text: "Remises d'especes" }, { value: 'settings', text: 'Reglages' }] }),
+  data: () => ({ tab: 0, tabs: [
+    { value: 'missions', text: 'Commandes à livrer', icon: 'mdi-bike-fast' },
+    { value: 'cash', text: 'Remise d’espèces', icon: 'mdi-cash-multiple' },
+    { value: 'settings', text: 'Réglages de livraison', icon: 'mdi-tune-variant' },
+  ] }),
   computed: {
     admin() { return isDeliveryAdmin(this.$store.state.users.user) },
+    visibleTabs() { return this.admin ? this.tabs : this.tabs.slice(0, 2) },
     actorKey() { return operatorIdentity(this.$store.state) },
     authorized() { return this.$store.state.authenticated !== false && canOperateDelivery(this.$store.state.users.user) },
     scopeReady() { return this.authorized && this.$store.state.delivery.operator.identity === this.actorKey },
     error() { return this.$store.state.delivery.operator.error },
     busy() { return this.$store.state.delivery.operator.loading > 0 },
   },
-  watch: { actorKey() { this.refresh() } },
+  watch: { actorKey() { this.tab = 0; this.refresh() } },
   mounted() { this.refresh() },
   methods: {
     async refresh() {
@@ -54,13 +58,21 @@ export default {
 </script>
 
 <style scoped>
-.delivery-workspace { max-width: 1600px; }
-.delivery-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-.delivery-heading h1 { font-size: 24px; font-weight: 600; }
-.delivery-workspace ::v-deep .v-btn { min-height: 44px; }
+.delivery-workspace { max-width: 1440px; padding: 24px clamp(12px, 3vw, 32px); color: var(--se-color-text); }
+.delivery-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+.delivery-heading h1 { font-size: clamp(1.5rem, 3vw, 1.75rem); font-weight: 700; line-height: 1.15; }
+.delivery-tabs { border-bottom: 1px solid var(--se-color-border); }
+.delivery-workspace ::v-deep .v-btn { min-height: 44px; letter-spacing: 0; }
 .delivery-workspace ::v-deep .v-btn--icon { width: 44px; height: 44px; }
 .delivery-workspace ::v-deep .v-tab { min-height: 48px; letter-spacing: 0; text-transform: none; }
 .delivery-workspace ::v-deep td { font-variant-numeric: tabular-nums; }
 .delivery-workspace ::v-deep .v-card { border-radius: 8px; }
-.delivery-workspace ::v-deep .v-card__title { font-size: 18px; overflow-wrap: anywhere; }
+.delivery-workspace ::v-deep .v-card__title { font-size: 1.25rem; overflow-wrap: anywhere; }
+@media (max-width: 599px) {
+  .delivery-tabs ::v-deep .v-slide-group__content { flex-basis: 100%; transform: none !important; }
+  .delivery-tabs ::v-deep .v-slide-group__prev,
+  .delivery-tabs ::v-deep .v-slide-group__next,
+  .delivery-tabs ::v-deep .v-tab .v-icon { display: none; }
+  .delivery-tabs ::v-deep .v-tab { flex: 1 1 0; min-width: 0; padding: 6px 4px; text-align: center; white-space: normal; line-height: 1.25; }
+}
 </style>

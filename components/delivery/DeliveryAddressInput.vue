@@ -28,7 +28,7 @@
     <v-btn v-if="!manual || suggester" text small class="text-none mb-2" :disabled="disabled" @click="toggleManual">
       {{ manual ? 'Revenir à la recherche' : 'Saisir l’adresse manuellement' }}
     </v-btn>
-    <v-expansion-panels flat>
+    <v-expansion-panels v-if="showInstructions" flat>
       <v-expansion-panel>
         <v-expansion-panel-header>Complement et consignes</v-expansion-panel-header>
         <v-expansion-panel-content>
@@ -61,6 +61,7 @@ export default {
     resolver: { type: Function, required: true },
     suggester: { type: Function, default: null },
     disabled: { type: Boolean, default: false },
+    showInstructions: { type: Boolean, default: true },
     contextKey: { type: [String, Number], default: '' },
   },
   data() {
