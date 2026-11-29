@@ -239,6 +239,7 @@ const {
 } = require('@/helpers/orderNotifications')
 const { isKioskRoute } = require('@/helpers/kioskAccess')
 const { attemptStorageKey, readAttempt, canUseStandaloneTerminal } = require('@/helpers/standaloneTerminal')
+const { terminalProvider } = require('@/helpers/stripeTerminal')
 export default {
   components: { StandaloneTerminalDialog },
   mixins: [listdashboard],
@@ -264,8 +265,12 @@ export default {
     terminalIdentity() {
       return attemptStorageKey(this.idUser)
     },
+    currentTerminalProvider() {
+      return terminalProvider(this.$store.get('shop/active_payment_provider'))
+    },
     currentTerminalReader() {
-      return this.$store.get('stripeTerminal/currentReader') || null
+      const reader = this.$store.get('stripeTerminal/currentReader')
+      return reader && terminalProvider(reader) === this.currentTerminalProvider ? reader : null
     },
     showTerminalPayment() {
       return canUseStandaloneTerminal({
@@ -421,6 +426,9 @@ export default {
     terminalIdentity() {
       this.terminalDialog = false
       this.terminalRecovery = false
+      if (this.ordersPollingReady) this.syncTerminalAccess()
+    },
+    currentTerminalProvider() {
       if (this.ordersPollingReady) this.syncTerminalAccess()
     },
     '$route.path'() {

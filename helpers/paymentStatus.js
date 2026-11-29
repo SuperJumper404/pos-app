@@ -29,8 +29,11 @@ const getPaymentMethodText = (order = {}) =>
   order.used_payment_method || order.payment || 'Payé'
 
 const STRIPE_PAYMENT_COLOR = '#635BFF'
+const isProviderRefundable = (order) => order?.payment_status === 'paid' &&
+  ['stripe', 'stripe_terminal', 'mollie', 'mollie_terminal'].includes(order.payment_provider)
 
 const isStripePayment = (order = {}) => {
+  if (['mollie', 'mollie_terminal'].includes(order.payment_provider)) return false
   const paymentText = String(getPaymentMethodText(order)).toLowerCase()
 
   return (
@@ -94,6 +97,7 @@ const getPaymentStatusColor = (order = {}) =>
   getPaymentStatusDisplay(order).color
 
 module.exports = {
+  isProviderRefundable,
   getPaymentStatusDisplay,
   getPaymentStatusText,
   getPaymentStatusColor,

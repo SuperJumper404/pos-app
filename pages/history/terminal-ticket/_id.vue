@@ -50,6 +50,7 @@
 const { jsPDF: JSPDF } = require('jspdf')
 const { canAccessModule } = require('@/helpers/staffRoles')
 const { attemptStorageKey, positiveId, formatTerminalAmount } = require('@/helpers/standaloneTerminal')
+const { terminalPaymentReference } = require('@/helpers/stripeTerminal')
 const { CARD_TICKET_TITLE, buildCardTicketPayload, cardTicketLines, sendCardTicket } = require('@/helpers/cardTicket')
 
 export default {
@@ -81,6 +82,7 @@ export default {
   },
   watch: {
     '$route.params.id'() { this.loadPayment() },
+    '$route.query.provider'() { this.loadPayment() },
     userScope() { this.requestVersion += 1; this.payment = null; this.clearPdf(); this.printLoading = false; this.printMessage = ''; this.loadPage = false; this.errorMessage = 'La session a changé. Rechargez le ticket.' },
   },
   mounted() { this.loadPayment() },
@@ -105,7 +107,9 @@ export default {
         const id = Number(value)
         if (!/^[1-9]\d*$/.test(value) || !positiveId(id)) throw new Error('INVALID_PAYMENT')
         const historyAccess = this.canViewHistory
-        const result = await this.$store.dispatch(historyAccess ? 'terminalPayments/getAttachments' : 'terminalPayments/getPayment', id)
+        const result = historyAccess
+          ? await this.$store.dispatch('terminalPayments/getAttachments', id)
+          : await this.$store.dispatch('terminalPayments/getPayment', terminalPaymentReference(id, this.$route.query?.provider))
         if (generation !== this.requestVersion || scope !== this.userScope) return
         let payment = historyAccess ? result && result.payment : result
         if (!payment || payment.id !== id || payment.paymentKind !== 'standalone') throw new Error('MISSING_PAYMENT')

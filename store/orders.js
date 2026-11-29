@@ -253,9 +253,13 @@ export const actions = {
       })
   },
   refundStripeOrder({ dispatch }, params) {
+    const refundPath = {
+      mollie: `mollie/payments/qr-table/${params.id}/refund`,
+      mollie_terminal: `mollie/terminal/refunds/orders/${params.id}`,
+    }[params.paymentProvider] || `stripe/refunds/orders/${params.id}`
     return this.$axios
       .post(
-        `/baseurl/api/v1/stripe/refunds/orders/${params.id}`,
+        `/baseurl/api/v1/${refundPath}`,
         {},
         {
           headers: {

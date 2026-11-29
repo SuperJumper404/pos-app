@@ -200,6 +200,7 @@ import {
   buildCardTicketPayload,
   cardTicketLines,
 } from '@/helpers/cardTicket'
+import { isTerminalMethod } from '@/helpers/stripeTerminal'
 import {
   buildReceiptBundle,
   sendReceiptBundle,
@@ -302,7 +303,7 @@ export default {
       const order = this.dataArchivedOrder || {}
       const paymentId = Number(order.stripe_terminal_payment_id)
       return (
-        order.payment_provider === 'stripe_terminal' &&
+        isTerminalMethod(order.payment_provider) &&
         Number.isSafeInteger(paymentId) &&
         paymentId > 0
       )

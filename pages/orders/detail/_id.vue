@@ -589,6 +589,7 @@ import price from '@/helpers/price'
 import { calculateDiscount } from '@/helpers/discount'
 import { groupCustomizationSelections } from '@/helpers/customizations'
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
+import { isProviderRefundable } from '@/helpers/paymentStatus'
 import terminalCheckout from '@/mixins/terminalCheckout'
 import {
   buildCashierReceiptPayload,
@@ -853,20 +854,16 @@ export default {
           ![3, 4].includes(Number(this.orderSummary.status))
       )
     },
-    isStripeRefund() {
-      return Boolean(
-        this.orderSummary &&
-          this.orderSummary.payment_provider === 'stripe' &&
-          this.orderSummary.payment_status === 'paid'
-      )
+    isProviderRefund() {
+      return isProviderRefundable(this.orderSummary)
     },
     cancelActionLabel() {
-      return this.isQrClientOrderDetail || !this.isStripeRefund
+      return this.isQrClientOrderDetail || !this.isProviderRefund
         ? 'Annuler'
         : 'Rembourser'
     },
     cancelActionMessage() {
-      return !this.isQrClientOrderDetail && this.isStripeRefund
+      return !this.isQrClientOrderDetail && this.isProviderRefund
         ? 'Êtes-vous sûr de vouloir rembourser cette commande ?'
         : 'Êtes-vous sûr de vouloir annuler cette commande ?'
     },
@@ -1323,9 +1320,10 @@ export default {
       this.statusActionLoading = true
       try {
         let result
-        if (!this.isQrClientOrderDetail && this.isStripeRefund) {
+        if (!this.isQrClientOrderDetail && this.isProviderRefund) {
           result = await this.$store.dispatch('orders/refundStripeOrder', {
-            id: this.orderSummary.id,
+            id: this.orderSummary.payment_order_id || this.orderSummary.id,
+            paymentProvider: this.orderSummary.payment_provider,
           })
         } else {
           result = await this.$store.dispatch('orders/updateOrder', {

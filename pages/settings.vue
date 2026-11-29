@@ -421,7 +421,7 @@
               label="Encaissement obligatoire avant la commande"
             ></v-switch>
             <v-alert
-              v-if="paymentBeforeOrder && !stripeReady"
+              v-if="paymentBeforeOrder && activePaymentProvider === 'stripe' && !stripeReady"
               dense
               text
               type="warning"
@@ -442,7 +442,7 @@
                 </p>
               </div>
               <v-chip :color="stripeReady ? 'success' : 'warning'" dark small>
-                {{ stripeReady ? 'Actif' : 'A configurer' }}
+                {{ stripeReady ? 'Prêt' : 'À configurer' }}
               </v-chip>
             </div>
             <v-btn
@@ -454,8 +454,29 @@
               Connecter Stripe
               <v-icon small right>mdi-credit-card-check</v-icon>
             </v-btn>
-            <StripeTerminalReaders v-if="isAdmin" :stripe-ready="stripeReady" :is-admin="isAdmin" />
-            <MollieConnection v-if="isAdmin" />
+            <MollieConnection v-if="isAdmin" @connection-changed="refreshPaymentProviders" />
+            <PaymentProviderSettings
+              v-if="isAdmin"
+              ref="paymentProviderSettings"
+              @settings="paymentProviderSettings = $event"
+            />
+            <v-select
+              v-if="isAdmin && paymentProviderSettings && paymentProviderSettings.mollie.connected"
+              v-model="terminalProvider"
+              :items="['stripe', 'mollie']"
+              class="mt-5"
+              label="Terminaux à configurer"
+              outlined
+              dense
+            />
+            <StripeTerminalReaders
+              v-if="isAdmin"
+              :key="terminalProvider || activePaymentProvider"
+              :provider="terminalProvider || activePaymentProvider"
+              :stripe-ready="stripeReady"
+              :mollie-ready="Boolean(paymentProviderSettings && paymentProviderSettings.mollie.profileId)"
+              :is-admin="isAdmin"
+            />
           </v-card>
         </v-col>
         <v-col cols="12" md="6">
@@ -679,6 +700,7 @@
 import Loading from '@/components/loading'
 import StripeTerminalReaders from '@/components/settings/StripeTerminalReaders'
 import MollieConnection from '@/components/settings/MollieConnection'
+import PaymentProviderSettings from '@/components/settings/PaymentProviderSettings'
 import formatdate from '@/helpers/formatdate'
 import {
   PAYMENT_METHOD_OPTIONS,
@@ -697,6 +719,7 @@ export default {
     Loading,
     StripeTerminalReaders,
     MollieConnection,
+    PaymentProviderSettings,
 
     // QrcodeVue,
   },
@@ -730,6 +753,8 @@ export default {
     themeJsonError: '',
     AllPaymentsMethods: ['Chèque', 'Espèces ', 'Tickets Restaurants'],
     shopImg: null,
+    paymentProviderSettings: null,
+    terminalProvider: null,
     imageUrl: null,
     kitchenPrinterModes: [
       { text: 'Réglage principal', value: 'default' },
@@ -878,6 +903,9 @@ export default {
         this.themeJson = this.formatShopThemeJson(this.formShop.shop_theme)
         this.themeJsonError = ''
       },
+    },
+    activePaymentProvider() {
+      return this.$store.get('shop/active_payment_provider') === 'mollie' ? 'mollie' : 'stripe'
     },
     stripeReady() {
       return [true, 1, '1', 'true'].includes(
@@ -1094,6 +1122,9 @@ export default {
       } catch (error) {
         return false
       }
+    },
+    refreshPaymentProviders() {
+      this.$refs.paymentProviderSettings?.reload()
     },
     async connectStripe() {
       this.stripeLoading = true

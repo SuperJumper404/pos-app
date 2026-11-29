@@ -62,6 +62,7 @@
 <script>
 const { v4: uuidv4 } = require('uuid')
 const { canAccessModule } = require('@/helpers/staffRoles')
+const { terminalProvider, terminalPaymentReference } = require('@/helpers/stripeTerminal')
 const {
   appendAmountDigit, removeAmountDigit, formatTerminalAmount, validAmount,
   attemptStorageKey, readAttempt, saveAttempt, canUseStandaloneTerminal, terminalStatusText,
@@ -71,15 +72,19 @@ export default {
   props: { value: { type: Boolean, default: false }, reader: { type: Object, default: null } },
   data: () => ({
     amountCents: 0, attempt: null, payment: null, requesting: false,
-    errorMessage: '', operationVersion: 0, pollTimer: null, scopeKey: null, resumeAfterRequest: false,
+    errorMessage: '', operationVersion: 0, readerRequestVersion: 0, pollTimer: null, scopeKey: null, resumeAfterRequest: false,
     blockingPayment: null, checkingReader: false, cancelRequested: false, canceling: false, noticeMessage: '',
     digits: ['1', '2', '3', '4', '5', '6', '7', '8', '9'],
   }),
   computed: {
     user() { return this.$store.get('users/user') },
     userScope() { return attemptStorageKey(this.user) },
+    selectedProvider() { return terminalProvider(this.$store.get('shop/active_payment_provider')) },
     busy() { return this.requesting || this.checkingReader || this.canceling || Boolean(this.$store.get('terminalPayments/loading')) },
-    ready() { return canUseStandaloneTerminal({ user: this.user, reader: this.reader }) },
+    ready() {
+      return terminalProvider(this.reader) === this.selectedProvider &&
+        canUseStandaloneTerminal({ user: this.user, reader: this.reader })
+    },
     formattedAmount() { return formatTerminalAmount(this.payment ? this.payment.amountCents : this.amountCents) },
     isPending() { return Boolean(this.payment && ['creating', 'processing'].includes(this.payment.status)) },
     isFinal() { return Boolean(this.payment && ['succeeded', 'failed', 'canceled'].includes(this.payment.status)) },
@@ -105,6 +110,12 @@ export default {
       if (!busy && this.resumeAfterRequest && this.value && this.attempt) {
         this.resumeAfterRequest = false
         this.checkPayment()
+      }
+    },
+    selectedProvider() {
+      if (this.value && !this.attempt) {
+        this.blockingPayment = null
+        this.loadBlockingPayment()
       }
     },
     userScope(next) {
@@ -152,16 +163,23 @@ export default {
     },
     async loadBlockingPayment() {
       const generation = this.operationVersion
+      const readerRequest = ++this.readerRequestVersion
       const scope = this.userScope
+      const provider = this.attempt ? terminalProvider(this.attempt) : this.selectedProvider
       this.checkingReader = true
       try {
-        const reader = await this.$store.dispatch('stripeTerminal/getCurrentReader')
-        if (generation !== this.operationVersion || scope !== this.userScope) return
+        const reader = await this.$store.dispatch('stripeTerminal/getCurrentReader',
+          provider === this.selectedProvider ? undefined : provider)
+        if (generation !== this.operationVersion || readerRequest !== this.readerRequestVersion || scope !== this.userScope) return
         const current = reader && reader.activePayment
-        this.blockingPayment = current && (!this.payment || current.id !== this.payment.id) ? current : null
+        this.blockingPayment = current && (!this.payment || current.id !== this.payment.id)
+          ? { ...current, provider: current.provider || provider } : null
       } catch (_) {
-        if (generation === this.operationVersion && scope === this.userScope) this.errorMessage = 'Impossible de vérifier le terminal. Réessayez.'
-      } finally { if (generation === this.operationVersion) this.checkingReader = false }
+        if (generation === this.operationVersion && readerRequest === this.readerRequestVersion &&
+          scope === this.userScope) this.errorMessage = 'Impossible de vérifier le terminal. Réessayez.'
+      } finally {
+        if (generation === this.operationVersion && readerRequest === this.readerRequestVersion) this.checkingReader = false
+      }
     },
     async cancelBlockingPayment() {
       if (this.busy || !this.blockingPayment) return
@@ -172,8 +190,8 @@ export default {
       this.errorMessage = ''
       try {
         const module = current.paymentKind === 'standalone' ? 'terminalPayments' : 'stripeTerminal'
-        const result = await this.$store.dispatch(`${module}/cancelPayment`, current.id)
-        if (generation !== this.operationVersion || scope !== this.userScope) return
+        const result = await this.$store.dispatch(`${module}/cancelPayment`, terminalPaymentReference(current.id, current))
+        if (generation !== this.operationVersion || scope !== this.userScope || current !== this.blockingPayment) return
         if (!result || !['canceled', 'failed', 'succeeded'].includes(result.status)) {
           this.errorMessage = 'L’annulation n’est pas encore confirmée. Vérifiez le terminal puis réessayez.'
           return
@@ -207,7 +225,8 @@ export default {
     },
     async sendPayment() {
       if (this.busy || this.attempt || this.blockingPayment || !this.ready || !validAmount(this.amountCents)) return
-      const attempt = { attemptKey: uuidv4(), amountCents: this.amountCents, paymentId: null }
+      const attempt = { attemptKey: uuidv4(), amountCents: this.amountCents, paymentId: null,
+        ...(this.selectedProvider === 'mollie' && { provider: 'mollie' }) }
       if (!saveAttempt(typeof localStorage === 'undefined' ? null : localStorage, this.userScope, attempt)) {
         this.errorMessage = 'Le navigateur ne peut pas conserver cette tentative. Autorisez le stockage avant de payer.'
         return
@@ -215,14 +234,17 @@ export default {
       this.attempt = attempt
       this.noticeMessage = ''
       this.$emit('recovery-change', true)
-      await this.runPayment('terminalPayments/startPayment', { amountCents: attempt.amountCents, attemptKey: attempt.attemptKey })
+      await this.checkPayment()
     },
     async checkPayment() {
       if (this.busy || !this.attempt) return
       if (this.attempt.paymentId && (!this.payment || this.payment.status !== 'creating')) {
-        await this.runPayment('terminalPayments/refreshPayment', this.attempt.paymentId)
+        await this.runPayment('terminalPayments/refreshPayment', terminalPaymentReference(this.attempt.paymentId, this.attempt))
       } else {
-        await this.runPayment('terminalPayments/startPayment', { amountCents: this.attempt.amountCents, attemptKey: this.attempt.attemptKey })
+        const { amountCents, attemptKey, provider } = this.attempt
+        await this.runPayment('terminalPayments/startPayment', {
+          amountCents, attemptKey, ...(provider && { provider }),
+        })
       }
     },
     async cancelPayment() {
@@ -230,7 +252,7 @@ export default {
       if (this.busy) { this.cancelRequested = true; return }
       this.cancelRequested = false
       this.canceling = true
-      try { await this.runPayment('terminalPayments/cancelPayment', this.payment.id) }
+      try { await this.runPayment('terminalPayments/cancelPayment', terminalPaymentReference(this.payment.id, this.attempt)) }
       finally { this.canceling = false }
     },
     async runPayment(action, payload) {
@@ -245,6 +267,11 @@ export default {
         if (!result) {
           const error = this.$store.get('terminalPayments/error')
           this.errorMessage = error && error.message || 'Résultat du paiement inconnu. Vérifiez cette même tentative.'
+          if (error?.code === 'PAYMENT_PROVIDER_CHANGED' && this.attempt && !this.attempt.paymentId) {
+            try { localStorage.removeItem(scope) } catch (_) {}
+            this.attempt = null
+            this.$emit('recovery-change', false)
+          }
           if (error && error.code === 'TERMINAL_READER_BUSY') await this.loadBlockingPayment()
           return
         }
@@ -285,7 +312,8 @@ export default {
       if (!this.payment || this.payment.status !== 'succeeded') return
       const id = this.payment.id
       this.closeDialog()
-      await this.$router.push(`/history/terminal-ticket/${id}`)
+      const path = `/history/terminal-ticket/${id}`
+      await this.$router.push(terminalProvider(this.payment) === 'mollie' ? { path, query: { provider: 'mollie' } } : path)
     },
   },
 }

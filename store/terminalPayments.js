@@ -1,8 +1,10 @@
 import EasyAccess, { defaultMutations } from 'vuex-easy-access'
 
 const { positiveId, validAmount, validAttemptKey, validStandalonePayment } = require('../helpers/standaloneTerminal')
-const { terminalErrorMessage } = require('../helpers/stripeTerminal')
+const { terminalErrorMessage, terminalProvider } = require('../helpers/stripeTerminal')
 const baseUrl = '/baseurl/api/v1/stripe/terminal'
+const terminalUrl = (source) => terminalProvider(source) === 'mollie'
+  ? '/baseurl/api/v1/mollie/terminal' : baseUrl
 const requests = new WeakMap()
 const metadata = state => {
   if (!requests.has(state)) requests.set(state, { session: 0, payment: 0, active: 0 })
@@ -14,6 +16,10 @@ const identity = rootState => {
 }
 const invalid = (code = 'TERMINAL_INVALID_INPUT') => { const error = new Error(code); error.code = code; throw error }
 const requiredId = value => { if (!positiveId(value)) invalid(); return value }
+const paymentId = input => typeof input === 'object' && input !== null ? input.id : input
+const paymentUrl = input => `${terminalUrl(input)}/standalone-payments/${requiredId(paymentId(input))}`
+const paymentFor = (input, id) => payment => validStandalonePayment(payment) &&
+  terminalProvider(payment) === terminalProvider(input) && (id === undefined || payment.id === id)
 const config = () => ({
   headers: { Authorization: `Bearer ${typeof localStorage === 'undefined' ? '' : localStorage.getItem('token') || ''}` },
   skipGlobalErrorNotification: true,
@@ -81,22 +87,19 @@ export const actions = {
   startPayment(context, input) {
     return run(context, () => {
       if (!input || !validAmount(input.amountCents) || !validAttemptKey(input.attemptKey)) invalid()
-      return this.$axios.post(`${baseUrl}/standalone-payments`, {
+      return this.$axios.post(`${terminalUrl(input)}/standalone-payments`, {
         amountCents: input.amountCents, attemptKey: input.attemptKey,
       }, config())
-    }, validStandalonePayment, true)
+    }, paymentFor(input), true)
   },
-  refreshPayment(context, id) {
-    return run(context, () => this.$axios.get(`${baseUrl}/standalone-payments/${requiredId(id)}`, config()),
-      payment => validStandalonePayment(payment) && payment.id === id, true)
+  refreshPayment(context, input) {
+    return run(context, () => this.$axios.get(paymentUrl(input), config()), paymentFor(input, paymentId(input)), true)
   },
-  getPayment(context, id) {
-    return run(context, () => this.$axios.get(`${baseUrl}/standalone-payments/${requiredId(id)}`, config()),
-      payment => validStandalonePayment(payment) && payment.id === id)
+  getPayment(context, input) {
+    return run(context, () => this.$axios.get(paymentUrl(input), config()), paymentFor(input, paymentId(input)))
   },
-  cancelPayment(context, id) {
-    return run(context, () => this.$axios.post(`${baseUrl}/standalone-payments/${requiredId(id)}/cancel`, {}, config()),
-      payment => validStandalonePayment(payment) && payment.id === id, true)
+  cancelPayment(context, input) {
+    return run(context, () => this.$axios.post(`${paymentUrl(input)}/cancel`, {}, config()), paymentFor(input, paymentId(input)), true)
   },
   getAttachments(context, id) {
     return run(context, () => this.$axios.get(`${baseUrl}/standalone-payments/${requiredId(id)}/attachments`, config()), attachmentResultFor(id))

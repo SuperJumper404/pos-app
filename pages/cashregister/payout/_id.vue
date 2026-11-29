@@ -99,7 +99,7 @@
           <TerminalPaymentStatus
             v-if="showTerminalStatus"
             :state="terminalState"
-            :reader-label="currentReader ? currentReader.label : ''"
+            :reader-label="terminalPayment ? terminalReaderLabel(terminalPayment) : (currentReader ? currentReader.label : '')"
             :amount="terminalPayment ? formatCurrency(terminalPayment.amountCents / 100) : formatCurrency(effectiveDueAmount)"
             :message="terminalNotice"
             :busy="terminalBusy"
@@ -314,6 +314,9 @@ const {
   terminalPaymentMessage,
   hasSettledTerminalAllocations,
   terminalReaderLabel,
+  terminalProvider,
+  terminalPaymentMethod,
+  terminalPaymentReference,
 } = require('@/helpers/stripeTerminal')
 
 const parseCardReceiptDetails = (value) => {
@@ -333,6 +336,8 @@ const normalizedRouteTableId = (value) => {
   const numeric = Number(value)
   return Number.isSafeInteger(numeric) && numeric > 0 ? numeric : value || null
 }
+
+const linkedTerminalPaymentId = (order) => Number(order.stripe_terminal_payment_id || order.pending_terminal_payment_id)
 
 const samePayoutRouteIdentity = (left, right) => {
   const leftIds = normalizeOrderIds(left.query.orders).sort((a, b) => a - b)
@@ -396,6 +401,7 @@ export default {
       terminalCanceling: false,
       terminalChecking: true,
       terminalReaderReady: false,
+      deliveryTerminalReader: null,
       terminalPollTimer: null,
       terminalPollCount: 0,
       terminalGeneration: 0,
@@ -424,19 +430,39 @@ export default {
     tableSettlementStorageKey() {
       return `cashregister-table-settlement:${this.cashierIdentity}`
     },
+    activeTerminalProvider() {
+      return terminalProvider(this.$store.get('shop/active_payment_provider'))
+    },
+    terminalDeliverySelection() {
+      const dueIds = this.retryActive ? this.retryDueOrderIds : this.paymentSummary.dueOrderIds
+      const dueOrders = this.selectedOrders.filter((order) => dueIds.includes(Number(order.id)))
+      const deliveryCount = dueOrders.filter((order) => order.fulfillment_type === 'delivery' || order.delivery_id != null).length
+      if (!deliveryCount) return null
+      return deliveryCount === dueOrders.length ? 'delivery' : 'mixed'
+    },
+    selectedTerminalProvider() {
+      return this.terminalDeliverySelection === 'delivery' ? 'stripe' : this.activeTerminalProvider
+    },
+    usesDeliveryTerminalReader() {
+      return this.terminalDeliverySelection === 'delivery' && this.activeTerminalProvider === 'mollie'
+    },
     currentReader() {
-      return this.$store.get('stripeTerminal/currentReader')
+      if (this.usesDeliveryTerminalReader) return this.deliveryTerminalReader
+      const reader = this.$store.get('stripeTerminal/currentReader')
+      return reader && terminalProvider(reader) === this.selectedTerminalProvider ? reader : null
     },
     terminalAvailable() {
       const user = this.$store.get('users/user')
-      return Boolean(this.terminalReaderReady && this.cashierIdentity && this.currentReader &&
+      return Boolean((this.activeTerminalProvider !== 'mollie' || this.terminalDeliverySelection !== 'mixed') &&
+        this.terminalReaderReady && this.cashierIdentity && this.currentReader &&
         this.currentReader.isActive &&
         this.currentReader.assignedUserId === Number(user.id))
     },
     paymentMethods() {
       const manual = (this.shop_payment_methods || []).filter((method) => !isTerminalMethod(method))
-      if (this.collectOnly) return this.terminalAvailable ? ['stripe_terminal'] : []
-      return this.terminalAvailable ? [...manual, 'stripe_terminal'] : manual
+      const method = terminalPaymentMethod(this.selectedTerminalProvider)
+      if (this.collectOnly) return this.terminalAvailable ? [method] : []
+      return this.terminalAvailable ? [...manual, method] : manual
     },
     paymentControlsLocked() {
       return this.loadingBtn || this.receiptDialog || this.terminalChecking ||
@@ -486,7 +512,7 @@ export default {
         .join(', ')
     },
     needsTerminalReceipt() {
-      return this.selectedOrders.some((order) => order.stripe_terminal_payment_id && !this.terminalSettlements[order.id])
+      return this.selectedOrders.some((order) => linkedTerminalPaymentId(order) > 0 && !this.terminalSettlements[order.id])
     },
     shopInfo() {
       return {
@@ -605,6 +631,13 @@ export default {
       this.clearCashierPayout()
     },
     cashierToken() { this.clearCashierPayout() },
+    activeTerminalProvider() {
+      if (this.terminalDisposed || !this.ordersLoaded) return
+      if (this.terminalState === 'idle' && isTerminalMethod(this.selectedPaymentMethod)) {
+        this.selectedPaymentMethod = terminalPaymentMethod(this.selectedTerminalProvider)
+      }
+      this.refreshPayoutReader()
+    },
   },
   mounted() {
     return this.initializePayout()
@@ -613,6 +646,7 @@ export default {
     this.disposeTerminalFlow()
   },
   methods: {
+    terminalReaderLabel,
     clearCashierPayout() {
       this.disposeTerminalFlow()
       this.ordersLoaded = false
@@ -709,15 +743,18 @@ export default {
       this.discountType = draft.discountType
       this.discountValue = draft.discountValue
       if (draft.terminalPaymentId) {
+        const origin = terminalProvider(draft.paymentMethod) === 'mollie' ? { provider: 'mollie' } : {}
         this.terminalAttempt = {
           orderIds: draft.orderIds.slice(),
           paymentId: draft.terminalPaymentId,
           status: 'succeeded',
+          ...origin,
         }
         this.terminalPayment = {
           id: draft.terminalPaymentId,
           orderIds: draft.orderIds.slice(),
           status: 'succeeded',
+          ...origin,
         }
         this.terminalState = 'succeeded'
       }
@@ -757,14 +794,19 @@ export default {
       const records = Object.values(this.readTerminalCollection().records)
       const cached = this.$store.get('stripeTerminal/activePayment')
       if (cached && isTerminalPaymentPending(cached)) {
-        records.push({ orderIds: cached.orderIds, paymentId: cached.id })
+        records.push({ orderIds: cached.orderIds, paymentId: cached.id,
+          ...(terminalProvider(cached) === 'mollie' && { provider: 'mollie' }) })
       }
       const selected = this.dataOrders.filter((order) => this.ordersToArchive.includes(Number(order.id)))
-      const linked = selected.find((order) => order.stripe_terminal_payment_id &&
+      const linked = selected.find((order) => linkedTerminalPaymentId(order) > 0 &&
         !this.terminalSettlements[order.id])
-      if (linked) return records.find((a) => a.paymentId === Number(linked.stripe_terminal_payment_id)) || {
-        paymentId: Number(linked.stripe_terminal_payment_id),
-        orderIds: selected.filter((o) => o.stripe_terminal_payment_id === linked.stripe_terminal_payment_id).map((o) => Number(o.id)),
+      if (linked) {
+        const id = linkedTerminalPaymentId(linked)
+        return records.find((attempt) => attempt.paymentId === id) || {
+          paymentId: id,
+          orderIds: selected.filter((order) => linkedTerminalPaymentId(order) === id).map((order) => Number(order.id)),
+          ...(terminalProvider(linked) === 'mollie' && { provider: 'mollie' }),
+        }
       }
       const due = this.paymentSummary.dueOrderIds
       return records.find((a) => a.paymentId && matchesCashRegisterTerminalAttempt(a, due)) ||
@@ -772,10 +814,10 @@ export default {
         records.find((a) => a.paymentId && a.orderIds.some((id) => this.ordersToArchive.includes(id))) ||
         (includeUnrelated ? records.find((a) => a.paymentId && a.status !== 'succeeded') : null) || null
     },
-    async refreshRememberedTerminalPayment(paymentId, generation) {
+    async refreshRememberedTerminalPayment(paymentId, generation, attempt) {
       await this.terminalDispatch('stripeTerminal/resetPayment')
       if (!this.terminalRequestIsCurrent(generation)) return false
-      return this.terminalDispatch('stripeTerminal/refreshPayment', paymentId)
+      return this.terminalDispatch('stripeTerminal/refreshPayment', terminalPaymentReference(paymentId, attempt))
     },
     terminalAmountAllowed(attempt) {
       const total = terminalAttemptTotalCents(attempt, this.paymentSummary.dueAmount)
@@ -800,6 +842,17 @@ export default {
     async terminalDispatch(action, payload) {
       try { return await this.$store.dispatch(action, payload) } catch (error) { return false }
     },
+    async refreshPayoutReader() {
+      const generation = this.terminalGeneration
+      const provider = this.selectedTerminalProvider
+      const usesDeliveryReader = this.usesDeliveryTerminalReader
+      this.terminalReaderReady = false
+      const reader = await this.terminalDispatch('stripeTerminal/getCurrentReader', usesDeliveryReader ? 'stripe' : undefined)
+      if (!this.terminalRequestIsCurrent(generation) || provider !== this.selectedTerminalProvider ||
+        usesDeliveryReader !== this.usesDeliveryTerminalReader) return
+      this.deliveryTerminalReader = usesDeliveryReader && reader ? reader : null
+      this.terminalReaderReady = reader !== false
+    },
     async initializePayout() {
       const generation = this.terminalGeneration
       this.terminalChecking = true
@@ -814,9 +867,8 @@ export default {
         await this.finalizeTableSettlement({ draft: settlementDraft, context: settlementContext })
         return
       }
-      const reader = await this.terminalDispatch('stripeTerminal/getCurrentReader')
+      await this.refreshPayoutReader()
       if (!this.terminalRequestIsCurrent(generation)) return
-      this.terminalReaderReady = reader !== false
       this.terminalChecking = false
       if (!this.ordersLoaded) { this.terminalRecovery(); return }
       const recovered = await this.recoverPaidTerminalOrders()
@@ -825,7 +877,7 @@ export default {
       this.terminalAttempt = this.readTerminalAttempt()
       if (this.terminalAttempt) return this.retryTerminalPayment()
       if (this.$route.query.terminal === '1') {
-        this.selectedPaymentMethod = 'stripe_terminal'
+        this.selectedPaymentMethod = terminalPaymentMethod(this.selectedTerminalProvider)
         if (!this.terminalAvailable) {
           this.terminalNotice = terminalErrorMessage('TERMINAL_NO_READER')
           return
@@ -851,11 +903,19 @@ export default {
         if (await this.recoverPaidTerminalOrders() || !this.terminalRequestIsCurrent(generation)) return
         // A fresh order snapshot and saved attempt are checked before any POST.
         const saved = this.readTerminalAttempt(true)
-        const attempt = saved || cashRegisterTerminalPayload({
-          orderIds: this.retryActive ? this.retryDueOrderIds : this.paymentSummary.dueOrderIds,
-          discountType: this.hasDeliveryOrders || this.discountType === null ? null : this.effectiveDiscountType,
-          discountValue: this.effectiveDiscountValue,
-        })
+        if (!saved && !this.terminalAvailable) {
+          this.terminalState = 'idle'
+          this.terminalNotice = terminalErrorMessage('TERMINAL_NO_READER')
+          return
+        }
+        const attempt = saved || {
+          ...cashRegisterTerminalPayload({
+            orderIds: this.retryActive ? this.retryDueOrderIds : this.paymentSummary.dueOrderIds,
+            discountType: this.hasDeliveryOrders || this.discountType === null ? null : this.effectiveDiscountType,
+            discountValue: this.effectiveDiscountValue,
+          }),
+          ...(this.selectedTerminalProvider === 'mollie' && { provider: 'mollie' }),
+        }
         if (!attempt.paymentId && !matchesCashRegisterTerminalAttempt(attempt, this.paymentSummary.dueOrderIds)) {
           this.terminalState = 'idle'
           this.terminalNotice = 'La sélection a changé. Vérifiez les commandes avant de poursuivre.'
@@ -865,7 +925,7 @@ export default {
         this.rememberTerminalAttempt(attempt.paymentId ? attempt : { ...attempt,
           validatedAmountCents: attempt.validatedAmountCents ?? terminalAttemptTotalCents(attempt, this.paymentSummary.dueAmount) })
         const result = attempt.paymentId
-          ? await this.refreshRememberedTerminalPayment(attempt.paymentId, generation)
+          ? await this.refreshRememberedTerminalPayment(attempt.paymentId, generation, attempt)
           : await this.terminalDispatch('stripeTerminal/startPayment', attempt)
         if (!this.terminalRequestIsCurrent(generation)) return
         await this.acceptTerminalPayment(result, generation)
@@ -908,11 +968,12 @@ export default {
       }
       if (this.tableMode && this.terminalAttempt?.status === 'succeeded' &&
         Number(this.terminalAttempt.paymentId) > 0) {
-        this.selectedPaymentMethod = 'stripe_terminal'
+        this.selectedPaymentMethod = terminalPaymentMethod(this.terminalAttempt)
         this.terminalPayment = this.terminalPayment || {
           id: Number(this.terminalAttempt.paymentId),
           status: 'succeeded',
           orderIds: this.terminalAttempt.orderIds,
+          provider: terminalProvider(this.terminalAttempt),
         }
         this.terminalState = 'succeeded'
         return this.requestReceiptChoice()
@@ -939,12 +1000,12 @@ export default {
           return
         }
         if (!attempt.paymentId && !this.terminalAmountAllowed(attempt)) return
-        this.selectedPaymentMethod = 'stripe_terminal'
+        this.selectedPaymentMethod = terminalPaymentMethod(attempt)
         this.terminalAttempt = attempt
         if (!attempt.paymentId) this.rememberTerminalAttempt({ ...attempt,
           validatedAmountCents: attempt.validatedAmountCents ?? terminalAttemptTotalCents(attempt, this.paymentSummary.dueAmount) })
         const result = attempt.paymentId
-          ? await this.refreshRememberedTerminalPayment(attempt.paymentId, generation)
+          ? await this.refreshRememberedTerminalPayment(attempt.paymentId, generation, attempt)
           : await this.terminalDispatch('stripeTerminal/startPayment', attempt)
         if (!this.terminalRequestIsCurrent(generation)) return
         await this.acceptTerminalPayment(result, generation)
@@ -958,7 +1019,7 @@ export default {
     async recoverPaidTerminalOrders() {
       const paid = this.dataOrders.filter((order) => this.ordersToArchive.includes(Number(order.id)) &&
         !this.terminalSettlements[order.id] && order.payment_status === 'paid' &&
-        order.payment_provider === 'stripe_terminal' &&
+        isTerminalMethod(order.payment_provider) &&
         Number.isSafeInteger(Number(order.stripe_terminal_payment_id)) && Number(order.stripe_terminal_payment_id) > 0 &&
         Number.isSafeInteger(order.stripe_terminal_amount_cents) && order.stripe_terminal_amount_cents >= 0)
       if (!paid.length) return false
@@ -966,6 +1027,7 @@ export default {
       const orders = paid.filter((order) => Number(order.stripe_terminal_payment_id) === paymentId)
       const allocations = orders.map((order) => ({ orderId: Number(order.id), amountCents: order.stripe_terminal_amount_cents }))
       const payment = { id: paymentId, status: 'succeeded', currency: 'eur', allocations,
+        provider: terminalProvider(orders[0]),
         readerLabel: terminalReaderLabel(orders[0]),
         orderIds: allocations.map((a) => a.orderId), amountCents: allocations.reduce((sum, a) => sum + a.amountCents, 0) }
       if (!hasSettledTerminalAllocations(payment)) return false
@@ -975,11 +1037,11 @@ export default {
       const cached = this.$store.get('stripeTerminal/activePayment')
       if (!cached || cached.id === paymentId) await this.terminalDispatch('stripeTerminal/resetPayment')
       if (!this.terminalRequestIsCurrent(generation)) return true
-      this.selectedPaymentMethod = 'stripe_terminal'
+      this.selectedPaymentMethod = terminalPaymentMethod(payment)
       this.terminalPayment = payment
       this.terminalNotice = terminalPaymentMessage(payment)
       this.terminalAttempt = Object.values(this.readTerminalCollection().records).find((a) => a.paymentId === paymentId) ||
-        { paymentId, orderIds: payment.orderIds }
+        { paymentId, orderIds: payment.orderIds, ...(payment.provider === 'mollie' && { provider: 'mollie' }) }
       this.setTerminalReceiptOrders(orders, payment)
       return true
     },
@@ -1003,6 +1065,14 @@ export default {
     async acceptTerminalPayment(payment, generation) {
       this.stopTerminalPolling()
       const attempt = this.terminalAttempt
+      const rejectedProvider = !payment && attempt && !attempt.paymentId &&
+        this.$store.get('stripeTerminal/error')?.code === 'PAYMENT_PROVIDER_CHANGED'
+      if (rejectedProvider) {
+        this.rememberTerminalAttempt(null)
+        this.terminalState = 'idle'
+        this.terminalNotice = terminalErrorMessage('PAYMENT_PROVIDER_CHANGED')
+        return
+      }
       if (!payment || !attempt || !Array.isArray(payment.orderIds) ||
         (attempt.paymentId && payment.id !== attempt.paymentId)) {
         this.terminalRecovery()
@@ -1011,7 +1081,9 @@ export default {
       const matching = matchesCashRegisterTerminalAttempt(attempt, payment.orderIds)
       if (!matching && !attempt.paymentId) this.rememberTerminalAttempt(null)
       this.terminalPayment = payment
-      this.rememberTerminalAttempt({ ...(matching ? attempt : {}), orderIds: payment.orderIds, paymentId: payment.id })
+      this.selectedPaymentMethod = terminalPaymentMethod(payment)
+      this.rememberTerminalAttempt({ ...(matching ? attempt : {}), orderIds: payment.orderIds, paymentId: payment.id,
+        ...(terminalProvider(payment) === 'mollie' && { provider: 'mollie' }) })
       this.terminalNotice = terminalPaymentMessage(payment)
       const unrelated = !payment.orderIds.some((id) => this.ordersToArchive.includes(id))
       if (unrelated) this.terminalNotice = `Paiement des autres commandes (${payment.orderIds.join(', ')}). ${this.terminalNotice}`
@@ -1050,7 +1122,8 @@ export default {
       const generation = this.terminalGeneration
       this.terminalPollCount += 1
       this.terminalBusy = true
-      const payment = await this.terminalDispatch('stripeTerminal/refreshPayment', this.terminalPayment.id)
+      const payment = await this.terminalDispatch('stripeTerminal/refreshPayment',
+        terminalPaymentReference(this.terminalPayment.id, this.terminalPayment))
       if (!this.terminalRequestIsCurrent(generation)) return
       await this.acceptTerminalPayment(payment, generation)
       if (!this.terminalRequestIsCurrent(generation)) return
@@ -1064,7 +1137,8 @@ export default {
       this.terminalBusy = true
       this.terminalCanceling = true
       this.terminalNotice = 'Annulation demandée. Confirmation en cours.'
-      const payment = await this.terminalDispatch('stripeTerminal/cancelPayment', this.terminalPayment.id)
+      const payment = await this.terminalDispatch('stripeTerminal/cancelPayment',
+        terminalPaymentReference(this.terminalPayment.id, this.terminalPayment))
       if (!this.terminalRequestIsCurrent(generation)) return
       await this.acceptTerminalPayment(payment, generation)
       if (!this.terminalRequestIsCurrent(generation)) return
@@ -1396,7 +1470,7 @@ export default {
       ;(Array.isArray(orders) ? orders : []).forEach((order) => {
         const paymentId = Number(order && order.stripe_terminal_payment_id)
         if (
-          order?.payment_provider !== 'stripe_terminal' ||
+          !isTerminalMethod(order?.payment_provider) ||
           !Number.isSafeInteger(paymentId) ||
           paymentId <= 0
         ) {

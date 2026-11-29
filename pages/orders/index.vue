@@ -227,8 +227,7 @@
                 class="orders-action-btn orders-action-btn--danger text-none"
                 @click.stop="btnCancel(item)"
                 >{{
-                  item.payment_provider === 'stripe' &&
-                  item.payment_status === 'paid'
+                  isProviderRefundable(item)
                     ? 'Rembourser'
                     : 'Annuler'
                 }}
@@ -377,6 +376,7 @@ import {
 const {
   getPaymentStatusText,
   getPaymentStatusColor,
+  isProviderRefundable,
 } = require('@/helpers/paymentStatus')
 export default {
   mixins: [formatdate, price],
@@ -528,11 +528,7 @@ export default {
     },
     isPendingCancelRefund() {
       const item = this.pendingCancelOrder
-      return (
-        item &&
-        item.payment_provider === 'stripe' &&
-        item.payment_status === 'paid'
-      )
+      return isProviderRefundable(item)
     },
     cancelDialogTitle() {
       return this.isPendingCancelRefund ? 'Remboursement' : 'Annulation'
@@ -573,6 +569,7 @@ export default {
     if (this.fitRaf) cancelAnimationFrame(this.fitRaf)
   },
   methods: {
+    isProviderRefundable,
     countOrdersByStatus(status) {
       return this.dataOrders.filter((order) => order.status === status).length
     },
@@ -771,14 +768,12 @@ export default {
       const item = this.pendingCancelOrder
       if (!item) return
       this.cancelLoading = true
-      if (
-        item.payment_provider === 'stripe' &&
-        item.payment_status === 'paid'
-      ) {
+      if (isProviderRefundable(item)) {
         const refunded = await this.$store.dispatch(
           'orders/refundStripeOrder',
           {
             id: item.id,
+            paymentProvider: item.payment_provider,
           }
         )
         if (refunded) {

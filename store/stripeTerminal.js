@@ -1,15 +1,19 @@
 import EasyAccess, { defaultMutations } from 'vuex-easy-access'
 
-const { terminalErrorMessage, hasSettledTerminalAllocations } = require('../helpers/stripeTerminal')
+const { terminalErrorMessage, hasSettledTerminalAllocations, terminalProvider } = require('../helpers/stripeTerminal')
 const baseUrl = '/baseurl/api/v1/stripe/terminal'
+const terminalUrl = (source) => terminalProvider(source) === 'mollie'
+  ? '/baseurl/api/v1/mollie/terminal' : baseUrl
+const selectedProvider = (context, requested) =>
+  terminalProvider(requested ?? context.rootState?.shop?.active_payment_provider)
 const requestsByState = new WeakMap()
 const paymentStatuses = ['creating', 'processing', 'succeeded', 'failed', 'canceled']
 
 const requestState = (state) => {
   if (!requestsByState.has(state)) {
     requestsByState.set(state, {
-      active: 0, list: 0, admin: 0, currentReader: 0, payment: 0,
-      errors: { list: 0, admin: 0, currentReader: 0, payment: 0 },
+      active: 0, list: 0, admin: 0, currentReader: 0, alternateReader: 0, payment: 0,
+      errors: { list: 0, admin: 0, currentReader: 0, alternateReader: 0, payment: 0 },
       errorOwner: null, mutation: 0, readerMutations: new Map(),
       session: 0, currentRefresh: null,
     })
@@ -66,7 +70,9 @@ const validKioskReader = (reader) => reader === null || (
   validObject(reader) && validId(reader.id) &&
   typeof reader.label === 'string' &&
   ['online', 'offline'].includes(reader.status) &&
-  typeof reader.stripeReaderId === 'string'
+  (terminalProvider(reader) === 'mollie'
+    ? typeof reader.providerTerminalId === 'string' && reader.providerTerminalId.length > 0
+    : typeof reader.stripeReaderId === 'string')
 )
 const validCardTicket = (ticket) => ticket === null || (
   validObject(ticket) &&
@@ -76,6 +82,7 @@ const validCardTicket = (ticket) => ticket === null || (
     'applicationCryptogram', 'terminalVerificationResults',
     'transactionStatusInformation', 'cardholderVerificationMethod',
     'accountType', 'chargeId', 'terminalPaymentId', 'amountCents',
+    'provider', 'providerPaymentId', 'providerTerminalId',
   ].includes(key)) &&
   (ticket.brand == null || typeof ticket.brand === 'string') &&
   (ticket.last4 == null || /^[0-9]{4}$/.test(ticket.last4)) &&
@@ -115,6 +122,10 @@ const requiredId = (value) => {
   if (!validId(id)) throw terminalError('TERMINAL_INVALID_INPUT')
   return id
 }
+
+const requiredPaymentId = (input) => requiredId(validObject(input) ? input.id : input)
+const validFor = (validator, provider) => (value) => validator(value) &&
+  (value === null || terminalProvider(value) === provider)
 
 const readerPayload = (input) => {
   if (!validObject(input) || typeof input.registrationCode !== 'string' ||
@@ -233,7 +244,7 @@ const updateReader = (dispatch, state, reader) => {
   dispatch('set/readers', found ? readers : [...readers, reader])
 }
 
-const runReaderMutation = (context, send, afterSuccess = () => {}, readerId = () => null) => {
+const runReaderMutation = (context, send, afterSuccess = () => {}, readerId = () => null, provider = 'stripe') => {
   const { dispatch, state } = context
   const request = requestState(state)
   let mutation
@@ -244,7 +255,7 @@ const runReaderMutation = (context, send, afterSuccess = () => {}, readerId = ()
     id = readerId()
     if (id !== null) request.readerMutations.set(id, mutation)
     return result
-  }, validReader, (reader) => {
+  }, validFor(validReader, provider), (reader) => {
     if (id !== null && request.readerMutations.get(id) !== mutation) return false
     request.mutation += 1
     updateReader(dispatch, state, reader)
@@ -265,6 +276,7 @@ const refreshCurrentReader = async ({ dispatch }, request) => {
 }
 
 const reconcileCurrentReader = (context, reader, request) => {
+  if (terminalProvider(reader) !== selectedProvider(context)) return
   const { dispatch, state } = context
   if (state.currentReader && state.currentReader.id === reader.id) {
     dispatch('set/currentReader', null)
@@ -272,10 +284,11 @@ const reconcileCurrentReader = (context, reader, request) => {
   return refreshCurrentReader(context, request)
 }
 
-const reconcileReaderList = (context, readers, request) => {
+const reconcileReaderList = (context, readers, request, provider) => {
+  if (terminalProvider(provider) !== selectedProvider(context)) return
   const { dispatch, state } = context
   const current = state.currentReader
-  if (current) {
+  if (current && terminalProvider(current) === terminalProvider(provider)) {
     const listed = readers.find((reader) => reader.id === current.id)
     if (!listed || !listed.isActive || listed.assignedUserId !== current.assignedUserId) {
       dispatch('set/currentReader', null)
@@ -296,15 +309,16 @@ export const mutations = { ...defaultMutations(state()) }
 export const plugins = [EasyAccess()]
 
 export const actions = {
-  getReaders(context) {
+  getReaders(context, provider) {
     const { dispatch } = context
     const mutation = requestState(context.state).mutation
     return runRequest(context, 'list',
-      () => this.$axios.get(`${baseUrl}/readers`, requestConfig()),
-      validReaders, (readers) => dispatch('set/readers', readers),
+      () => this.$axios.get(`${terminalUrl(provider)}/readers`, requestConfig()),
+      (readers) => validReaders(readers) && readers.every((reader) => terminalProvider(reader) === terminalProvider(provider)),
+      (readers) => dispatch('set/readers', readers),
       {
         isFresh: (request) => request.mutation === mutation,
-        afterSuccess: (readers, request) => reconcileReaderList(context, readers, request),
+        afterSuccess: (readers, request) => reconcileReaderList(context, readers, request, provider),
       })
   },
   registerReader(context, input) {
@@ -322,9 +336,9 @@ export const actions = {
       () => {
         if (!validObject(input)) throw terminalError('TERMINAL_INVALID_INPUT')
         const id = requiredId(input.id)
-        return this.$axios.patch(`${baseUrl}/readers/${id}/assignment`, assignmentPayload(input), requestConfig())
+        return this.$axios.patch(`${terminalUrl(input)}/readers/${id}/assignment`, assignmentPayload(input), requestConfig())
       }, (reader, request) => reconcileCurrentReader(context, reader, request),
-      () => Number(input.id))
+      () => Number(input.id), terminalProvider(input))
   },
   setReaderActive(context, input) {
     return runReaderMutation(context,
@@ -333,44 +347,47 @@ export const actions = {
           throw terminalError('TERMINAL_INVALID_INPUT')
         }
         const id = requiredId(input.id)
-        return this.$axios.patch(`${baseUrl}/readers/${id}/status`, { isActive: input.isActive }, requestConfig())
+        return this.$axios.patch(`${terminalUrl(input)}/readers/${id}/status`, { isActive: input.isActive }, requestConfig())
       }, (reader, request) => reconcileCurrentReader(context, reader, request),
-      () => Number(input.id))
+      () => Number(input.id), terminalProvider(input))
   },
-  refreshReaders(context) {
+  refreshReaders(context, provider) {
     const { dispatch } = context
     const mutation = requestState(context.state).mutation
     return runRequest(context, 'list',
-      () => this.$axios.post(`${baseUrl}/readers/refresh`, {}, requestConfig()),
-      validReaders, (readers) => dispatch('set/readers', readers),
+      () => this.$axios.post(`${terminalUrl(provider)}/readers/refresh`, {}, requestConfig()),
+      (readers) => validReaders(readers) && readers.every((reader) => terminalProvider(reader) === terminalProvider(provider)),
+      (readers) => dispatch('set/readers', readers),
       {
         isFresh: (request) => request.mutation === mutation,
-        afterSuccess: (readers, request) => reconcileReaderList(context, readers, request),
+        afterSuccess: (readers, request) => reconcileReaderList(context, readers, request, provider),
       })
   },
-  getCurrentReader(context) {
+  getCurrentReader(context, requested) {
     const { dispatch } = context
-    const refresh = runRequest(context, 'currentReader',
-      () => this.$axios.get(`${baseUrl}/current-reader`, requestConfig()),
-      (reader) => reader === null || validReader(reader),
-      (reader) => dispatch('set/currentReader', reader))
-    requestState(context.state).currentRefresh = refresh
+    const provider = selectedProvider(context, requested)
+    const alternate = provider !== selectedProvider(context)
+    const refresh = runRequest(context, alternate ? 'alternateReader' : 'currentReader',
+      () => this.$axios.get(`${terminalUrl(provider)}/current-reader`, requestConfig()),
+      validFor((reader) => reader === null || validReader(reader), provider),
+      (reader) => { if (!alternate && provider === selectedProvider(context)) dispatch('set/currentReader', reader) })
+    if (!alternate) requestState(context.state).currentRefresh = refresh
     return refresh
   },
   startPayment(context, input) {
     const { dispatch } = context
     return runRequest(context, 'payment',
-      () => this.$axios.post(`${baseUrl}/payments`, paymentPayload(input), requestConfig()),
-      validPayment, (payment) => dispatch('set/activePayment', payment))
+      () => this.$axios.post(`${terminalUrl(input)}/payments`, paymentPayload(input), requestConfig()),
+      validFor(validPayment, terminalProvider(input)), (payment) => dispatch('set/activePayment', payment))
   },
   refreshPayment(context, input) {
     const { dispatch } = context
     let paymentId
     return runRequest(context, 'payment',
       () => {
-        paymentId = requiredId(input)
-        return this.$axios.get(`${baseUrl}/payments/${paymentId}`, requestConfig())
-      }, (payment) => validPayment(payment) && payment.id === paymentId,
+        paymentId = requiredPaymentId(input)
+        return this.$axios.get(`${terminalUrl(input)}/payments/${paymentId}`, requestConfig())
+      }, validFor((payment) => validPayment(payment) && payment.id === paymentId, terminalProvider(input)),
       (payment) => dispatch('set/activePayment', payment),
       { get paymentId() { return paymentId } })
   },
@@ -379,26 +396,28 @@ export const actions = {
     let paymentId
     return runRequest(context, 'payment',
       () => {
-        paymentId = requiredId(input)
-        return this.$axios.post(`${baseUrl}/payments/${paymentId}/cancel`, {}, requestConfig())
-      }, (payment) => validPayment(payment) && payment.id === paymentId,
+        paymentId = requiredPaymentId(input)
+        return this.$axios.post(`${terminalUrl(input)}/payments/${paymentId}/cancel`, {}, requestConfig())
+      }, validFor((payment) => validPayment(payment) && payment.id === paymentId, terminalProvider(input)),
       (payment) => dispatch('set/activePayment', payment),
       { get paymentId() { return paymentId } })
   },
-  getKioskCurrentReader(context) {
+  getKioskCurrentReader(context, requested) {
     const { dispatch } = context
-    const refresh = runRequest(context, 'currentReader',
-      () => this.$axios.get(`${baseUrl}/kiosk/current-reader`, requestConfig()),
-      validKioskReader,
-      (reader) => dispatch('set/currentReader', reader))
-    requestState(context.state).currentRefresh = refresh
+    const provider = selectedProvider(context, requested)
+    const alternate = provider !== selectedProvider(context)
+    const refresh = runRequest(context, alternate ? 'alternateReader' : 'currentReader',
+      () => this.$axios.get(`${terminalUrl(provider)}/kiosk/current-reader`, requestConfig()),
+      validFor(validKioskReader, provider),
+      (reader) => { if (!alternate && provider === selectedProvider(context)) dispatch('set/currentReader', reader) })
+    if (!alternate) requestState(context.state).currentRefresh = refresh
     return refresh
   },
   startKioskPayment(context, input) {
     const { dispatch } = context
     return runRequest(context, 'payment',
-      () => this.$axios.post(`${baseUrl}/kiosk/payments`, kioskCheckoutPayload(input), requestConfig()),
-      validKioskPayment,
+      () => this.$axios.post(`${terminalUrl(input)}/kiosk/payments`, kioskCheckoutPayload(input), requestConfig()),
+      validFor(validKioskPayment, terminalProvider(input)),
       (payment) => dispatch('set/activePayment', payment))
   },
   refreshKioskPayment(context, input) {
@@ -406,10 +425,10 @@ export const actions = {
     let paymentId
     return runRequest(context, 'payment',
       () => {
-        paymentId = requiredId(input)
-        return this.$axios.get(`${baseUrl}/kiosk/payments/${paymentId}`, requestConfig())
+        paymentId = requiredPaymentId(input)
+        return this.$axios.get(`${terminalUrl(input)}/kiosk/payments/${paymentId}`, requestConfig())
       },
-      (payment) => validKioskPayment(payment) && payment.id === paymentId,
+      validFor((payment) => validKioskPayment(payment) && payment.id === paymentId, terminalProvider(input)),
       (payment) => dispatch('set/activePayment', payment),
       { get paymentId() { return paymentId } })
   },
@@ -418,10 +437,10 @@ export const actions = {
     let paymentId
     return runRequest(context, 'payment',
       () => {
-        paymentId = requiredId(input)
-        return this.$axios.post(`${baseUrl}/kiosk/payments/${paymentId}/cancel`, {}, requestConfig())
+        paymentId = requiredPaymentId(input)
+        return this.$axios.post(`${terminalUrl(input)}/kiosk/payments/${paymentId}/cancel`, {}, requestConfig())
       },
-      (payment) => validKioskPayment(payment) && payment.id === paymentId,
+      validFor((payment) => validKioskPayment(payment) && payment.id === paymentId, terminalProvider(input)),
       (payment) => dispatch('set/activePayment', payment),
       { get paymentId() { return paymentId } })
   },
@@ -442,7 +461,7 @@ export const actions = {
     request.currentRefresh = null
     request.errorOwner = null
     request.readerMutations.clear()
-    for (const scope of ['list', 'admin', 'currentReader', 'payment']) {
+    for (const scope of ['list', 'admin', 'currentReader', 'alternateReader', 'payment']) {
       request[scope] += 1
       request.errors[scope] += 1
     }

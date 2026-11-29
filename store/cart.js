@@ -16,6 +16,7 @@ const {
   deliveryDetails,
 } = require('../helpers/counterCheckout')
 const { roundPrice } = require('../helpers/price-functions')
+const { qrPaymentEndpoint, qrProvider } = require('../helpers/mollieQr')
 
 const readStoredOrdersSent = () => {
   if (typeof localStorage === 'undefined') return []
@@ -94,6 +95,7 @@ const SAFE_PREWRITE_ERROR_CODES = new Set([
   'PRODUCT_NOT_FOUND',
   'PRODUCT_UNAVAILABLE',
   'SHOP_NOT_FOUND',
+  'MOLLIE_NOT_CONNECTED', 'MOLLIE_QR_SESSION_REJECTED', 'MOLLIE_QR_CONFIGURATION', 'MOLLIE_AMOUNT_INVALID', 'PAYMENT_PROVIDER_CHANGED',
   'STRIPE_CONNECT_INCOMPLETE',
   'STRIPE_PAYMENT_DISABLED',
   'DELIVERY_DISABLED',
@@ -170,6 +172,7 @@ const buildCheckoutAttemptPayload = (params, publicPayload) => ({
   ...publicPayload,
   dataCart: cloneCheckoutCart(params.dataCart),
   stripe: params.stripe === true,
+  ...(params.qrPaymentProvider ? { qrPaymentProvider: params.qrPaymentProvider } : {}),
   ...(params.fulfillmentType === 'delivery' && params.deliveryAddressSnapshot ? { deliveryAddressSnapshot: {
     street: params.deliveryAddressSnapshot.street, postalCode: params.deliveryAddressSnapshot.postalCode,
     city: params.deliveryAddressSnapshot.city, country: params.deliveryAddressSnapshot.country,
@@ -180,7 +183,7 @@ const buildCheckoutAttemptPayload = (params, publicPayload) => ({
 })
 
 const publicAttemptPayload = (payload) => {
-  const { dataCart, stripe, customerContextId, customerContextShopId, customerContextSubject, loyaltyContextMemberId, deliveryAddressSnapshot, ...body } = payload
+  const { dataCart, stripe, qrPaymentProvider, customerContextId, customerContextShopId, customerContextSubject, loyaltyContextMemberId, deliveryAddressSnapshot, ...body } = payload
   return JSON.parse(JSON.stringify(body))
 }
 
@@ -371,9 +374,8 @@ export const actions = {
       : buildCheckoutPayload({ ...params, ...(params.fulfillmentType === 'delivery' ? {
         deliveryConfirmationSecret: originalPayload && originalPayload.delivery_confirmation_secret || createDeliveryConfirmationSecret(),
       } : {}) }, clientOrderToken)
-    const endpoint = stripe
-      ? '/baseurl/api/v1/stripe/payment-intents/qr-table'
-      : '/baseurl/api/v1/orders/checkout'
+    const onlineProvider = qrProvider(originalPayload, params.qrPaymentProvider)
+    const endpoint = stripe ? qrPaymentEndpoint(onlineProvider) : '/baseurl/api/v1/orders/checkout'
 
     dispatch('set/clientOrderSignature', signature)
     if (!preserveDeliveryAttempt && params.retryOriginal !== true) dispatch(
@@ -523,7 +525,7 @@ export const actions = {
     clearCheckoutAttempt(dispatch)
     return { ok: true, data: null, error: null }
   },
-  async cancelStripeCheckout({ dispatch }, orderId) {
+  async cancelStripeCheckout({ dispatch, state }, orderId) {
     if (!orderId) {
       return {
         ok: false,
@@ -537,10 +539,10 @@ export const actions = {
 
     try {
       const response = await this.$axios.post(
-        `/baseurl/api/v1/stripe/payment-intents/qr-table/${orderId}/cancel`,
+        `${qrPaymentEndpoint(qrProvider(state?.clientOrderPayload))}/${orderId}/cancel`,
         {},
         {
-          headers: { Authorization: `Bearer ${readAuthToken()}` },
+          headers: { Authorization: `Bearer ${readAuthToken()}`, ...(state?.clientOrderPayload?.qrPaymentProvider === 'mollie' && { 'X-Checkout-Token': state.clientOrderToken }) },
         }
       )
       dispatch('set/message', response?.data?.message || '')
@@ -622,14 +624,15 @@ export const actions = {
         return null
       })
   },
-  markStripeOrderPayAtCounter({ dispatch, commit }, orderId) {
+  markStripeOrderPayAtCounter({ dispatch, commit, state }, orderId) {
     return this.$axios
       .post(
-        `/baseurl/api/v1/stripe/payment-intents/qr-table/${orderId}/pay-at-counter`,
+        `${qrPaymentEndpoint(qrProvider(state?.clientOrderPayload))}/${orderId}/pay-at-counter`,
         {},
         {
           headers: {
             Authorization: `Bearer ${localStorage.getItem('token')}`,
+            ...(state?.clientOrderPayload?.qrPaymentProvider === 'mollie' && { 'X-Checkout-Token': state.clientOrderToken }),
           },
         }
       )

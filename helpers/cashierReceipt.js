@@ -3,11 +3,11 @@ const { normalizeVatBreakdown, normalizeDeliveryCharge, deliveryChargeFor } = re
 const { formatPrice, parsePrice, roundPrice } = require('./price-functions')
 const { groupCustomizationSelections } = require('./customizations')
 const { CARD_TICKET_TITLE, cardTicketLines } = require('./cardTicket')
-const { terminalReaderLabel } = require('./stripeTerminal')
+const { isTerminalMethod, terminalReaderLabel } = require('./stripeTerminal')
 
 const receiptPaymentMethod = (order = {}, fallback) => {
   const method = order.used_payment_method || order.payment || fallback || 'Caisse'
-  return order.payment_provider === 'stripe_terminal' || /tpe\s+stripe/i.test(String(method))
+  return isTerminalMethod(order.payment_provider) || /tpe\s+(stripe|mollie)/i.test(String(method))
     ? terminalReaderLabel(order) : method
 }
 

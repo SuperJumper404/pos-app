@@ -241,7 +241,7 @@
                 class="mb-5"
                 :required="customerPhoneRequired"
               ></v-text-field>
-              <p v-if="clientPhonePoints !== null" class="mt-n4 mb-4 text-body-2" role="status"><strong>{{ clientPhoneResult.created ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</p>
+              <p v-if="clientPhoneResult && clientPhonePoints != null" class="mt-n4 mb-4 text-body-2" role="status"><strong>{{ clientPhoneResult.created ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</p>
               <p v-else-if="clientPhoneMessage" class="mt-n4 mb-4 text-body-2 text--secondary" role="status">{{ clientPhoneMessage }}</p>
               <v-checkbox
                 v-if="!deliveryContext"
@@ -285,8 +285,16 @@
               v-show="showStripePaymentPanel"
               class="stripe-checkout-panel mb-4"
             >
-              <div ref="stripePaymentElement"></div>
+              <div v-show="isMollieQr && !mollieWaiting">
+                <div ref="mollieWallets"></div>
+                <div ref="mollieCard"></div>
+              </div>
+              <v-alert v-if="isMollieQr && mollieWaiting" type="info" text>
+                Vérification du paiement en cours…
+              </v-alert>
+              <div v-show="!isMollieQr" ref="stripePaymentElement"></div>
               <v-btn
+                v-if="!isMollieQr"
                 :disabled="stripeConfirmationDisabled"
                 :loading="loadingBtn && selectedCheckoutFlow !== 'counter'"
                 block
@@ -481,6 +489,7 @@
 </template>
 <script>
 import { loadStripe } from '@stripe/stripe-js'
+import { qrProvider, qrPaymentEndpoint, loadMollie, mountMollieCheckout } from '@/helpers/mollieQr'
 import Loading from '@/components/loading'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
 import CustomizationSummary from '@/components/products/CustomizationSummary'
@@ -574,6 +583,9 @@ export default {
     isValue: false,
     loadingBtn: false,
     loadPage: false,
+    mollieWaiting: false,
+    mollieCleanup: null,
+    mollieRefreshTimer: null,
     stripe: null,
     stripeElements: null,
     stripePreparing: false,
@@ -692,7 +704,12 @@ export default {
     isFlexibleQrCheckout() {
       return this.isQrClient && isCounterPaymentAllowed(this.qrPaymentMode)
     },
+    isMollieQr() {
+      return this.phoneLookupEnabled && qrProvider(this.$store.get('cart/clientOrderPayload'),
+        this.$store.get('shop/active_payment_provider')) === 'mollie'
+    },
     isQrStripeAvailable() {
+      if (this.isMollieQr) return true
       return [true, 1, '1', 'true'].includes(
         this.$store.get('shop/stripe_charges_enabled')
       )
@@ -902,9 +919,14 @@ export default {
       this.$store.dispatch('servicePoints/getAll'),
     ])
     this.loadPage = false
+    if (this.isMollieQr && this.stripeOrderId) {
+      await this.refreshMollieCheckout(this.stripeOrderId)
+      return
+    }
     this.scheduleStripeAutoPrepare()
   },
   beforeDestroy() {
+    this.teardownMollieCheckout()
     this.invalidateDeliveryTracking()
     this.clearStripeAutoPrepareTimeout()
   },
@@ -1311,6 +1333,12 @@ export default {
     handleCheckoutError(error, flow, paymentMethod) {
       if (!error) return
       this.checkoutErrorMessage = error.message || 'Commande impossible.'
+      if (error.code === 'PAYMENT_PROVIDER_CHANGED') {
+        this.resetStripePaymentElement()
+        this.$store.dispatch('cart/completeCheckout')
+        this.$store.dispatch('shop/getCurrentShopInfo')
+        return
+      }
       if (this.deliverySession && this.deliverySession.subject === 'loyalty' && ['LOYALTY_REQUOTE_REQUIRED', 'LOYALTY_REWARD_UNAVAILABLE', 'LOYALTY_INSUFFICIENT_POINTS', 'LOYALTY_REWARD_CONDITIONS', 'LOYALTY_NOT_STACKABLE', 'LOYALTY_DISABLED'].includes(error.code)) {
         this.loyaltyReward = null
         this.$refs.loyaltyCheckout?.removeReward()
@@ -1408,6 +1436,7 @@ export default {
       }, 600)
     },
     resetStripePaymentElement() {
+      if (this.mollieRefreshTimer || this.mollieCleanup || this.mollieWaiting) this.teardownMollieCheckout()
       this.clearStripeAutoPrepareTimeout()
       this.stripe = null
       this.stripeElements = null
@@ -1730,7 +1759,7 @@ export default {
         total: this.roundPrice(this.total),
         payment: this.isDelivery && !stripe
           ? !this.isSiteCheckout && this.deliverySettlement === 'counter' ? buildCounterPayBeforePayment(paymentMethod) : 'Paiement a la livraison'
-          : paymentMethod,
+          : stripe && this.isMollieQr ? 'Mollie' : paymentMethod,
         remark: this.formuser.notes,
         phone: this.formuser.phone,
         isTakeaway: this.isDelivery ? true : this.isOrderEditActive
@@ -1738,6 +1767,7 @@ export default {
           : this.formuser.isTakeaway,
         dataCart: this.dataCart,
         stripe,
+        ...(stripe && this.isMollieQr ? { qrPaymentProvider: 'mollie' } : {}),
         repriceConfirmation: repriceConfirmation || (this.isDelivery && this.$store.get('cart/clientOrderStatus') === 'reprice_required' && this.deliveryConfirmed),
       }
     },
@@ -1798,6 +1828,13 @@ export default {
           return Boolean(canceled && canceled.ok)
         }
 
+        if (payment && payment.provider === 'mollie') {
+          this.stripeOrderId = payment.orderId
+          this.stripeCheckoutSignature = checkoutSignature
+          await this.applyMollieCheckout(payment)
+          return false
+        }
+
         if (!payment || !payment.clientSecret || !payment.publishableKey) {
           if (payment && payment.orderId) {
             return cancelReturnedPayment()
@@ -1848,6 +1885,72 @@ export default {
           this.scheduleStripeAutoPrepare()
         }
       }
+    },
+    teardownMollieCheckout() {
+      clearTimeout(this.mollieRefreshTimer)
+      this.mollieRefreshTimer = null
+      if (this.mollieCleanup) this.mollieCleanup()
+      this.mollieCleanup = null
+      this.mollieWaiting = false
+    },
+    scheduleMollieRefresh(orderId) {
+      clearTimeout(this.mollieRefreshTimer)
+      if (this._isDestroyed || !orderId || this.checkoutFinalized) return
+      this.mollieRefreshTimer = setTimeout(() => this.refreshMollieCheckout(orderId), 5000)
+    },
+    async refreshMollieCheckout(orderId) {
+      const token = this.$store.get('cart/clientOrderToken')
+      if (!token || !orderId || !this.isMollieQr) return
+      try {
+        const result = await this.$axios.get(`${qrPaymentEndpoint('mollie')}/${orderId}`, {
+          headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'X-Checkout-Token': token },
+        })
+        if (this._isDestroyed || token !== this.$store.get('cart/clientOrderToken') || this.checkoutFinalized) return
+        await this.applyMollieCheckout(result.data.data)
+      } catch (error) {
+        if (this._isDestroyed || token !== this.$store.get('cart/clientOrderToken')) return
+        this.checkoutErrorMessage = error.response?.data?.message || 'Impossible de vérifier le paiement Mollie.'
+        this.scheduleMollieRefresh(orderId)
+      }
+    },
+    async applyMollieCheckout(payment) {
+      if (this._isDestroyed || this.checkoutFinalized) return
+      const { orderId, state } = payment
+      if (state === 'paid' || state === 'counter') {
+        this.checkoutFinalized = true
+        this.teardownMollieCheckout()
+        this.$store.set('stateDialog', false)
+        this.$store.dispatch('cart/markOrderSent', orderId)
+        this.$store.dispatch('cart/setTotal', 0)
+        this.$store.dispatch('cart/setIndex', 0)
+        this.$store.dispatch('cart/setTocart', null)
+        await this.$store.dispatch('cart/completeCheckout')
+        this.$router.push('/ordersStatuses')
+        return
+      }
+      if (state === 'canceled') {
+        this.resetStripePaymentElement()
+        await this.$store.dispatch('cart/completeCheckout')
+        this.selectedCheckoutFlow = null
+        this.checkoutErrorMessage = 'La tentative de paiement a expiré. Vous pouvez réessayer.'
+        return
+      }
+      this.mollieWaiting = state !== 'open'
+      this.stripePaymentReady = true
+      if (state === 'open' && payment.clientAccessToken && !this.mollieCleanup) {
+        try {
+          await this.$nextTick()
+          const sdk = await loadMollie()
+          if (this._isDestroyed || this.stripeOrderId !== orderId) return
+          const cleanup = await mountMollieCheckout(sdk, payment.clientAccessToken, this.$refs.mollieWallets, this.$refs.mollieCard,
+            () => !this.stripeConfirmationDisabled && this.currentStripeCheckoutSignature === this.stripeCheckoutSignature)
+          if (this._isDestroyed || this.stripeOrderId !== orderId) { cleanup(); return }
+          this.mollieCleanup = cleanup
+        } catch (error) {
+          this.checkoutErrorMessage = error.message || 'Impossible de charger le formulaire Mollie.'
+        }
+      }
+      this.scheduleMollieRefresh(orderId)
     },
     async confirmStripePayment() {
       if (!this.guardCheckoutConfirmation()) return

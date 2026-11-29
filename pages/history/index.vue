@@ -77,7 +77,7 @@
         </template>
         <template #[`item.ordernumber`]="{ item }">
           <template v-if="item.entryType === 'terminal_payment'">
-            <div class="history-terminal-label"><v-icon small color="primary">mdi-contactless-payment</v-icon><strong>Paiement TPE</strong></div>
+            <div class="history-terminal-label"><v-icon small color="primary">mdi-contactless-payment</v-icon><strong>Paiement TPE{{ item.terminalPayment.provider === 'mollie' ? ' Mollie' : '' }}</strong></div>
             <div class="text-caption">{{ item.ordernumber || `TPE #${item.id}` }} · {{ item.readerLabel || `Terminal #${item.terminalPayment.readerId}` }}</div>
           </template>
           <div v-else-if="item.entryType === 'settlement'" class="font-weight-medium">

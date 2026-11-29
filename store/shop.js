@@ -35,6 +35,7 @@ export const state = () => ({
   kitchen_closed: false,
   clickAndCollectServicePoint: null,
   qr_payment_mode: 'stripe_before_order',
+  active_payment_provider: 'stripe',
   stripe_connected: false,
   stripe_onboarding_complete: false,
   stripe_charges_enabled: false,
@@ -70,6 +71,10 @@ export const actions = {
         },
       })
       .then((response) => {
+        dispatch(
+          'set/active_payment_provider',
+          response.data.data[0].active_payment_provider === 'mollie' ? 'mollie' : 'stripe'
+        )
         console.log('Shop Info received', response)
         // dispatch('set/insertId', response.data.data.insertId)
         dispatch('set/shop_name', response.data.data[0].shop_name)
@@ -176,6 +181,10 @@ export const actions = {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       })
       .then((response) => {
+        dispatch(
+          'set/active_payment_provider',
+          response.data.data.active_payment_provider === 'mollie' ? 'mollie' : 'stripe'
+        )
         console.log('Shop Info received CLick and Collect', response)
         // dispatch('set/insertId', response.data.data.insertId)
         dispatch('set/shop_name', response.data.data.shop_name)

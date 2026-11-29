@@ -97,7 +97,7 @@ const terminalReceiptWithDetails = (order, details) => {
 }
 
 const terminalReceiptSnapshot = (orders, payment) => {
-  const { hasSettledTerminalAllocations } = require('./stripeTerminal')
+  const { hasSettledTerminalAllocations, terminalPaymentMethod, terminalReaderLabel } = require('./stripeTerminal')
   if (!hasSettledTerminalAllocations(payment)) return []
   return orders.filter((order) => payment.orderIds.includes(Number(order.id))).map((order) => {
     const allocation = payment.allocations.find((a) => a.orderId === Number(order.id))
@@ -106,8 +106,8 @@ const terminalReceiptSnapshot = (orders, payment) => {
     return { ...order, ...terminalTaxFields(order, allocation.amountCents), subtotal: allocation.amountCents / 100,
       subtotal_before_discount: baseCents / 100, discount_type: discount ? 'amount' : 'none',
       discount_value: discount, discount_amount: discount, payment_status: 'paid',
-      payment_provider: 'stripe_terminal', payment: require('./stripeTerminal').terminalReaderLabel(payment),
-      terminal_reader_label: require('./stripeTerminal').terminalReaderLabel(payment),
+      payment_provider: terminalPaymentMethod(payment), payment: terminalReaderLabel(payment),
+      terminal_reader_label: terminalReaderLabel(payment),
       stripe_terminal_payment_id: payment.id }
   })
 }
@@ -191,8 +191,12 @@ const isReleasedStripeOrder = (order = {}) =>
   order.payment_provider === 'stripe' &&
   order.stock_reservation_status === 'released'
 
+const isPendingMollieOrder = (order = {}) =>
+  order.payment_status === 'requires_payment' &&
+  ['mollie', 'mollie_terminal'].includes(order.payment_provider)
+
 const isCashRegisterOrderArchivable = (order = {}) =>
-  !isReleasedStripeOrder(order)
+  !isReleasedStripeOrder(order) && !isPendingMollieOrder(order)
 
 const buildTableSettlementCandidate = (finishedOrders = []) => {
   const eligibleOrdersById = new Map()
