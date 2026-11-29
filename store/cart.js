@@ -19,6 +19,7 @@ const { roundPrice } = require('../helpers/price-functions')
 const { qrPaymentEndpoint, qrProvider } = require('../helpers/mollieQr')
 const { tableCheckoutIdentity, sameTableCheckout, qrCheckoutError, hasOrderId,
   isTableSessionError, createQrCheckoutTransport, recoverQrCheckout } = require('../helpers/qrCheckoutRecovery')
+const { tableCheckoutDraftFields, loadTableCheckoutDraft } = require('../helpers/tableCheckoutDraft')
 
 const readStoredOrdersSent = () => {
   if (typeof localStorage === 'undefined') return []
@@ -41,8 +42,7 @@ const CHECKOUT_ATTEMPT_UNRESOLVED = 'CHECKOUT_ATTEMPT_UNRESOLVED'
 // A remount shares this live guard; persisted/reloaded attempts have no surviving request.
 const liveDeliveryCheckouts = new WeakSet()
 const liveTableCheckouts = new WeakSet()
-const tableDraftFields = ['dataCart', 'indexCart', 'totalCart', 'clientOrderToken', 'clientOrderSignature',
-  'clientOrderPayload', 'clientOrderOrderId', 'clientOrderAuthRedirect', 'clientOrderStatus', 'tableCheckoutReceipt']
+const tableDraftFields = [...tableCheckoutDraftFields, 'clientOrderAuthRedirect']
 const tableKey = ({ shopId, servicePointId }) => `${shopId}:${servicePointId}`
 const deliveryConfirmations = new WeakMap()
 const deliveryTrackingResults = new WeakMap()
@@ -277,7 +277,7 @@ export const mutations = {
   MARK_CHECKOUT_AUTH_REDIRECT(currentState, active) {
     currentState.clientOrderAuthRedirect = active === true
   },
-  BIND_TABLE_CHECKOUT(state, { shopId, servicePointId, previous }) {
+  BIND_TABLE_CHECKOUT(state, { shopId, servicePointId, previous, savedDraft }) {
     const next = { shopId: Number(shopId), servicePointId: Number(servicePointId) }
     if (![next.shopId, next.servicePointId].every(id => Number.isSafeInteger(id) && id > 0)) return
     const current = state.tableCheckoutScope || previous
@@ -287,9 +287,9 @@ export const mutations = {
         drafts[tableKey(current)] = Object.fromEntries(tableDraftFields.map(field => [field, state[field]]))
       }
       const key = tableKey(next)
-      const draft = drafts[key]
+      const draft = savedDraft || drafts[key]
       const defaults = initialCartState()
-      for (const field of tableDraftFields) state[field] = draft ? draft[field] : defaults[field]
+      for (const field of tableDraftFields) state[field] = draft?.[field] ?? defaults[field]
       delete drafts[key]
       state.tableCheckoutDrafts = drafts
     }
@@ -317,7 +317,8 @@ const initialCartState = state
 export const plugins = [EasyAccess()]
 export const actions = {
   bindTableCheckout({ commit }, scope) {
-    commit('BIND_TABLE_CHECKOUT', scope)
+    const savedDraft = typeof localStorage === 'undefined' ? null : loadTableCheckoutDraft(localStorage, scope)
+    commit('BIND_TABLE_CHECKOUT', { ...scope, savedDraft })
   },
   finalizeTableCheckout({ state, rootState, commit }, { orderId, orderNumber, token }) {
     if (!hasOrderId(orderId) || !token || token !== state.clientOrderToken ||
