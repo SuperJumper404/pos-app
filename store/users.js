@@ -1,16 +1,12 @@
 import EasyAccess, { defaultMutations } from 'vuex-easy-access'
-const qrBootstrapFactory =
-  typeof require === 'function'
-    ? require('../helpers/qrSessionBootstrap')
-    : { createQrSessionBootstrap: null }
+const qrBootstrap =
+  typeof require === 'function' ? require('../helpers/qrSessionBootstrap') : {}
 const sessionAuth =
   typeof require === 'function'
     ? require('../helpers/sessionAuth')
     : { isTokenExpired: () => false }
 const { isTokenExpired } = sessionAuth
-let tableAccessRequest = null
-let tableAccessRequestToken = null
-let qrSessionBootstrap = null
+const tableBootstraps = new WeakMap()
 export const state = () => ({
   message: '',
   alertSuccess: false,
@@ -89,12 +85,13 @@ const persistAuthStorage = (user) => {
   }
   return true
 }
-const persistAuthenticatedUser = async (dispatch, response) => {
+const persistAuthenticatedUser = async (dispatch, response, beforePersist = () => {}) => {
   const payload = response.data.data
   const user = Array.isArray(payload) ? payload[0] : payload
   const servicePointSession = user.session_subject === 'service_point'
   await dispatch('stripeTerminal/resetSession', null, { root: true })
   await dispatch('terminalPayments/resetSession', null, { root: true })
+  beforePersist()
   persistAuthStorage(user)
   dispatch('set/user.id', servicePointSession ? null : user.id)
   dispatch('set/user.access', user.access)
@@ -146,6 +143,105 @@ const restoreAuthenticatedUser = (dispatch) => {
   dispatch('setAuthentication', true, { root: true })
   return true
 }
+
+const tableRequest = { qrCheckoutRequest: true, timeout: 12000 }
+const isRejectedQr = (error) => [400, 401, 403, 404, 422].includes(error.response?.status)
+const canRetryTableExchange = (error) =>
+  !error.response || [408, 502, 503, 504].includes(error.response.status)
+
+const bootstrapFor = (store) => {
+  if (tableBootstraps.has(store)) return tableBootstraps.get(store)
+  let verifiedBearer = null
+  const assertCurrent = () => {
+    if (tableBootstraps.get(store) !== bootstrap) {
+      throw qrBootstrap.qrSessionError('QR_SESSION_UNAVAILABLE')
+    }
+  }
+  const bootstrap = qrBootstrap.createQrSessionBootstrap({
+    canReuse(token, { state, rootState, force, failedToken }) {
+      const user = state.user
+      return (!force || (failedToken && failedToken !== user.token)) &&
+        rootState.authenticated && user.qrSessionReady && verifiedBearer === user.token &&
+        user.qrSessionToken === token && !isTokenExpired(user.token)
+    },
+    async authenticate(token, { expected }) {
+      const exchange = () => store.$axios.post(
+        '/baseurl/api/v1/table-access',
+        { token },
+        tableRequest
+      )
+      let response
+      try {
+        response = await exchange().catch((error) => {
+          if (!canRetryTableExchange(error)) throw error
+          assertCurrent()
+          return exchange()
+        })
+      } catch (error) {
+        throw qrBootstrap.qrSessionError(isRejectedQr(error) ? 'QR_RESCAN_REQUIRED' : 'QR_SESSION_UNAVAILABLE')
+      }
+      const user = response?.data?.data
+      const identity = qrBootstrap.tableSessionIdentity(user)
+      if (response?.data?.success !== true || !identity || Number(user.access) !== 2 || isTokenExpired(user.token)) {
+        throw qrBootstrap.qrSessionError('QR_SESSION_UNAVAILABLE')
+      }
+      if (expected && !qrBootstrap.sameTable(identity, expected)) {
+        throw qrBootstrap.qrSessionError('QR_RESCAN_REQUIRED')
+      }
+      assertCurrent()
+      return { response, user, identity, initialData: [] }
+    },
+    async loadInitialData({ user, identity, initialData }, { dispatch }) {
+      // Apply only after every response was verified for the same active table.
+      const options = {
+        ...tableRequest,
+        token: user.token,
+        stageInitialData: (apply) => initialData.push(apply),
+      }
+      const [shop, products, points] = await Promise.all([
+        dispatch('shop/getCurrentShopInfo', { ...options, shopId: identity.shopId }, { root: true }),
+        dispatch('products/getProducts', options, { root: true }),
+        dispatch('servicePoints/getAll', options, { root: true }),
+      ])
+      return [
+        shop,
+        products,
+        Array.isArray(points) && points.some((point) => point.type === 'table' && Number(point.id) === identity.servicePointId),
+      ]
+    },
+    async finish({ response, user, identity, initialData }, token, { dispatch, previous }) {
+      assertCurrent()
+      await dispatch('cart/bindTableCheckout', { ...identity, ...(previous && { previous }) }, { root: true })
+      await persistAuthenticatedUser(dispatch, response, () => {
+        assertCurrent()
+        initialData.forEach((apply) => apply())
+      })
+      localStorage.setItem('table_access_token', token)
+      dispatch('set/user.qrSessionToken', token)
+      dispatch('set/user.qrSessionReady', true)
+      verifiedBearer = user.token
+    },
+  })
+  tableBootstraps.set(store, bootstrap)
+  return bootstrap
+}
+
+const invalidateTableSession = async ({ dispatch, state, token, error }) => {
+  const bearer = state.user.token
+  const storedBearer = localStorage.getItem('token')
+  const storedQrToken = localStorage.getItem('table_access_token')
+  if (!storedBearer || storedBearer === bearer || storedQrToken === token) {
+    sessionAuth.clearStoredAuth(localStorage)
+  }
+  if (error.code === 'QR_RESCAN_REQUIRED') {
+    if (storedQrToken === token) localStorage.removeItem('table_access_token')
+    dispatch('set/user.qrSessionToken', null)
+  }
+  dispatch('set/user.qrSessionReady', false)
+  dispatch('set/user.token', null)
+  await dispatch('clearAuthentication', null, { root: true })
+}
+
 export const actions = {
   ensureAuthenticatedStorage({ dispatch, state, rootState }) {
     const user = state.user || {}
@@ -188,9 +284,8 @@ export const actions = {
     return this.$axios
       .post('/baseurl/api/v1/login', params)
       .then(async (response) => {
-        console.log('REspondse DAta', response.data.data)
         localStorage.removeItem('table_access_token')
-        qrSessionBootstrap = null
+        tableBootstraps.delete(this)
         await persistAuthenticatedUser(dispatch, response)
         dispatch('set/user.qrSessionReady', false)
         dispatch('set/user.qrSessionToken', null)
@@ -205,72 +300,59 @@ export const actions = {
         return false
       })
   },
-  postTableAccess({ dispatch }, token) {
-    const normalizedToken = String(token || '').trim()
-    if (!normalizedToken) return Promise.resolve(false)
-    if (tableAccessRequest && tableAccessRequestToken === normalizedToken) {
-      return tableAccessRequest
+  async bootstrapTableAccess(context, token) {
+    const { state } = context
+    const previous = qrBootstrap.tableSessionIdentity(state.user) || qrBootstrap.readStoredTable(localStorage)
+    const result = await bootstrapFor(this)(token, { ...context, previous })
+    const identity = qrBootstrap.tableSessionIdentity(state.user)
+    if (!identity || !context.rootState.authenticated || !state.user.qrSessionReady) {
+      throw qrBootstrap.qrSessionError('QR_SESSION_UNAVAILABLE')
     }
-
-    tableAccessRequestToken = normalizedToken
-    tableAccessRequest = this.$axios
-      .post('/baseurl/api/v1/table-access', { token: normalizedToken })
-      .then(async (response) => {
-        localStorage.setItem('table_access_token', normalizedToken)
-        await persistAuthenticatedUser(dispatch, response)
-        dispatch('set/user.qrSessionReady', false)
-        dispatch('set/user.qrSessionToken', normalizedToken)
-        dispatch('set/message', response.data.message)
-        dispatch('notifications/success', response.data.message, {
-          root: true,
-        })
-        return true
-      })
-      .catch((error) => {
-        const message =
-          error.response && error.response.data
-            ? error.response.data.message
-            : 'Token QR invalide.'
-        dispatch('set/message', message)
-        dispatch('set/alertError', true)
-        return false
-      })
-      .finally(() => {
-        tableAccessRequest = null
-        tableAccessRequestToken = null
-      })
-    return tableAccessRequest
+    return { ...result, ...identity }
   },
-  bootstrapTableAccess({ dispatch }, token) {
-    if (!qrSessionBootstrap) {
-      qrSessionBootstrap = qrBootstrapFactory.createQrSessionBootstrap({
-        authenticate: (qrToken) => dispatch('postTableAccess', qrToken),
-        loadInitialData: () =>
-          Promise.all([
-            dispatch('shop/getCurrentShopInfo', null, { root: true }),
-            dispatch('products/getProducts', null, { root: true }),
-            dispatch('servicePoints/getAll', null, { root: true }),
-          ]),
-      })
+  async ensureTableCheckoutSession(context, { expected, force = false, failedToken } = {}) {
+    const { dispatch, state, rootState } = context
+    const current = qrBootstrap.tableSessionIdentity(state.user)
+    if (rootState.authenticated && state.user.token && !current) {
+      throw qrBootstrap.qrSessionError('QR_RESCAN_REQUIRED')
+    }
+    const previous = current || qrBootstrap.readStoredTable(localStorage)
+    const requested = qrBootstrap.tableIdentity(expected)
+    const target = requested || previous ||
+      qrBootstrap.tableIdentity(rootState.cart?.tableCheckoutScope)
+    if ((expected && !requested) ||
+      (previous && !qrBootstrap.sameTable(previous, target))) {
+      throw qrBootstrap.qrSessionError('QR_RESCAN_REQUIRED')
     }
 
-    return qrSessionBootstrap(token)
-      .then((result) => {
-        dispatch('set/user.qrSessionReady', true)
-        dispatch('set/user.qrSessionToken', String(token || '').trim())
-        return result
-      })
-      .catch((error) => {
-        dispatch('set/user.qrSessionReady', false)
-        throw error
-      })
+    const token = state.user.qrSessionToken || localStorage.getItem('table_access_token')
+    const bootstrap = bootstrapFor(this)
+    try {
+      const result = await bootstrap(token, { ...context, expected: target, previous, force, failedToken })
+      const identity = qrBootstrap.tableSessionIdentity(state.user)
+      if (!identity || (target && !qrBootstrap.sameTable(identity, target))) {
+        throw qrBootstrap.qrSessionError('QR_RESCAN_REQUIRED')
+      }
+      if (result.reused) persistAuthStorage(state.user)
+      return { ...result, ...identity }
+    } catch (error) {
+      const safeError = qrBootstrap.qrSessionError(error?.code)
+      if (safeError.code !== 'QR_SESSION_BUSY' && tableBootstraps.get(this) === bootstrap && previous &&
+        qrBootstrap.sameTable(previous, qrBootstrap.tableSessionIdentity(state.user))) {
+        await invalidateTableSession({ dispatch, state, token, error: safeError })
+      }
+      throw safeError
+    }
   },
   postClickAndCollectAccess({ dispatch }, shopId) {
     return this.$axios
       .post(`/baseurl/api/v1/shopInfo/click-and-collect/${shopId}/session`)
       .then(async (response) => {
         localStorage.removeItem('table_access_token')
+        tableBootstraps.delete(this)
         const user = await persistAuthenticatedUser(dispatch, response)
+        dispatch('set/user.qrSessionReady', false)
+        dispatch('set/user.qrSessionToken', null)
         dispatch('set/message', response.data.message)
         return user || true
       })
@@ -283,9 +365,7 @@ export const actions = {
       })
   },
   clearAuthenticatedUser({ dispatch }) {
-    qrSessionBootstrap = null
-    tableAccessRequest = null
-    tableAccessRequestToken = null
+    tableBootstraps.delete(this)
     dispatch('stripeTerminal/resetSession', null, { root: true })
     dispatch('terminalPayments/resetSession', null, { root: true })
     dispatch('set/user.id', null)

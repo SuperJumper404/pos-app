@@ -103,7 +103,10 @@ test('table QR payment persists its processor and shows the matching payment nam
   assert.equal(counter.counterPaymentBlocked, true)
   assert.equal(checks, 1)
   counter.$store.get = () => 'fixture-checkout'
-  counter.$axios = { get: async () => ({ data: { data: { state: 'paid' } } }) }
+  counter.$store.dispatch = async command => {
+    assert.equal(command, 'cart/qrPaymentRequest')
+    return { data: { success: true, data: { orderId: 42, state: 'paid' } } }
+  }
   counter.finishQrCheckout = async orderId => results.push(orderId)
   await component.methods.refreshStripeQrPayment.call(counter)
   assert.equal(results.at(-1), 42)
@@ -113,7 +116,7 @@ test('table QR payment persists its processor and shows the matching payment nam
   assert.equal(component.computed.qrPaymentSeconds.call({ qrPaymentDeadline: openDeadline, qrPaymentClockNow: 103000 }), 120)
   assert.equal(component.computed.qrPaymentTimeLeft.call({ qrPaymentSeconds: 8 }), '0:08')
   assert.equal(component.computed.qrPaymentSeconds.call({ qrPaymentDeadline: openDeadline, qrPaymentClockNow: 223000 }), 0)
-  counter.$axios.get = async () => ({ data: { data: { state: 'open', deadline: openDeadline, canRestart: true } } })
+  counter.$store.dispatch = async () => ({ data: { success: true, data: { orderId: 42, state: 'open', deadline: openDeadline, canRestart: true } } })
   counter.updateQrPaymentClock = () => {}
   counter.cancelPreparedStripeAttempt = async (orderId, onlyUnprocessed) => {
     assert.equal(orderId, 42)

@@ -18,15 +18,21 @@ export const actions = {
   getProducts({ dispatch }, options) {
     return this.$axios
       .get(`/baseurl/api/v1/products`, {
+        ...(options?.qrCheckoutRequest && { qrCheckoutRequest: true, timeout: options.timeout }),
         headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
+          Authorization: `Bearer ${options?.token || localStorage.getItem('token')}`,
         },
       })
       .then((response) => {
-        dispatch('set/dataProduct', response.data.data)
+        if (options?.qrCheckoutRequest &&
+          (response?.data?.success !== true || !Array.isArray(response.data.data))) return false
+        const apply = () => dispatch('set/dataProduct', response.data.data)
+        if (options?.stageInitialData) options.stageInitialData(apply)
+        else apply()
         return true
       })
       .catch((error) => {
+        if (options?.qrCheckoutRequest) return false
         dispatch(
           'set/message',
           getErrorMessage(error, 'Impossible de récupérer les produits.')

@@ -1,3 +1,5 @@
+const { tableSessionIdentity } = require('./qrSessionBootstrap')
+
 // This is a completeness gate only. The API remains authoritative for validity.
 const completePhone = value => {
   const input = String(value || '').trim()
@@ -10,7 +12,11 @@ const completePhone = value => {
   return /^\+[1-9]\d{6,14}$/.test(phone) ? phone : ''
 }
 const availablePoints = result => result && result.status === 'resolved' ? Number(result.loyalty && result.loyalty.available || 0) : null
-const phoneOwner = root => JSON.stringify([root.authenticated, root.users && root.users.user])
+const tablePhoneOwner = (root) => {
+  const table = tableSessionIdentity(root.users?.user)
+  return table && JSON.stringify(['table_qr', table.shopId, table.servicePointId])
+}
+const phoneOwner = root => tablePhoneOwner(root) || JSON.stringify([root.authenticated, root.users && root.users.user])
 const matchingFrozenPhoneSession = (root, { phone, shopId, session, member } = {}) => {
   const cart = root.cart || {}
   const payload = cart.clientOrderPayload
@@ -69,4 +75,4 @@ const phoneLookupMixin = {
     },
   },
 }
-module.exports = { completePhone, availablePoints, phoneOwner, matchingFrozenPhoneSession, phoneLookupMixin }
+module.exports = { completePhone, availablePoints, phoneOwner, tablePhoneOwner, matchingFrozenPhoneSession, phoneLookupMixin }

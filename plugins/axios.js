@@ -3,6 +3,11 @@ const {
   serializePersistedState,
 } = require('../helpers/persistedState')
 const { clearStoredAuth, isQrSession } = require('../helpers/sessionAuth')
+const {
+  isTableCustomerRoute,
+  rememberTableCheckout,
+  tableSessionIdentity,
+} = require('../helpers/qrSessionBootstrap')
 
 const clearAuthState = (state) => {
   if (!state || typeof state !== 'object') return
@@ -73,7 +78,7 @@ const sanitizedAuthSnapshot = (state) => {
   }
 }
 
-export default function ({ $axios, redirect, store }) {
+export default function ({ $axios, app, redirect, store }) {
   let authRedirectInProgress = false
 
   const clearAuth = () => {
@@ -161,10 +166,33 @@ export default function ({ $axios, redirect, store }) {
   }
 
   $axios.onError(async (error) => {
+    if (error.config?.qrCheckoutRequest === true) throw error
     const status = error.response && error.response.status
     // Nuxt Axios treats a fulfilled error handler as a recovered request.
     if (status !== 401 && error.config?.skipGlobalErrorNotification) throw error
-
+    const route = app?.router?.currentRoute?.path
+    const table = tableSessionIdentity(store.state?.users?.user)
+    if (status === 401 && table && isTableCustomerRoute(route)) {
+      const authorization = error.config?.headers?.Authorization
+      const failedToken = typeof authorization === 'string' &&
+        authorization.replace(/^Bearer\s+/i, '')
+      try {
+        await store.dispatch('users/ensureTableCheckoutSession', {
+          expected: table,
+          force: true,
+          failedToken,
+        })
+      } catch (recoveryError) {
+        if (recoveryError.code === 'QR_RESCAN_REQUIRED' && app.router.currentRoute.path === route) {
+          await markAuthRedirect()
+          if (app.router.currentRoute.path === route) {
+            rememberTableCheckout(localStorage, table, route)
+            redirect('/session-expired')
+          }
+        }
+      }
+      throw error
+    }
     const backendMessage =
       error.response && error.response.data && error.response.data.message
     const message = backendMessage || errorMessageByStatus(status)

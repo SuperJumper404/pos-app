@@ -6,16 +6,21 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function run() {
   let authenticateCalls = 0
   let loadCalls = 0
+  let verifiedToken = null
   const bootstrap = createQrSessionBootstrap({
-    authenticate: async () => {
+    authenticate: async (token) => {
       authenticateCalls += 1
       await wait(5)
-      return true
+      return token
     },
     loadInitialData: async () => {
       loadCalls += 1
       await wait(5)
       return [true, true, true]
+    },
+    canReuse: (token) => token === verifiedToken,
+    finish(token) {
+      verifiedToken = token
     },
   })
 
@@ -38,6 +43,10 @@ async function run() {
   assert.deepStrictEqual(nextToken, { ready: true, reused: false })
   assert.strictEqual(authenticateCalls, 2)
   assert.strictEqual(loadCalls, 2)
+
+  verifiedToken = null
+  assert.deepStrictEqual(await bootstrap('next-token'), { ready: true, reused: false })
+  assert.strictEqual(authenticateCalls, 3)
 
   console.log('qr session bootstrap tests passed')
 }

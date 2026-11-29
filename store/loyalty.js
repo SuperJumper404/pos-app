@@ -1,9 +1,11 @@
 import { buildDeliveryApi } from './delivery'
+const { tablePhoneOwner } = require('../helpers/clientPhone')
 
 export const namespaced = true
 export const state = () => ({ member: null, program: null, canEnroll: false, phoneShopId: null, phoneShop: null, phoneSession: null, members: [], membersTotal: 0, membersBusy: false, membersError: '', assetsBusy: false, assetsError: '', campaigns: [], campaignsTotal: 0, selected: null, busy: false, error: '', epoch: 0 })
 const initial = state
 const staffIdentity = root => JSON.stringify(root.users && root.users.user)
+const phoneIdentity = root => tablePhoneOwner(root) || staffIdentity(root)
 const personalIdentity = root => {
   const account = root.customer || {}
   return JSON.stringify([account.shopId, account.epoch, account.session && account.session.customerId])
@@ -123,8 +125,8 @@ const tableCredential = (rootState, shopId) => {
 async function phoneRequest(host, context, { shopId = context.state.phoneShopId, method = 'get', path = '/customer/loyalty/phone', body, membership = false } = {}) {
   const { state, rootState, commit } = context
   if (!Number.isInteger(shopId) || shopId < 1 || state.busy) return null
-  const epoch = state.epoch; const identity = staffIdentity(rootState)
-  const current = () => epoch === state.epoch && shopId === state.phoneShopId && identity === staffIdentity(rootState)
+  const epoch = state.epoch; const identity = phoneIdentity(rootState)
+  const current = () => epoch === state.epoch && shopId === state.phoneShopId && identity === phoneIdentity(rootState)
   commit('PHONE_SHOP_ID', shopId); commit('BUSY', true); commit('ERROR', '')
   try {
     const result = await host.$customerApi.request({ method, path, body, shopId, csrfToken: state.phoneSession && state.phoneSession.csrfToken,
@@ -141,7 +143,7 @@ async function phoneRequest(host, context, { shopId = context.state.phoneShopId,
       commit('ERROR', errorMessage(error))
     }
     return null
-  } finally { if (current()) commit('BUSY', false) }
+  } finally { if (epoch === state.epoch) commit('BUSY', false) }
 }
 async function adminTransfer(host, context, { path, data, responseType }) {
   const { state, rootState, commit } = context

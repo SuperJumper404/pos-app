@@ -106,7 +106,8 @@ function fixture(reply = () => null, { fetchBoundary = false } = {}) {
     customer: { ...customer, state: customer.state() },
     clientPhone: { ...clientPhone, state: clientPhone.state() },
     cart: { ...cartModule, namespaced: true, state: cartModule.state() },
-    users: { namespaced: true, state: { user: { shopid: 7, session_subject: 'staff', order_source: 'pos' } } },
+    users: { namespaced: true, state: { user: { shopid: 7, session_subject: 'staff', order_source: 'pos' } },
+      actions: { ensureTableCheckoutSession: () => ({ ready: true }) } },
     shop: { namespaced: true, state: { shop_name: 'Staff shop' }, actions: { getCurrentShopInfo() {} } },
     orderEdit: { namespaced: true, state: { active: false } },
     servicePoints: { namespaced: true, state: { items: [] }, actions: { getAll() {} } },
@@ -640,14 +641,18 @@ test('phone loyalty checkout freezes its own identity, uses its CSRF and never f
 
 test('frozen QR loyalty remount restores only matching proof and actually retries the same checkout', async () => {
   const phone = { subject: 'loyalty', shopId: 7, customerId: '12', memberId: '00000000-0000-4000-8000-000000000012', csrfToken: 'a'.repeat(64) }
-  for (const scenario of ['matching', 'in-memory', 'stripe-prepared', 'old-cookie', 'edited', 'owner-changed']) {
-    const f = fixture(() => ({ lost: true }))
+  for (const scenario of ['matching', 'in-memory', 'stripe-prepared', 'old-cookie', 'edited', 'owner-changed', 'renewed']) {
+    const f = fixture(call => call.path.endsWith('/orders/checkout/qr-table')
+      ? { status: 404, data: { code: 'QR_CHECKOUT_NOT_FOUND' } }
+      : { lost: true })
     Object.assign(f.store.state.users.user, { shopid: 7, access: 2, session_subject: 'service_point', order_source: 'table_qr', service_point_id: 9, token: 'table' })
     const loyalty = load('store/loyalty.js', { imports: { './delivery': { buildDeliveryApi() {} } } })
     f.store.registerModule('loyalty', { ...loyalty, state: { ...loyalty.state(), phoneSession: phone, member: { id: phone.memberId, rewards: [] } } })
     await f.store.dispatch('cart/checkoutOrder', { customer: 'Phone guest', phone: '0612345678', total: 25, payment: 'cash', dataCart: cart, customerSession: phone, servicePointId: 9 })
     assert.equal(f.store.state.cart.clientOrderStatus, 'uncertain')
-    const original = copy(f.calls[0].body)
+    const posts = () => f.calls.filter(call => call.method === 'post')
+    const original = copy(posts()[0].body)
+    assert.equal(posts().length, 2)
     // A reload retains the frozen cart but intentionally does not persist private proof.
     if (scenario !== 'in-memory') f.store.commit('loyalty/RESET')
     else {
@@ -674,17 +679,19 @@ test('frozen QR loyalty remount restores only matching proof and actually retrie
       const page = load('pages/cart.vue').default
       page.methods.invalidatePhoneLoyalty.call({ $store: f.store, $refs: {}, phoneLookupEnabled: true, checkoutShopId: 7 })
     }
-    if (scenario === 'owner-changed') f.store.state.users.user.token = 'another-table-token'
+    if (scenario === 'owner-changed') f.store.state.users.user.service_point_id = 10
+    if (scenario === 'renewed') f.store.state.users.user.token = 'renewed-table-token'
     const restored = scenario === 'old-cookie' ? { ...phone, memberId: 'other-card' } : phone
     response.resolve({ member: { id: restored.memberId, rewards: [] }, session: restored, program: { enabled: true }, canEnroll: true })
     await drainVue()
     const result = await f.store.dispatch('cart/retryCheckout')
-    if (['matching', 'in-memory', 'stripe-prepared'].includes(scenario)) {
+    if (['matching', 'in-memory', 'stripe-prepared', 'renewed'].includes(scenario)) {
       assert.equal(f.store.state.loyalty.phoneSession.memberId, phone.memberId)
-      assert.equal(f.calls.length, 2, 'Matching frozen proof must allow the actual retry action to reach HTTP')
-      assert.deepEqual(f.calls[1].body, original)
+      assert.equal(posts().length, 3, 'Matching frozen proof must allow a replay after checking the attempt')
+      assert.deepEqual(posts()[2].body, original)
     } else {
-      assert.equal(result.error.code, 'CHECKOUT_ATTEMPT_UNRESOLVED'); assert.equal(f.calls.length, 1)
+      assert.equal(result.error.code, scenario === 'owner-changed' ? 'QR_TABLE_CHANGED' : 'QR_TABLE_CUSTOMER_REQUIRED')
+      assert.equal(posts().length, 2)
     }
     component.$destroy()
     f.restoredPage?.$destroy()

@@ -6,8 +6,11 @@
         <v-alert v-else-if="error" outlined text type="error">
           {{ message }}
         </v-alert>
-        <v-btn v-if="error" color="primary" class="text-none" to="/qr-scan-failed">
-          Scanner a nouveau le QR code
+        <v-btn v-if="error && rescan" color="primary" class="text-none" to="/qr-scan-failed">
+          Scanner à nouveau le QR code
+        </v-btn>
+        <v-btn v-else-if="error" color="primary" class="text-none" @click="startHandshake">
+          Réessayer
         </v-btn>
       </v-col>
     </v-row>
@@ -16,6 +19,7 @@
 
 <script>
 import Loading from '@/components/loading'
+import { qrSessionError, tableResumePath } from '@/helpers/qrSessionBootstrap'
 
 export default {
   components: { Loading },
@@ -24,43 +28,44 @@ export default {
     return {
       loading: true,
       error: false,
-      errorMessage: '',
+      message: '',
+      rescan: false,
       handshakeAttempt: 0,
     }
   },
-  computed: {
-    message() {
-      return (
-        this.errorMessage ||
-        this.$store.get('users/message') ||
-        'Token QR invalide.'
-      )
+  watch: {
+    '$route.params.token'() {
+      this.startHandshake()
     },
   },
   mounted() {
     this.startHandshake()
+  },
+  beforeDestroy() {
+    this.handshakeAttempt++
   },
   methods: {
     async startHandshake() {
       const attempt = ++this.handshakeAttempt
       this.loading = true
       this.error = false
-      this.errorMessage = ''
+      this.message = ''
 
       try {
-        await this.$store.dispatch(
+        const session = await this.$store.dispatch(
           'users/bootstrapTableAccess',
           this.$route.params.token
         )
 
         if (attempt !== this.handshakeAttempt) return
         this.loading = false
-        this.$router.replace('/menus')
+        this.$router.replace(tableResumePath(localStorage, session))
       } catch (error) {
         if (attempt !== this.handshakeAttempt) return
         this.loading = false
         this.error = true
-        this.errorMessage = error.message || 'Connexion QR impossible.'
+        this.rescan = error.code === 'QR_RESCAN_REQUIRED'
+        this.message = qrSessionError(error?.code).message
       }
     },
   },

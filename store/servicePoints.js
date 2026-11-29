@@ -14,21 +14,29 @@ export const mutations = { ...defaultMutations(state()) }
 export const plugins = [EasyAccess()]
 
 export const actions = {
-  getAll({ dispatch }) {
+  getAll({ dispatch }, options) {
     return this.$axios
       .get('/baseurl/api/v1/service-points', {
-        headers: { Authorization: `Bearer ${readToken()}` },
+        ...(options?.qrCheckoutRequest && { qrCheckoutRequest: true, timeout: options.timeout }),
+        headers: { Authorization: `Bearer ${options?.token || readToken()}` },
       })
       .then((response) => {
+        if (options?.qrCheckoutRequest &&
+          (response?.data?.success !== true || !Array.isArray(response.data.data))) return false
         const items = response.data.data || []
         const counter = items.find((point) => point.system_key === 'counter')
-        dispatch('set/items', items)
-        if (!this.state.servicePoints.selectedId && counter) {
-          dispatch('set/selectedId', counter.id)
+        const apply = () => {
+          dispatch('set/items', items)
+          if (!this.state.servicePoints.selectedId && counter) {
+            dispatch('set/selectedId', counter.id)
+          }
         }
+        if (options?.stageInitialData) options.stageInitialData(apply)
+        else apply()
         return items
       })
       .catch((error) => {
+        if (options?.qrCheckoutRequest) return false
         dispatch('set/items', [])
         dispatch('set/message', error.response?.data?.message || '')
         return []

@@ -259,6 +259,51 @@ test('real Vue QR input invalidates immediately and a shop switch cannot publish
   assert.equal(input.clientPhonePoints, null); assert.equal(store.state.clientPhone.result, null)
   input.$destroy()
 })
+test('same-table bearer rotation preserves the checkout phone proof and reward', () => {
+  const loyalty = load('store/loyalty.js')
+  const clientPhone = load('store/clientPhone.js')
+  const page = load('pages/cart.vue').default
+  const { phoneLookupMixin } = load('helpers/clientPhone.js', { setTimeout: () => 1, clearTimeout() {} })
+  const store = new Vuex.Store({ state: { authenticated: true }, modules: {
+    users: { state: { user: { shopid: 7, service_point_id: 31, access: 2, session_subject: 'service_point', order_source: 'table_qr', token: 'first', qrSessionReady: true } } },
+    clientPhone: { ...clientPhone, state: clientPhone.state() },
+    loyalty: { ...loyalty, state: loyalty.state() },
+  } })
+  const input = new Vue({
+    mixins: [phoneLookupMixin],
+    data: () => ({ formuser: { phone: '0612345678' }, loyaltyReward: { rewardId: 'reward' } }),
+    computed: { phoneLookupInput: page.computed.phoneLookupInput, phoneLookupEnabled: page.computed.phoneLookupEnabled, checkoutShopId: () => 7 },
+    beforeCreate() { this.$store = store },
+    methods: { invalidatePhoneLoyalty: page.methods.invalidatePhoneLoyalty },
+  })
+  store.commit('loyalty/PHONE_RESULT', { member: { id: 'member' }, session: { shopId: 7, memberId: 'member' } })
+  store.state.users.user.token = 'second'
+  assert.equal(store.state.loyalty.phoneSession.memberId, 'member')
+  assert.equal(input.loyaltyReward.rewardId, 'reward')
+
+  store.state.users.user.service_point_id = 32
+  assert.equal(store.state.loyalty.phoneSession, null)
+  assert.equal(input.loyaltyReward, null)
+  input.$destroy()
+})
+test('an in-flight QR loyalty enrollment survives only a refresh for its own table', async () => {
+  const loyalty = load('store/loyalty.js')
+  for (const otherTable of [false, true]) {
+    const pending = deferred()
+    const store = new Vuex.Store({ state: { authenticated: true }, modules: {
+      users: { state: { user: { shopid: 7, service_point_id: 31, access: 2, session_subject: 'service_point', order_source: 'table_qr', token: 'first' } } },
+      loyalty: { ...loyalty, state: loyalty.state() },
+    } })
+    store.$customerApi = { request: () => pending.promise }
+    const request = store.dispatch('loyalty/enrollPhone', { shopId: 7, phone: '0612345678' })
+    store.state.users.user.token = 'second'
+    if (otherTable) store.state.users.user.service_point_id = 32
+    pending.finish({ member: { id: 'member' }, session: { subject: 'loyalty', shopId: 7, memberId: 'member' } })
+    await request
+    assert.equal(store.state.loyalty.busy, false)
+    assert.equal(store.state.loyalty.phoneSession?.memberId || null, otherTable ? null : 'member')
+  }
+})
 test('main navigation keeps Clients et fidélité and hides legacy loyalty, stock and product internals', () => {
   const list = load('helpers/listdashboard.js').default.computed.list.call({ shopId: 7, shop_name: 'Restaurant' })
   for (const routeName of ['fidelite', 'stocks', 'categories', 'customizations']) assert.equal(list.find(row => row.routeName === routeName).hiddenFromMainNavigation, true)

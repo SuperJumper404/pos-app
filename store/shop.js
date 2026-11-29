@@ -47,7 +47,9 @@ export const state = () => ({
 export const mutations = { ...defaultMutations(state()) }
 export const plugins = [EasyAccess()]
 export const actions = {
-  getCurrentShopInfo({ dispatch }) {
+  getCurrentShopInfo({ dispatch }, options) {
+    if (options?.qrCheckoutRequest) return dispatch('getShopInfoClickAndCollect', options)
+
     const access = parseInt(localStorage.getItem('access'))
     const shopId = localStorage.getItem('shopid')
     const sessionSubject = localStorage.getItem('session_subject')
@@ -178,20 +180,29 @@ export const actions = {
         return false
       })
   },
-  getShopInfoClickAndCollect({ dispatch }, params) {
-    const { shopId, token } = typeof params === 'object' ? params : { shopId: params }
+  getShopInfoClickAndCollect({ dispatch: write }, params) {
+    const { shopId, token, qrCheckoutRequest, timeout, stageInitialData } =
+      typeof params === 'object' ? params : { shopId: params }
+    const dispatch = stageInitialData
+      ? (type, value) => stageInitialData(() => write(type, value))
+      : write
     return this.$axios
       .get(`/baseurl/api/v1/shopInfo/click-and-collect/${shopId}`, {
+        ...(qrCheckoutRequest && { qrCheckoutRequest: true, timeout }),
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       })
       .then((response) => {
+        if (qrCheckoutRequest && (
+          response?.data?.success !== true ||
+          typeof response.data.data?.shop_name !== 'string'
+        )) return false
         dispatch(
           'set/active_payment_provider',
           response.data.data.active_payment_provider === 'mollie' ? 'mollie' : 'stripe'
         )
         dispatch('set/qr_payment_provider', response.data.data.qr_payment_provider || null)
         dispatch('set/mollie_qr_bank_methods', response.data.data.mollie_qr_bank_methods || [])
-        console.log('Shop Info received CLick and Collect', response)
+        if (!qrCheckoutRequest) console.log('Shop Info received CLick and Collect', response)
         // dispatch('set/insertId', response.data.data.insertId)
         dispatch('set/shop_name', response.data.data.shop_name)
         dispatch('set/shop_adress', response.data.data.shop_adress)
@@ -273,6 +284,7 @@ export const actions = {
         return true
       })
       .catch((error) => {
+        if (qrCheckoutRequest) return false
         console.log('Error', error)
         dispatch('set/message', error.response)
         return false

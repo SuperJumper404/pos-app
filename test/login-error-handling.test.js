@@ -1,23 +1,29 @@
 const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
+const vm = require('vm')
 
 const source = fs.readFileSync(path.join(__dirname, '../store/users.js'), 'utf8')
-const start = source.indexOf('postLogin({ dispatch }, params)')
-const end = source.indexOf('postTableAccess', start)
-const postLogin = source.slice(start, end)
+  .replace(/^import .*\r?\n/gm, '')
+  .replace(/export const /g, 'const ')
+const load = vm.compileFunction(source + '\nreturn actions', ['defaultMutations', 'EasyAccess', 'require'])
+const actions = load(() => ({}), () => ({}), require)
 
-assert.ok(start >= 0, 'postLogin action must exist')
-assert.match(
-  postLogin,
-  /error\.response\?\.\s*data\?\.\s*message/,
-  'postLogin must tolerate Axios errors without response payloads'
-)
-assert.match(postLogin, /Connexion impossible\./)
-assert.doesNotMatch(
-  postLogin,
-  /error\.response\.data\.message/,
-  'postLogin must not dereference error.response.data directly'
-)
+async function verifyLoginError(failure, expectedMessage) {
+  const calls = []
+  const result = await actions.postLogin.call({
+    $axios: { post: () => Promise.reject(failure) },
+  }, { dispatch: (...args) => calls.push(args) }, {})
+  assert.equal(result, false)
+  assert.deepStrictEqual(calls, [['set/message', expectedMessage]])
+}
 
-console.log('login error handling tests passed')
+Promise.all([
+  verifyLoginError(new Error('no response'), 'Connexion impossible.'),
+  verifyLoginError({ response: { data: { message: 'Accès refusé.' } } }, 'Accès refusé.'),
+]).then(() => {
+  console.log('login error handling tests passed')
+}).catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})
