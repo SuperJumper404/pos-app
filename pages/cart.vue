@@ -408,10 +408,11 @@
               </v-btn>
 
               <v-btn
-                v-if="showFooterCheckoutButton"
+                v-if="showFooterCheckoutButton && (!phoneLookupEnabled || isStripeCheckout)"
                 :disabled="primaryActionDisabled"
                 :loading="loadingBtn && (selectedCheckoutFlow !== 'counter' || !showOrderWithoutPaymentButton)"
-                type="submit"
+                :type="phoneLookupEnabled ? 'button' : 'submit'"
+                @click="phoneLookupEnabled && paymentBtn(true)"
                 color="success"
                 class="
                   cart-checkout-btn cart-checkout-btn--submit
@@ -863,7 +864,7 @@ export default {
       return (
         !this.isOrderEditActive &&
         this.isFlexibleQrCheckout &&
-        this.isStripeCheckout
+        (this.isStripeCheckout || (this.phoneLookupEnabled && !this.isQrStripeAvailable))
       )
     },
     counterPaymentBlocked() {
@@ -1589,6 +1590,10 @@ export default {
         await this.saveOrderEdit()
         return
       }
+      if (this.phoneLookupEnabled) {
+        if (this.isQrStripeAvailable) await this.paymentBtn(true)
+        return
+      }
       await this.paymentBtn()
     },
     setOrderEditTakeaway(value) {
@@ -1754,14 +1759,18 @@ export default {
         window.location.assign(this.mollieBankCheckoutUrl)
       }
     },
-    async paymentBtn() {
+    async paymentBtn(onlineOnly = false) {
       if (!this.guardDeliveryPayment()) return
       if (this.isKitchenClosed && !this.isOrderEditActive) {
         this.kitchenClosedSnackbar = true
         return
       }
 
-      const flow = this.isStripeCheckout ? 'stripe' : 'order'
+      if (onlineOnly && !this.isQrStripeAvailable) {
+        this.checkoutErrorMessage = 'Le paiement en ligne est indisponible. Actualisez le panier pour réessayer.'
+        return
+      }
+      const flow = onlineOnly || this.isStripeCheckout ? 'stripe' : 'order'
 
       this.selectedCheckoutFlow = flow
 

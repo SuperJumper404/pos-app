@@ -116,4 +116,17 @@ test('table QR payment persists its processor and shows the matching payment nam
   }
   await component.methods.refreshStripeQrPayment.call(counter)
   assert.equal(counter.selectedCheckoutFlow, null)
+
+  const pay = {
+    guardDeliveryPayment: () => true,
+    isStripeCheckout: false,
+    isQrStripeAvailable: true,
+    isMollieBankQr: true,
+    submitOrderWithoutStripe: async () => assert.fail('Payer must never send a counter order'),
+  }
+  await component.methods.paymentBtn.call(pay, true)
+  assert.equal(pay.selectedCheckoutFlow, 'stripe')
+  pay.isQrStripeAvailable = false
+  await component.methods.paymentBtn.call(pay, true)
+  assert.match(pay.checkoutErrorMessage, /paiement en ligne est indisponible/)
 })
