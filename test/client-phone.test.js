@@ -122,18 +122,19 @@ test('the orders list always opens the detail from the root route', () => {
   assert.deepEqual(paths, ['/orders/detail/42'])
 })
 
-test('order details show the checkout phone first, with a fallback to the matching client fiche for staff', async () => {
+test('staff order details show phone, delivery destination and any existing loyalty points', async () => {
   const orderSource = fs.readFileSync(path.join(root, 'pages/orders/detail/_id.vue'), 'utf8')
   const historySource = fs.readFileSync(path.join(root, 'pages/history/index.vue'), 'utf8')
-  assert.match(orderSource, /<OrderContactPhone :order="orderSummary"/)
-  assert.match(historySource, /<OrderContactPhone :order="getArchivedOrderDetailsByOrderId\(item.id\)\[0\] \|\| item"/)
-  const relative = 'components/orders/OrderContactPhone.vue'
+  assert.match(orderSource, /<OrderCustomerContact :order="orderSummary" show-email/)
+  assert.doesNotMatch(orderSource, /<LoyaltyPos/)
+  assert.match(historySource, /<OrderCustomerContact :order="getArchivedOrderDetailsByOrderId\(item.id\)\[0\] \|\| item"/)
+  const relative = 'components/orders/OrderCustomerContact.vue'
   const parsed = require('vue-template-compiler').parseComponent(fs.readFileSync(path.join(root, relative), 'utf8'))
   const view = require('vue-template-compiler').compile(parsed.template.content)
   const options = load(relative).default
   const renderer = require('vue-server-renderer').createRenderer()
   const phone = '06 22 22 22 22'
-  const profile = { customer: { shopId: 7, phone: '+33611111111' } }
+  const profile = { customer: { shopId: 7, phone: '+33611111111' }, loyalty: { available: 25 } }
   const render = async (order, user, authenticated = true) => {
     const page = new Vue({
       ...options, propsData: { order }, beforeCreate() { this.$store = { state: { authenticated, users: { user } } } },
@@ -142,42 +143,45 @@ test('order details show the checkout phone first, with a fallback to the matchi
     try { return await renderer.renderToString(page) } finally { page.$destroy() }
   }
   const staff = { session_subject: 'staff', shopid: 7, access: 1 }
-  const archived = { shopid: 7, phone, clientProfile: profile }
+  const archived = {
+    shopid: 7, phone, clientProfile: profile, fulfillment_type: 'delivery', delivery_id: '41',
+    deliveryAddress: { street: '8 rue Test', postalCode: '06300', city: 'Nice', complement: 'Porte gauche', instructions: 'Sonner deux fois' },
+  }
   const html = await render(archived, staff)
-  assert.match(html, /Téléphone/)
+  assert.match(html, /mdi-phone-outline/)
+  assert.doesNotMatch(html, /Téléphone/)
   assert.match(html, /href="tel:\+33622222222"/)
-  assert(html.includes(phone))
+  assert.match(html, /06 22 22 22 22<\/a>[\s\S]+8 rue Test, 06300 Nice[\s\S]+Porte gauche[\s\S]+Sonner deux fois/)
+  assert.match(html, /25 points fidélité/)
   assert(!html.includes(profile.customer.phone))
   assert.match(await render({ shopid: 7, phone }, staff), /href="tel:\+33622222222"/)
   assert.match(await render({ ...archived, phone: ' ' }, staff), /href="tel:\+33611111111"/)
-  assert.doesNotMatch(await render({ ...archived, phone: '', clientProfile: { customer: { ...profile.customer, shopId: 8 } } }, staff), /Téléphone/)
-  assert.doesNotMatch(await render(archived, { ...staff, shopid: 8 }), /Téléphone/)
-  assert.doesNotMatch(await render(archived, { ...staff, session_subject: 'service_point' }), /Téléphone/)
-  assert.doesNotMatch(await render(archived, staff, false), /Téléphone/)
+  assert.doesNotMatch(await render({ ...archived, fulfillment_type: 'takeaway', delivery_id: null }, staff), /8 rue Test|Sonner deux fois/)
+  assert.match(await render({ ...archived, clientProfile: { ...profile, loyalty: { available: 0 } } }, staff), /0 point fidélité/)
+  for (const clientProfile of [null, { ...profile, loyalty: null }, { ...profile, customer: { ...profile.customer, shopId: 8 } }]) {
+    assert.doesNotMatch(await render({ ...archived, clientProfile }, staff), /point.*fidélité/)
+  }
+  assert.doesNotMatch(await render(archived, { ...staff, shopid: 8 }), /order-customer-contact/)
+  assert.doesNotMatch(await render(archived, { ...staff, session_subject: 'service_point' }), /order-customer-contact/)
+  assert.doesNotMatch(await render(archived, staff, false), /order-customer-contact/)
 })
 
-test('paid and archived staff details retain the order name when the client fiche has no name', async () => {
+test('paid staff details retain the order contact name and fall back to the linked fiche', async () => {
   const source = fs.readFileSync(path.join(root, 'pages/orders/detail/_id.vue'), 'utf8')
-  const template = source.match(/<v-card v-if="clientProfile"[\s\S]*?<\/v-card>/)[0]
+  const template = source.match(/<div class="order-detail-customer__name"[\s\S]*?<\/div>/)[0]
   const compiled = require('vue-template-compiler').compile(template)
   assert.deepEqual(compiled.errors, [])
   const options = load('pages/orders/detail/_id.vue').default
   const renderer = require('vue-server-renderer').createRenderer()
-  for (const archived of [false, true]) {
-    for (const hasContact of [false, true]) {
-      const profile = { customer: { id: '12', shopId: 7, name: hasContact ? 'Canonical name' : '', phone: hasContact ? '+33611111111' : '', email: 'contact@example.invalid' }, loyalty: null }
-      const before = JSON.stringify(profile)
-      const order = { shopid: 7, customer: 'Order contact', phone: '+33622222222', payment_status: 'paid', archived, clientProfile: profile }
-      const store = { state: { authenticated: true, users: { user: { shopid: 7, access: 4, session_subject: 'staff' } } } }
-      const page = new Vue({ data: () => ({ orderSummary: order }), computed: { clientProfile: options.computed.clientProfile },
-        beforeCreate() { this.$store = store }, render: vm.compileFunction(compiled.render, []), staticRenderFns: compiled.staticRenderFns.map(code => vm.compileFunction(code, [])) })
-      const html = await renderer.renderToString(page)
-      assert(html.includes(hasContact ? 'Canonical name' : 'Order contact'))
-      assert(!html.includes(hasContact ? '+33611111111' : '+33622222222'), 'the phone is displayed with the order contact')
-      assert(html.includes('contact@example.invalid'))
-      assert.equal(JSON.stringify(profile), before, 'display fallbacks do not update the canonical profile')
-      page.$destroy()
-    }
+  for (const name of ['Order contact', '']) {
+    const profile = { customer: { ...member.customer, name: 'Canonical name' }, loyalty: null }
+    const order = { shopid: 7, customer: name, payment_status: 'paid', clientProfile: profile }
+    const store = { state: { authenticated: true, users: { user: { shopid: 7, access: 4, session_subject: 'staff' } } } }
+    const page = new Vue({ data: () => ({ orderSummary: order }), computed: { clientProfile: options.computed.clientProfile },
+      beforeCreate() { this.$store = store }, render: vm.compileFunction(compiled.render, []), staticRenderFns: compiled.staticRenderFns.map(code => vm.compileFunction(code, [])) })
+    const html = await renderer.renderToString(page)
+    assert(html.includes(name || profile.customer.name))
+    page.$destroy()
   }
 })
 test('client lookup is never persisted and old caches are sanitized', () => {

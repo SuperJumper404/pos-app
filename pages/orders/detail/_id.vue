@@ -22,11 +22,6 @@
               <strong>#{{ orderSummary.ordernumber || '—' }}</strong>
             </div>
             <div class="order-detail-header__field">
-              <span class="order-detail-header__label">Client</span>
-              <strong>{{ orderSummary.customer || '—' }}</strong>
-              <OrderContactPhone :order="orderSummary" />
-            </div>
-            <div class="order-detail-header__field">
               <span class="order-detail-header__label">Table</span>
               <strong>{{ orderTableLabel }}</strong>
             </div>
@@ -79,22 +74,16 @@
               />
             </div>
           </div>
+          <section aria-label="Client" class="order-detail-customer">
+            <v-icon color="primary" aria-hidden="true">mdi-account-outline</v-icon>
+            <div class="order-detail-customer__content">
+              <span class="order-detail-header__label">Client</span>
+              <div class="order-detail-customer__name">{{ orderSummary.customer || clientProfile?.customer.name || '—' }}</div>
+              <OrderCustomerContact :order="orderSummary" show-email />
+            </div>
+          </section>
         </v-card-text>
       </v-card>
-
-      <v-card v-if="clientProfile" outlined class="mb-3">
-        <v-card-title class="subtitle-1">Fiche client</v-card-title>
-        <v-card-text>
-          <p class="mb-1 font-weight-medium">{{ clientProfile.customer.name || orderSummary.customer || 'Client sans nom' }}</p>
-          <p v-if="clientProfile.customer.email" class="mb-1">{{ clientProfile.customer.email }}</p>
-          <template v-if="clientProfile.loyalty">
-            <p class="mb-1">Carte de fidélité {{ clientProfile.loyalty.cardNumber }}</p>
-            <p class="mb-0">{{ clientProfile.loyalty.available }} points disponibles · {{ clientProfile.loyalty.balance }} points au total<span v-if="clientProfile.loyalty.reserved"> · {{ clientProfile.loyalty.reserved }} réservés</span></p>
-          </template>
-          <p v-else class="mb-0">Sans carte de fidélité · 0 point disponible</p>
-        </v-card-text>
-      </v-card>
-      <LoyaltyPos v-if="orderSummary && [0, 1].includes(userAccess) && !['paid', 'refunded', 'canceled'].includes(orderSummary.payment_status)" :order-id="orderSummary.id" />
       <v-card outlined class="order-detail-list-card">
         <div class="order-detail-list">
           <v-card
@@ -578,11 +567,10 @@
 
 <script>
 import OrderEditModal from '@/components/orders/OrderEditModal'
-import OrderContactPhone from '@/components/orders/OrderContactPhone.vue'
+import OrderCustomerContact from '@/components/orders/OrderCustomerContact.vue'
 import TakeawayChip from '@/components/orders/TakeawayChip'
 import VatBreakdown from '@/components/orders/VatBreakdown'
 import DeliveryCheckout from '@/components/delivery/DeliveryCheckout.vue'
-import LoyaltyPos from '@/components/loyalty/LoyaltyPos.vue'
 import { deliveryChargeFor } from '@/helpers/vat'
 import { buildTrackingApi } from '@/helpers/deliveryTracking.js'
 import CustomizationSummary from '@/components/products/CustomizationSummary'
@@ -616,11 +604,10 @@ const {
 export default {
   components: {
     OrderEditModal,
-    OrderContactPhone,
+    OrderCustomerContact,
     TakeawayChip,
     VatBreakdown,
     DeliveryCheckout,
-    LoyaltyPos,
     CustomizationSummary,
   },
   mixins: [price, terminalCheckout],
@@ -1619,9 +1606,10 @@ export default {
 }
 
 .order-detail-header {
-  align-items: center;
+  align-items: stretch;
   color: rgba(0, 0, 0, 0.87);
   display: flex;
+  flex-direction: column;
   gap: 12px;
   justify-content: space-between;
   padding: 12px 14px 16px;
@@ -1630,10 +1618,21 @@ export default {
 .order-detail-header__identity {
   display: grid;
   gap: 8px 12px;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   min-width: 0;
   width: 100%;
 }
+.order-detail-customer {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--se-color-border-soft);
+  border-radius: 8px;
+  background: var(--se-color-surface-muted);
+}
+.order-detail-customer__content { min-width: 0; }
+.order-detail-customer__name { margin: 2px 0 6px; color: var(--se-color-text); font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
 
 .order-detail-header__field {
   align-items: center;
