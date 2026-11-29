@@ -602,7 +602,7 @@ export default {
     },
     openOrderDetail(item) {
       if (!item || !item.id) return
-      this.$router.push(`orders/detail/${item.id}`)
+      this.$router.push(`/orders/detail/${item.id}`)
     },
     isOrderPrinting(order) {
       return Boolean(order && this.printingOrderIds[order.id])

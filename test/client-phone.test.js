@@ -114,6 +114,14 @@ test('client summary requires authenticated same-shop staff, including paid orde
   ctx.$store.state.users.user = { shopid: 7, access: 2, session_subject: 'service_point' }; assert.equal(options.computed.clientProfile.call(ctx), null)
 })
 
+test('the orders list always opens the detail from the root route', () => {
+  const { openOrderDetail } = load('pages/orders/index.vue').default.methods
+  const paths = []
+  const page = { $router: { push: path => paths.push(path) } }
+  openOrderDetail.call(page, { id: 42 })
+  assert.deepEqual(paths, ['/orders/detail/42'])
+})
+
 test('order details show the checkout phone first, with a fallback to the matching client fiche for staff', async () => {
   const orderSource = fs.readFileSync(path.join(root, 'pages/orders/detail/_id.vue'), 'utf8')
   const historySource = fs.readFileSync(path.join(root, 'pages/history/index.vue'), 'utf8')

@@ -70,7 +70,7 @@ assert.match(
 )
 assert.match(
   ordersSource,
-  /openOrderDetail\(item\)[\s\S]*?\$router\.push\(`orders\/detail\/\$\{item\.id\}`\)/,
+  /openOrderDetail\(item\)[\s\S]*?\$router\.push\(`\/orders\/detail\/\$\{item\.id\}`\)/,
   'orders row click handler must route to the order detail page'
 )
 assert.match(
