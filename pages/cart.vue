@@ -392,6 +392,7 @@
               class="cart-checkout-actions"
               :class="{
                 'cart-checkout-actions--single': !showFooterCheckoutButton,
+                'cart-checkout-actions--qr': phoneLookupEnabled,
                 'cart-checkout-actions--embedded':
                   embeddedOrderEdit && isOrderEditActive,
               }"
@@ -412,13 +413,13 @@
                 :disabled="primaryActionDisabled"
                 :loading="loadingBtn && (selectedCheckoutFlow !== 'counter' || !showOrderWithoutPaymentButton)"
                 :type="phoneLookupEnabled ? 'button' : 'submit'"
-                @click="phoneLookupEnabled && paymentBtn(true)"
                 color="success"
                 class="
                   cart-checkout-btn cart-checkout-btn--submit
                   text-none
                   font-weight-bold
                 "
+                @click="phoneLookupEnabled && paymentBtn(true)"
                 >{{ checkoutButtonLabel }}
                 <v-icon small right>{{ checkoutButtonIcon }}</v-icon></v-btn
               >
@@ -2414,6 +2415,22 @@ export default {
 .cart-checkout-btn ::v-deep .v-btn__content {
   min-width: 0;
   white-space: nowrap;
+}
+
+.cart-checkout-actions--qr {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.cart-checkout-actions--qr .cart-checkout-btn {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 44px;
+  margin: 0 !important;
+}
+
+.cart-checkout-actions--qr .cart-checkout-btn ::v-deep .v-btn__content {
+  white-space: normal;
 }
 
 .stripe-checkout-panel {
