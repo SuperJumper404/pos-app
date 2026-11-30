@@ -53,7 +53,7 @@
       </div>
     </section>
     <v-card v-if="!loadPage" ref="ordersCard" outlined class="orders-card full-width">
-      <v-app-bar flat color="white" light class="orders-toolbar">
+      <v-app-bar flat color="white" light class="orders-toolbar se-order-toolbar">
         <div class="orders-kitchen-control kitchen-toggle">
           <v-switch
             :input-value="isKitchenClosed"
@@ -104,7 +104,7 @@
           'items-per-page-options': [10, 15, 20, { text: 'ALL', value: -1 }],
           'items-per-page-text': 'Commandes par page',
         }"
-        class="orders-table"
+        class="orders-table se-order-table se-order-table--comfortable"
         show-select
         @click:row="openOrderDetail"
       >
@@ -134,13 +134,7 @@
           <div class="orders-total-cell">{{ formatCurrency(item.subtotal) }}</div>
         </template>
         <template #[`item.payment_status`]="{ item }">
-          <v-chip
-            dark
-            :color="paymentStatusColor(item)"
-            class="orders-data-chip"
-          >
-            {{ paymentStatusText(item) }}
-          </v-chip>
+          <OrderPaymentStatus :order="item" />
         </template>
         <template #[`item.status`]="{ item }">
           <v-chip
@@ -179,7 +173,7 @@
                 outlined
                 small
                 color="success"
-                class="orders-action-btn orders-action-btn--approve text-none"
+                class="orders-action-btn orders-action-btn--approve se-order-action text-none"
                 @click.stop="btnApprove(item)"
                 >
                 Valider <v-icon small right>mdi-check-circle</v-icon>
@@ -190,7 +184,7 @@
                 outlined
                 small
                 color="primary"
-                class="orders-action-btn orders-action-btn--finish text-none"
+                class="orders-action-btn orders-action-btn--finish se-order-action text-none"
                 @click.stop="btnFinish(item.id)"
                 >Prête <v-icon small right>mdi-check-circle</v-icon>
               </v-btn>
@@ -200,7 +194,7 @@
                 outlined
                 small
                 color="default"
-                class="orders-action-btn orders-action-btn--details text-none"
+                class="orders-action-btn orders-action-btn--details se-order-action se-order-action--details text-none"
                 @click.stop="openOrderDetail(item)"
                 >Détails
                 <v-icon small right>mdi-information-outline</v-icon>
@@ -211,7 +205,7 @@
                 outlined
                 small
                 color="primaryPurple"
-                class="orders-action-btn orders-action-btn--print text-none"
+                class="orders-action-btn orders-action-btn--print se-order-action text-none"
                 :disabled="isOrderPrinting(item)"
                 :loading="isOrderPrinting(item)"
                 @click.stop="printOrderDetails(item)"
@@ -222,7 +216,7 @@
                 outlined
                 small
                 color="error"
-                class="orders-action-btn orders-action-btn--danger text-none"
+                class="orders-action-btn orders-action-btn--danger se-order-action text-none"
                 @click.stop="btnCancel(item)"
                 >{{
                   isProviderRefundable(item)
@@ -366,6 +360,7 @@
 </template>
 <script>
 import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
+import OrderPaymentStatus from '@/components/orders/OrderPaymentStatus.vue'
 import formatdate from '@/helpers/formatdate'
 import moment from 'moment'
 import price from '@/helpers/price'
@@ -373,13 +368,9 @@ import {
   buildOrderTicketPayload,
   sendOrderTicket,
 } from '@/helpers/orderTicket'
-const {
-  getPaymentStatusText,
-  getPaymentStatusColor,
-  isProviderRefundable,
-} = require('@/helpers/paymentStatus')
+const { isProviderRefundable } = require('@/helpers/paymentStatus')
 export default {
-  components: { DeliveryStatus },
+  components: { DeliveryStatus, OrderPaymentStatus },
   mixins: [formatdate, price],
   middleware: 'auth',
   data() {
@@ -859,12 +850,6 @@ export default {
         this.resizeObserver.observe(card)
         this.observing = true
       }
-    },
-    paymentStatusText(item) {
-      return getPaymentStatusText(item)
-    },
-    paymentStatusColor(item) {
-      return getPaymentStatusColor(item)
     },
     shouldAutoPrintOrderTickets() {
       return [true, 1, '1', 'true'].includes(
@@ -1520,10 +1505,6 @@ export default {
   margin-top: 20px;
 }
 
-.orders-toolbar {
-  border-bottom: 1px solid var(--se-color-border-soft) !important;
-}
-
 ::v-deep .orders-toolbar .v-toolbar__content {
   min-height: 64px;
   padding: 10px 14px !important;
@@ -1563,8 +1544,7 @@ export default {
   width: 560px !important;
 }
 
-.orders-bulk-delete,
-.orders-action-btn {
+.orders-bulk-delete {
   border-radius: var(--se-radius-sm) !important;
   font-weight: var(--se-weight-semibold);
   letter-spacing: 0;
@@ -1576,27 +1556,6 @@ export default {
 
 .orders-table {
   color: var(--se-color-text-body);
-}
-
-/* Bug connu Vuetify (#10164) : les entetes de v-data-table se desalignent
-   selon la largeur quand une cellule d'entete passe sur 2 lignes. On force le
-   non-retour a la ligne et un alignement vertical coherent entete/corps. */
-::v-deep .v-data-table-header th {
-  background: var(--se-color-surface-muted);
-  color: var(--se-color-text-muted) !important;
-  font-size: var(--se-font-caption) !important;
-  font-weight: var(--se-weight-bold) !important;
-  letter-spacing: 0;
-  white-space: nowrap;
-  vertical-align: middle;
-}
-
-::v-deep .v-data-table td {
-  border-bottom: 1px solid var(--se-color-border-soft) !important;
-  color: var(--se-color-text-body);
-  font-size: var(--se-font-small);
-  height: 64px;
-  vertical-align: middle;
 }
 
 ::v-deep .orders-table tbody tr {
@@ -1668,10 +1627,6 @@ export default {
 
 .orders-action-btn {
   min-height: 32px;
-}
-
-.orders-action-btn--details {
-  color: var(--se-color-text-body) !important;
 }
 
 .orders-action-btn--danger {

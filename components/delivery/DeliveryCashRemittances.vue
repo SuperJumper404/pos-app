@@ -5,7 +5,7 @@
     <v-select :value="courierId" :items="holders" item-text="username" item-value="id" label="Personne qui remet les espèces" class="holder-select" outlined dense clearable :disabled="sending || adjustSending" :loading="busy && !holders.length" no-data-text="Aucune personne disponible" @change="selectHolder" />
     <v-alert v-if="balanceError" type="error" text>
       {{ balanceError }}
-      <v-btn text class="text-none ml-2" @click="loadBalance(courierId)">Réessayer</v-btn>
+      <v-btn outlined class="se-order-action text-none ml-2" @click="loadBalance(courierId)">Réessayer</v-btn>
     </v-alert>
     <v-progress-linear v-if="balanceLoading" indeterminate aria-label="Chargement du solde d’espèces" />
     <template v-if="balance">
@@ -23,13 +23,13 @@
             <template v-else-if="remittanceDifference > 0">Excédent à la remise de {{ money(remittanceDifference) }}</template>
             <template v-else>Le montant reçu correspond au montant attendu.</template>
           </p>
-          <v-btn type="submit" color="primary" class="text-none" :loading="sending" :disabled="!remittanceValid || sending || (pending && pending.status === 'conflict' && !pending.reloaded)"><v-icon left>mdi-cash-check</v-icon>{{ locked ? 'Vérifier la remise' : pending ? 'Confirmer avec le solde actualisé' : 'Enregistrer la remise' }}</v-btn>
+          <v-btn type="submit" color="primary" depressed class="se-order-action text-none" :loading="sending" :disabled="!remittanceValid || sending || (pending && pending.status === 'conflict' && !pending.reloaded)">{{ locked ? 'Vérifier la remise' : pending ? 'Confirmer avec le solde actualisé' : 'Enregistrer la remise' }}<v-icon small right>mdi-cash-check</v-icon></v-btn>
         </v-form>
       </div>
       <v-alert v-if="pending" type="warning" text class="mt-4">{{ pending.status === 'conflict' ? 'Le solde a changé. Vérifiez le montant à remettre avant de confirmer.' : 'La remise attend une confirmation. Vérifiez son résultat avant d’enregistrer une nouvelle remise.' }}</v-alert>
       <v-alert v-if="result" type="success" text role="status" class="mt-4"><strong>Remise enregistrée #{{ result.remittanceId }}</strong><div>{{ money(result.receivedCents) }} reçus sur {{ money(result.expectedCents) }} attendus.</div><div>Écart de {{ money(result.discrepancyCents) }} · solde restant de {{ money(result.remainingDueCents) }}.</div></v-alert>
       <h3 class="cash-history-title">Historique des remises</h3>
-      <v-data-table v-bind="tableLabels" :headers="remittanceHeaders" :items="balance.remittances" item-key="remittanceId" dense :items-per-page="10" no-data-text="Aucune remise enregistrée pour cette personne.">
+      <v-data-table v-bind="tableLabels" :headers="remittanceHeaders" :items="balance.remittances" item-key="remittanceId" class="se-order-table" dense :items-per-page="10" no-data-text="Aucune remise enregistrée pour cette personne.">
         <template #[`item.expectedCents`]="{ item }">{{ money(item.expectedCents) }}</template><template #[`item.receivedCents`]="{ item }">{{ money(item.receivedCents) }}</template><template #[`item.discrepancyCents`]="{ item }">{{ money(item.discrepancyCents) }}</template>
       </v-data-table>
       <details class="cash-ledger">
@@ -41,13 +41,13 @@
           <div><dt>Excédent à rapprocher</dt><dd>{{ money(balance.surplusCents) }}</dd></div>
         </dl>
         <h3 class="mb-2">Encaissements par livraison</h3>
-        <v-data-table v-bind="tableLabels" :headers="sourceHeaders" :items="balance.collections" item-key="collectionId" dense :items-per-page="10" no-data-text="Aucun encaissement en espèces.">
+        <v-data-table v-bind="tableLabels" :headers="sourceHeaders" :items="balance.collections" item-key="collectionId" class="se-order-table" dense :items-per-page="10" no-data-text="Aucun encaissement en espèces.">
           <template #[`item.collectedCents`]="{ item }">{{ money(item.collectedCents) }}</template><template #[`item.allocatedCents`]="{ item }">{{ money(item.allocatedCents) }}</template><template #[`item.refundedCents`]="{ item }">{{ money(item.refundedCents) }}</template><template #[`item.remainingDueCents`]="{ item }">{{ money(item.remainingDueCents) }}</template>
         </v-data-table>
         <h3 class="mt-4 mb-2">Restitutions aux clients</h3>
-        <v-data-table v-bind="tableLabels" :headers="refundHeaders" :items="balance.refunds" item-key="refundId" dense :items-per-page="10" no-data-text="Aucune restitution confirmée."><template #[`item.amountCents`]="{ item }">{{ money(item.amountCents) }}</template><template #[`item.dueReductionCents`]="{ item }">{{ money(item.dueReductionCents) }}</template></v-data-table>
+        <v-data-table v-bind="tableLabels" :headers="refundHeaders" :items="balance.refunds" item-key="refundId" class="se-order-table" dense :items-per-page="10" no-data-text="Aucune restitution confirmée."><template #[`item.amountCents`]="{ item }">{{ money(item.amountCents) }}</template><template #[`item.dueReductionCents`]="{ item }">{{ money(item.dueReductionCents) }}</template></v-data-table>
         <h3 class="mt-4 mb-2">Corrections de solde</h3>
-        <v-data-table v-bind="tableLabels" :headers="adjustmentHeaders" :items="balance.adjustments" item-key="adjustmentId" dense :items-per-page="10" no-data-text="Aucune correction enregistrée."><template #[`item.deltaDueCents`]="{ item }">{{ money(item.deltaDueCents) }}</template></v-data-table>
+        <v-data-table v-bind="tableLabels" :headers="adjustmentHeaders" :items="balance.adjustments" item-key="adjustmentId" class="se-order-table" dense :items-per-page="10" no-data-text="Aucune correction enregistrée."><template #[`item.deltaDueCents`]="{ item }">{{ money(item.deltaDueCents) }}</template></v-data-table>
       </details>
       <details v-if="admin" class="cash-ledger">
         <summary>Corriger le solde d’espèces</summary>
@@ -57,7 +57,7 @@
           <v-text-field v-model="delta" label="Montant à ajouter ou retirer" suffix="€" inputmode="decimal" outlined dense :disabled="adjustLocked" />
           <v-textarea v-model="reason" label="Motif de la correction" rows="2" outlined maxlength="2000" :disabled="adjustLocked" />
           <v-alert v-if="adjustPending" type="warning" text>Une correction attend une confirmation. Vérifiez le solde avant de poursuivre.</v-alert>
-          <v-btn color="primary" class="text-none" :disabled="!adjustValid || adjustSending || (adjustPending && adjustPending.status === 'conflict' && !adjustPending.reloaded)" :loading="adjustSending" @click="confirmAdjustment(Boolean(adjustPending && adjustPending.status === 'conflict'))">{{ adjustLocked ? 'Vérifier la correction' : 'Confirmer la correction' }}</v-btn>
+          <v-btn color="primary" depressed class="se-order-action text-none" :disabled="!adjustValid || adjustSending || (adjustPending && adjustPending.status === 'conflict' && !adjustPending.reloaded)" :loading="adjustSending" @click="confirmAdjustment(Boolean(adjustPending && adjustPending.status === 'conflict'))">{{ adjustLocked ? 'Vérifier la correction' : 'Confirmer la correction' }}</v-btn>
         </div>
       </details>
     </template>

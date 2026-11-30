@@ -16,12 +16,12 @@
           <div v-else-if="form.origin.provider === 'google_places'">Le point de départ est enregistré. L’adresse est indisponible pour le moment.</div>
           <div v-else>Un point de départ est enregistré. Recherchez l’adresse pour la vérifier ou modifier le point.</div>
         </div>
-        <v-btn text color="primary" class="text-none" :disabled="saving" @click="toggleOrigin">{{ editingOrigin ? 'Annuler la modification' : form.origin ? 'Modifier l’adresse' : 'Ajouter une adresse' }}</v-btn>
+        <v-btn outlined color="primary" class="se-order-action text-none" :disabled="saving" @click="toggleOrigin">{{ editingOrigin ? 'Annuler la modification' : form.origin ? 'Modifier l’adresse' : 'Ajouter une adresse' }}</v-btn>
       </div>
       <div v-if="editingOrigin" class="origin-input mt-4">
         <DeliveryAddressInput :resolver="resolveOrigin" :suggester="suggestAddresses" :disabled="saving" :context-key="operator.identity" :show-instructions="false" @resolved="onResolved" />
         <v-alert v-if="originSaveFailed" type="error" text role="alert">Impossible d’enregistrer l’adresse. Vérifiez la sélection et réessayez.</v-alert>
-        <v-btn color="primary" type="button" class="text-none mt-2" :loading="savingOrigin" :disabled="!canSaveOrigin || saving" @click="saveOrigin">Enregistrer cette adresse</v-btn>
+        <v-btn color="primary" depressed type="button" class="se-order-action text-none mt-2" :loading="savingOrigin" :disabled="!canSaveOrigin || saving" @click="saveOrigin">Enregistrer cette adresse <v-icon small right>mdi-content-save-outline</v-icon></v-btn>
       </div>
       <v-alert v-if="originSaved" type="success" text role="status" class="mt-3 mb-0">Adresse de départ enregistrée.</v-alert>
     </section>
@@ -38,9 +38,9 @@
           <span class="fee-band-start">{{ index && form.bands[index - 1].upToMeters ? 'Au-delà de ' + kilometers(form.bands[index - 1].upToMeters) + ' km' : index ? 'Palier suivant' : 'Depuis le départ' }}</span>
           <v-text-field :value="kilometers(band.upToMeters)" inputmode="decimal" label="Jusqu’à" suffix="km" outlined dense hide-details :disabled="saving" @change="setBandDistance(index, $event)" />
           <v-text-field :value="euros(band.feeCents)" inputmode="decimal" label="Frais TTC" suffix="€" outlined dense hide-details :disabled="saving" @change="band.feeCents = cents($event)" />
-          <v-btn icon :disabled="saving" title="Supprimer ce palier" :aria-label="'Supprimer le palier ' + (index + 1)" @click="removeBand(index)"><v-icon>mdi-delete-outline</v-icon></v-btn>
+          <v-btn icon color="error" :disabled="saving" title="Supprimer ce palier" :aria-label="'Supprimer le palier ' + (index + 1)" @click="removeBand(index)"><v-icon>mdi-delete-outline</v-icon></v-btn>
         </div>
-        <v-btn text color="primary" class="text-none" :disabled="saving || form.bands.length >= 100" @click="addBand"><v-icon left>mdi-plus</v-icon>Ajouter un palier</v-btn>
+        <v-btn outlined color="primary" class="se-order-action text-none" :disabled="saving || form.bands.length >= 100" @click="addBand">Ajouter un palier <v-icon small right>mdi-plus</v-icon></v-btn>
         <p v-if="form.maxDistanceMeters" class="settings-help mt-2">Distance maximale de livraison <strong>{{ kilometers(form.maxDistanceMeters) }} km</strong>.</p>
         <v-select v-model="form.fiscalPolicy.vatRate" :items="vatRates" label="TVA sur les frais de livraison" clearable outlined dense hide-details class="settings-field mt-4" :disabled="saving" />
       </section>
@@ -52,7 +52,7 @@
       </section>
       <v-alert v-if="validationError" type="warning" text>{{ validationError }}</v-alert>
       <v-alert v-if="saved" type="success" text role="status">Autres réglages enregistrés.</v-alert>
-      <v-btn color="primary" type="submit" class="text-none" :loading="savingSettings" :disabled="saving"><v-icon left>mdi-content-save-outline</v-icon>Enregistrer les autres réglages</v-btn>
+      <v-btn color="primary" depressed type="submit" class="se-order-action text-none" :loading="savingSettings" :disabled="saving">Enregistrer les autres réglages <v-icon small right>mdi-content-save-outline</v-icon></v-btn>
     </v-form>
   </section>
 </template>

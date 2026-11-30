@@ -15,7 +15,7 @@ assert.match(
 )
 assert.match(
   ordersSource,
-  /class="orders-toolbar"[\s\S]*?class="orders-toolbar__actions"/,
+  /class="orders-toolbar se-order-toolbar"[\s\S]*?class="orders-toolbar__actions"/,
   'orders page must expose a structured toolbar'
 )
 assert.match(
@@ -30,7 +30,7 @@ assert.match(
 )
 assert.match(
   ordersSource,
-  /class="orders-table"[\s\S]*?class="orders-actions"/,
+  /class="orders-table se-order-table se-order-table--comfortable"[\s\S]*?class="orders-actions"/,
   'orders data table must use premium table and grouped row actions'
 )
 assert.match(
@@ -40,8 +40,8 @@ assert.match(
 )
 assert.match(
   ordersSource,
-  /:color="paymentStatusColor\(item\)"[\s\S]*?class="orders-data-chip"/,
-  'order payment chips must keep the original chip class'
+  /<OrderPaymentStatus :order="item"\s*\/>/,
+  'order payments must use the same chip as delivery payments'
 )
 assert.match(
   ordersSource,
@@ -90,12 +90,12 @@ assert.doesNotMatch(
 )
 assert.match(
   ordersSource,
-  /class="orders-table"[\s\S]*?class="orders-lanes"[\s\S]*?v-for="lane in orderLanes"[\s\S]*?'orders-lane-card'/,
+  /class="orders-table se-order-table se-order-table--comfortable"[\s\S]*?class="orders-lanes"[\s\S]*?v-for="lane in orderLanes"[\s\S]*?'orders-lane-card'/,
   'orders workflow mode must expose status lanes below the table'
 )
 assert.match(
   ordersSource,
-  /orderLanes\(\)[\s\S]*?label: 'En attente'[\s\S]*?label: 'En preparation'[\s\S]*?label: 'Terminees \/ Annulees'[\s\S]*?laneOrders\(lane\)[\s\S]*?waiting: \(order\) => order\.status === 1[\s\S]*?preparing: \(order\) => order\.status === 2[\s\S]*?closed: \(order\) => \[3, 4\]\.includes\(order\.status\)/,
+  /orderLanes\(\)[\s\S]*?label: 'En attente'[\s\S]*?label: 'En préparation'[\s\S]*?label: 'Terminees \/ Annulees'[\s\S]*?laneOrders\(lane\)[\s\S]*?waiting: \(order\) => order\.status === 1[\s\S]*?preparing: \(order\) => order\.status === 2[\s\S]*?closed: \(order\) => \[3, 4\]\.includes\(order\.status\)/,
   'orders workflow mode must compute lane groups by status'
 )
 assert.doesNotMatch(

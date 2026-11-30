@@ -1,31 +1,39 @@
 <template>
   <section class="dispatch" aria-label="Suivi des livraisons">
     <div v-if="pendingAttempts.length" class="pending-attempts mb-4" aria-label="Actions à vérifier">
-      <v-btn v-for="attempt in pendingAttempts" :key="attempt.slot" text :disabled="attempt.pending.status === 'sending'" @click="resumeAttempt(attempt)"><v-icon left>mdi-refresh-alert</v-icon>Reprendre {{ actionLabel(attempt.operation).toLowerCase() }} #{{ attempt.deliveryId }}</v-btn>
+      <v-btn v-for="attempt in pendingAttempts" :key="attempt.slot" outlined color="primary" class="se-order-action text-none" :disabled="attempt.pending.status === 'sending'" @click="resumeAttempt(attempt)"><v-icon left>mdi-refresh-alert</v-icon>Reprendre {{ actionLabel(attempt.operation).toLowerCase() }} #{{ attempt.deliveryId }}</v-btn>
     </div>
-    <div class="dispatch-toolbar">
-      <v-text-field v-model="search" class="dispatch-search se-search-field" prepend-inner-icon="mdi-magnify" placeholder="Rechercher une commande"
-                    aria-label="Rechercher une commande" outlined dense hide-details clearable />
+    <div class="dispatch-toolbar se-order-toolbar">
       <div class="dispatch-filters" role="group" aria-label="Filtrer les livraisons par état">
-        <v-btn v-for="item in filters" :key="item.value" type="button" text class="text-none" :class="{ 'filter-selected': filter === item.value }" :aria-pressed="String(filter === item.value)" @click="filter = item.value">
+        <v-btn v-for="item in filters" :key="item.value" type="button" text class="se-order-action text-none" :class="{ 'filter-selected': filter === item.value }" :aria-pressed="String(filter === item.value)" @click="filter = item.value">
           {{ item.text }} <span v-if="item.value !== 'closed'" class="filter-count">{{ missionGroups[item.value].length }}</span>
         </v-btn>
       </div>
+      <v-text-field v-model="search" class="dispatch-search se-search-field" prepend-inner-icon="mdi-magnify" placeholder="Rechercher une commande"
+                    aria-label="Rechercher une commande" outlined dense hide-details clearable />
     </div>
-    <p v-if="filter === 'closed'" class="section-help mt-3">{{ historyLabel }}</p>
-    <v-data-table :headers="headers" :items="filteredMissions" :loading="busy" :items-per-page="20" :mobile-breakpoint="800" :header-props="{ sortByText: 'Trier par' }" :footer-props="{ itemsPerPageText: 'Livraisons par page', itemsPerPageAllText: 'Toutes', pageText: '{0}–{1} sur {2}' }" item-key="id" class="dispatch-table mt-4" :no-data-text="emptyMessage" loading-text="Chargement des livraisons…">
+    <p v-if="filter === 'closed'" class="section-help">{{ historyLabel }}</p>
+    <v-data-table :headers="headers" :items="filteredMissions" :loading="busy" :items-per-page="20" :mobile-breakpoint="800" :header-props="{ sortByText: 'Trier par' }" :footer-props="{ itemsPerPageText: 'Livraisons par page', itemsPerPageAllText: 'Toutes', pageText: '{0}–{1} sur {2}' }" item-key="id" class="dispatch-table se-order-table se-order-table--comfortable" :no-data-text="emptyMessage" loading-text="Chargement des livraisons…">
       <template #[`item.orderReference`]="{ item }">
-        <strong>{{ item.orderReference }}</strong>
+        <strong class="dispatch-reference">{{ item.orderReference }}</strong>
         <div v-if="item.addressSnapshot && addressLabel(item.addressSnapshot)" class="destination">{{ addressLabel(item.addressSnapshot) }}</div>
       </template>
       <template #[`item.preparationStatus`]="{ item }">{{ preparationLabel(item.preparationStatus) }}</template>
-      <template #[`item.paymentStatus`]="{ item }"><span>{{ paymentLabel(item.paymentStatus) }}</span><div v-if="item.remainingDueCents" class="payment-due">{{ money(item.remainingDueCents) }} à encaisser</div></template>
+      <template #[`item.paymentStatus`]="{ item }">
+        <OrderPaymentStatus :delivery="item" />
+        <div v-if="item.remainingDueCents" class="payment-due">{{ money(item.remainingDueCents) }} à encaisser</div>
+      </template>
       <template #[`item.deliveryStatus`]="{ item }"><DeliveryStatus :value="item.deliveryStatus" /></template>
       <template #[`item.courierId`]="{ item }">{{ courierName(item.courierId) }}</template>
       <template #[`item.actions`]="{ item }">
         <div class="row-actions">
-          <v-btn v-if="primaryAction(item)" text color="primary" class="text-none" @click="openAction(item, primaryAction(item))">{{ primaryAction(item) === 'assign' ? 'Attribuer' : 'Résoudre' }}</v-btn>
-          <v-btn text class="text-none" :aria-label="'Voir le détail de ' + item.orderReference" @click="openDetails(item)"><v-icon left small>mdi-clipboard-list-outline</v-icon>Voir le détail</v-btn>
+          <v-btn v-if="primaryAction(item)" outlined small color="primary" class="se-order-action text-none" @click="openAction(item, primaryAction(item))">
+            {{ primaryAction(item) === 'assign' ? 'Attribuer' : 'Résoudre' }}
+            <v-icon small right>{{ primaryAction(item) === 'assign' ? 'mdi-account-plus-outline' : 'mdi-alert-circle-outline' }}</v-icon>
+          </v-btn>
+          <v-btn outlined small class="se-order-action se-order-action--details text-none" :aria-label="'Voir le détail de ' + item.orderReference" @click="openDetails(item)">
+            Détails <v-icon small right>mdi-information-outline</v-icon>
+          </v-btn>
           <v-menu v-if="secondaryActions(item).length" offset-y>
             <template #activator="{ on, attrs }"><v-btn icon title="Autres actions" :aria-label="'Actions pour ' + item.orderReference" v-bind="attrs" v-on="on"><v-icon>mdi-dots-vertical</v-icon></v-btn></template>
             <v-list dense><v-list-item v-for="action in secondaryActions(item)" :key="action" @click="action === 'refund' ? openRefund(item) : openAction(item, action)"><v-list-item-title>{{ actionLabel(action) }}</v-list-item-title></v-list-item></v-list>
@@ -36,7 +44,7 @@
     <DeliveryDetailsDialog :value="detailsOpen" :delivery="detailsDelivery" :loading="detailsLoading" :error="detailsError"
                            :courier-name="courierName(detailsDelivery && detailsDelivery.courierId)" :order-link="detailsOrderLink" @input="!$event && closeDetails()" />
     <v-dialog :value="actionOpen" max-width="560" persistent>
-      <v-card><v-card-title class="se-modal-title">{{ actionLabel(operation) }}</v-card-title><v-card-text>
+      <v-card class="se-modal"><v-card-title class="se-modal-title">{{ actionLabel(operation) }}</v-card-title><v-card-text>
         <v-alert v-if="operator.error" type="error" text role="alert">{{ operator.error }}</v-alert>
         <p v-if="selected">{{ currentDelivery.orderReference }} · {{ statusLabel(currentDelivery.deliveryStatus) }}</p>
         <v-alert v-if="operation === 'assign' && !availableCouriers.length && !pending" type="info" text>Aucun livreur disponible. Le livreur doit se rendre disponible dans son espace avant de recevoir une commande.</v-alert>
@@ -46,10 +54,10 @@
         <v-textarea v-if="operation !== 'assign'" v-model="reason" label="Motif" outlined rows="3" maxlength="2000" :disabled="locked" />
         <v-checkbox v-if="operation === 'resolveIssue' && currentDelivery.courierId != null && ['return', 'retry'].includes(resolutionAction)" v-model="physicalTransferConfirmed" label="Transfert physique ou retour au restaurant confirme" :disabled="locked" />
         <v-alert v-if="operation === 'correctTerminal'" type="warning" text>Reouverture en probleme avec le contexte conserve dans le journal. Paiement, stock et especes restent a traiter separement.</v-alert>
-      </v-card-text><v-card-actions class="flex-wrap"><v-spacer /><v-btn text :disabled="locked" @click="actionOpen = false">Fermer</v-btn><v-btn color="primary" :loading="sending" :disabled="!actionValid || sending || (pending && pending.status === 'conflict' && !pending.reloaded)" @click="confirmAction(Boolean(pending && pending.status === 'conflict'))">{{ pending && pending.status === 'unresolved' ? 'Reprendre la tentative' : pending && pending.status === 'conflict' ? 'Confirmer le nouvel etat' : 'Confirmer' }}</v-btn></v-card-actions></v-card>
+      </v-card-text><v-card-actions class="se-modal-actions"><v-spacer /><v-btn outlined class="se-modal-action se-modal-action--secondary text-none" :disabled="locked" @click="actionOpen = false">Fermer</v-btn><v-btn color="primary" depressed class="se-modal-action text-none" :loading="sending" :disabled="!actionValid || sending || (pending && pending.status === 'conflict' && !pending.reloaded)" @click="confirmAction(Boolean(pending && pending.status === 'conflict'))">{{ pending && pending.status === 'unresolved' ? 'Reprendre la tentative' : pending && pending.status === 'conflict' ? 'Confirmer le nouvel état' : 'Confirmer' }}</v-btn></v-card-actions></v-card>
     </v-dialog>
     <v-dialog :value="refundOpen" max-width="600" persistent>
-      <v-card><v-card-title class="se-modal-title">Remboursement manuel complet</v-card-title><v-card-text>
+      <v-card class="se-modal"><v-card-title class="se-modal-title">Remboursement manuel complet</v-card-title><v-card-text>
         <v-alert v-if="operator.error" type="error" text role="alert">{{ operator.error }}</v-alert>
         <v-progress-linear v-if="refundLoading" indeterminate />
         <v-alert v-if="refundReadFailed && !refundLoading" type="warning" text>Lecture de l'eligibilite indisponible. Aucune nouvelle restitution ne peut etre confirmee.</v-alert>
@@ -73,7 +81,7 @@
           <p v-if="refundResult.originalHolderBalance" role="status">Solde restant du detenteur initial {{ courierName(refundResult.originalCourierId) }} : <strong>{{ money(refundResult.originalHolderBalance.remainingDueCents) }}</strong></p>
           <v-alert v-else type="warning" text>Solde du detenteur initial indisponible. Verifiez son solde avant toute autre operation.</v-alert>
         </template>
-      </v-card-text><v-card-actions class="flex-wrap"><v-spacer /><v-btn text :disabled="refundLocked" @click="refundOpen = false">Fermer</v-btn><v-btn v-if="!refundResult" color="primary" :loading="refundSending" :disabled="!refundValid || refundSending || (refundPending && refundPending.status === 'conflict' && !refundPending.reloaded)" @click="confirmRefund(Boolean(refundPending && refundPending.status === 'conflict'))">{{ refundLocked ? 'Reprendre la tentative' : refundPending ? 'Confirmer a nouveau' : 'Confirmer la restitution' }}</v-btn></v-card-actions></v-card>
+      </v-card-text><v-card-actions class="se-modal-actions"><v-spacer /><v-btn outlined class="se-modal-action se-modal-action--secondary text-none" :disabled="refundLocked" @click="refundOpen = false">Fermer</v-btn><v-btn v-if="!refundResult" color="primary" depressed class="se-modal-action text-none" :loading="refundSending" :disabled="!refundValid || refundSending || (refundPending && refundPending.status === 'conflict' && !refundPending.reloaded)" @click="confirmRefund(Boolean(refundPending && refundPending.status === 'conflict'))">{{ refundLocked ? 'Reprendre la tentative' : refundPending ? 'Confirmer à nouveau' : 'Confirmer la restitution' }}</v-btn></v-card-actions></v-card>
     </v-dialog>
   </section>
 </template>
@@ -82,11 +90,12 @@
 import { operatorIdentity } from '@/store/delivery'
 import DeliveryDetailsDialog from '@/components/delivery/DeliveryDetailsDialog.vue'
 import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
+import OrderPaymentStatus from '@/components/orders/OrderPaymentStatus.vue'
 const { v4: refundReadKey } = require('uuid')
 const { canAccessModule, isDeliveryAdmin } = require('@/helpers/staffRoles')
-const { deliveryAddressLabel, deliveryPreparation, deliveryPayment, deliveryStatus } = require('@/helpers/deliveryPresentation')
+const { deliveryAddressLabel, deliveryPreparation, deliveryStatus } = require('@/helpers/deliveryPresentation')
 export default {
-  components: { DeliveryDetailsDialog, DeliveryStatus },
+  components: { DeliveryDetailsDialog, DeliveryStatus, OrderPaymentStatus },
   data: () => ({ filter: 'operational', search: '', selected: null, operation: '', actionOpen: false, detailsOpen: false,
     detailsDelivery: null, detailsRequest: null, detailsLoading: false, detailsError: '',
     courierId: null, reason: '', resolutionAction: 'resume', physicalTransferConfirmed: false,
@@ -180,7 +189,6 @@ export default {
     courierName(id) { const row = [...this.operator.couriers, ...this.operator.holders].find(row => String(row.id) === String(id)); return row ? row.username : id ? `Livreur #${id}` : 'Aucun livreur' },
     addressLabel(address) { return deliveryAddressLabel(address || undefined) },
     preparationLabel: deliveryPreparation,
-    paymentLabel: deliveryPayment,
     statusLabel(value) { return deliveryStatus(value).label },
     actionLabel(value) { return { assign: 'Choisir le livreur', reportIssue: 'Signaler un problème', resolveIssue: 'Résoudre le problème', correctTerminal: 'Corriger une livraison clôturée', refund: 'Remboursement manuel complet' }[value] || '' },
     primaryAction(item) {
@@ -255,29 +263,29 @@ export default {
 
 <style scoped>
 .section-help, .destination { color: var(--se-color-text-muted); }
-.section-help { margin: 4px 0 16px; }
-.destination { margin-top: 2px; font-size: 0.875rem; }
-.dispatch-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.section-help { margin: 12px 14px; }
+.destination { margin-top: 2px; font-size: var(--se-font-meta); }
+.dispatch-reference { color: var(--se-color-text); font-size: var(--se-font-title-sm); }
+.dispatch-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; min-height: 64px; padding: 10px 14px; }
 .dispatch-filters { display: flex; flex-wrap: wrap; gap: 4px; }
 .dispatch-filters .v-btn { padding: 0 10px; }
 .dispatch-filters .filter-selected { color: var(--se-color-primary-hover); background: var(--se-color-primary-soft); }
 .filter-count { min-width: 20px; margin-left: 6px; padding: 1px 4px; border-radius: var(--se-radius-sm); background: var(--se-color-surface-muted); font-size: var(--se-font-meta); font-variant-numeric: tabular-nums; }
-.dispatch-search { flex: 1 1 230px; max-width: 320px; }
-.dispatch-table { border: 1px solid var(--se-color-border); border-radius: 12px; }
-.dispatch-table ::v-deep thead { background: var(--se-color-surface-muted); }
-.dispatch-table ::v-deep tbody td { padding-top: 4px; padding-bottom: 4px; }
-.row-actions { display: flex; flex-wrap: wrap; align-items: center; }
-.row-actions .v-btn:not(.v-btn--icon) { padding: 0 8px; }
-.payment-due { margin-top: 2px; font-size: 0.875rem; color: var(--se-color-warning-ink); }
-.pending-attempts { display: flex; flex-wrap: wrap; gap: 8px; }
+.dispatch-search { flex: 1 1 230px; max-width: 360px; }
+.dispatch-table { border-radius: 0 0 var(--se-radius-md) var(--se-radius-md); }
+.row-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.row-actions .v-btn.se-order-action { min-height: 32px; }
+.payment-due { margin-top: 3px; font-size: var(--se-font-meta); color: var(--se-color-warning-ink); }
+.pending-attempts { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 14px 0; }
 .pending-attempts .v-btn { max-width: 100%; height: auto; min-height: 44px; }
 .pending-attempts ::v-deep .v-btn__content { white-space: normal; overflow-wrap: anywhere; }
 ::v-deep .v-data-table__wrapper { overflow-x: auto; }
 ::v-deep td { overflow-wrap: anywhere; }
 @media (max-width: 799px) {
   .dispatch-search { max-width: none; }
-  .dispatch-table ::v-deep .v-data-table__mobile-row { padding: 6px 12px; gap: 8px; }
+  .dispatch-table ::v-deep .v-data-table__mobile-row { padding: 6px 12px; gap: 8px; height: auto; min-height: 44px; }
   .dispatch-table ::v-deep .v-data-table__mobile-row__header { flex-shrink: 0; max-width: 50%; }
   .row-actions { justify-content: flex-end; }
+  .row-actions .v-btn.se-order-action { min-height: 44px; }
 }
 </style>

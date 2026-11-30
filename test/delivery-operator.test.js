@@ -104,6 +104,7 @@ function compiledComponent(file) {
   for (const name of ['DeliveryDetailsDialog', 'DeliveryStatus']) {
     if (source.includes(`<${name}`)) components[name] = compiledComponent(`components/delivery/${name}.vue`)
   }
+  if (source.includes('<OrderPaymentStatus')) components.OrderPaymentStatus = compiledComponent('components/orders/OrderPaymentStatus.vue')
   return { ...options, components: { ...options.components, ...components },
     render: vm.compileFunction(compiled.render, []), staticRenderFns: compiled.staticRenderFns.map(code => vm.compileFunction(code, [])) }
 }
