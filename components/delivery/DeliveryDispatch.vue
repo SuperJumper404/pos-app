@@ -15,10 +15,18 @@
     <p v-if="filter === 'closed'" class="section-help">{{ historyLabel }}</p>
     <v-data-table :headers="headers" :items="filteredMissions" :loading="busy" :items-per-page="20" :mobile-breakpoint="800" :header-props="{ sortByText: 'Trier par' }" :footer-props="{ itemsPerPageText: 'Livraisons par page', itemsPerPageAllText: 'Toutes', pageText: '{0}–{1} sur {2}' }" item-key="id" class="dispatch-table se-order-table se-order-table--comfortable" :no-data-text="emptyMessage" loading-text="Chargement des livraisons…">
       <template #[`item.orderReference`]="{ item }">
-        <strong class="dispatch-reference">{{ item.orderReference }}</strong>
-        <div v-if="item.addressSnapshot && addressLabel(item.addressSnapshot)" class="destination">{{ addressLabel(item.addressSnapshot) }}</div>
+        <strong class="dispatch-reference">{{ referenceLabel(item.orderReference) }}</strong>
+        <div v-if="addressLabel(item.addressSnapshot)" class="destination">
+          {{ addressLabel(item.addressSnapshot) }}
+          <span v-if="item.distanceMeters != null" class="destination-distance" title="Distance à vol d’oiseau depuis le restaurant">
+            · {{ distanceLabel(item.distanceMeters) }}
+          </span>
+        </div>
       </template>
       <template #[`item.preparationStatus`]="{ item }">{{ preparationLabel(item.preparationStatus) }}</template>
+      <template #[`item.financials.grand_total`]="{ item }">
+        <div class="dispatch-total">{{ totalLabel(item.financials) }}</div>
+      </template>
       <template #[`item.paymentStatus`]="{ item }">
         <OrderPaymentStatus :delivery="item" />
         <div v-if="item.remainingDueCents" class="payment-due">{{ money(item.remainingDueCents) }} à encaisser</div>
@@ -91,11 +99,13 @@ import { operatorIdentity } from '@/store/delivery'
 import DeliveryDetailsDialog from '@/components/delivery/DeliveryDetailsDialog.vue'
 import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import OrderPaymentStatus from '@/components/orders/OrderPaymentStatus.vue'
+import price from '@/helpers/price'
 const { v4: refundReadKey } = require('uuid')
 const { canAccessModule, isDeliveryAdmin } = require('@/helpers/staffRoles')
 const { deliveryAddressLabel, deliveryPreparation, deliveryStatus } = require('@/helpers/deliveryPresentation')
 export default {
   components: { DeliveryDetailsDialog, DeliveryStatus, OrderPaymentStatus },
+  mixins: [price],
   data: () => ({ filter: 'operational', search: '', selected: null, operation: '', actionOpen: false, detailsOpen: false,
     detailsDelivery: null, detailsRequest: null, detailsLoading: false, detailsError: '',
     courierId: null, reason: '', resolutionAction: 'resume', physicalTransferConfirmed: false,
@@ -104,7 +114,8 @@ export default {
     filters: [{ text: 'En activité', value: 'operational' }, { text: 'À attribuer', value: 'unassigned' },
       { text: 'En cours', value: 'ongoing' }, { text: 'À résoudre', value: 'issue' }, { text: 'Historique', value: 'closed' }],
     headers: [{ text: 'Commande / destination', value: 'orderReference' }, { text: 'État de la livraison', value: 'deliveryStatus' },
-      { text: 'Livreur', value: 'courierId' }, { text: 'Préparation', value: 'preparationStatus' }, { text: 'Paiement', value: 'paymentStatus' },
+      { text: 'Livreur', value: 'courierId' }, { text: 'Préparation', value: 'preparationStatus' },
+      { text: 'Total', value: 'financials.grand_total' }, { text: 'Paiement', value: 'paymentStatus' },
       { text: 'Actions', value: 'actions', sortable: false }],
     resolutionOptions: [{ text: 'Reprendre', value: 'resume' }, { text: 'Nouvelle tentative', value: 'retry' }, { text: 'Retour restaurant', value: 'return' },
       { text: 'Clore en echec', value: 'fail' }, { text: 'Annuler la livraison', value: 'cancel' }, { text: 'Livree avec impaye', value: 'confirm_unpaid_delivery' }] }),
@@ -144,7 +155,7 @@ export default {
     filteredMissions() {
       const query = (this.search || '').trim().toLocaleLowerCase()
       return this.missionGroups[this.filter].filter(row =>
-        `${row.orderReference} ${this.courierName(row.courierId)} ${this.addressLabel(row.addressSnapshot)}`.toLocaleLowerCase().includes(query))
+        `${this.referenceLabel(row.orderReference)} ${this.courierName(row.courierId)} ${this.addressLabel(row.addressSnapshot)}`.toLocaleLowerCase().includes(query))
     },
     emptyMessage() {
       if (this.search && this.search.trim()) return 'Aucune commande trouvée pour cette recherche dans la vue sélectionnée.'
@@ -188,6 +199,17 @@ export default {
     money(cents) { return ((cents || 0) / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }) },
     courierName(id) { const row = [...this.operator.couriers, ...this.operator.holders].find(row => String(row.id) === String(id)); return row ? row.username : id ? `Livreur #${id}` : 'Aucun livreur' },
     addressLabel(address) { return deliveryAddressLabel(address || undefined) },
+    referenceLabel(reference) {
+      const number = String(reference ?? '').trim()
+      return number && (number.startsWith('#') ? number : `#${number}`)
+    },
+    distanceLabel(meters) {
+      return new Intl.NumberFormat('fr-FR', { style: 'unit', unit: 'kilometer', maximumFractionDigits: 2 }).format(meters / 1000)
+    },
+    totalLabel(financials) {
+      const total = financials?.grand_total
+      return total == null ? '—' : this.formatCurrency(total)
+    },
     preparationLabel: deliveryPreparation,
     statusLabel(value) { return deliveryStatus(value).label },
     actionLabel(value) { return { assign: 'Choisir le livreur', reportIssue: 'Signaler un problème', resolveIssue: 'Résoudre le problème', correctTerminal: 'Corriger une livraison clôturée', refund: 'Remboursement manuel complet' }[value] || '' },
@@ -265,7 +287,9 @@ export default {
 .section-help, .destination { color: var(--se-color-text-muted); }
 .section-help { margin: 12px 14px; }
 .destination { margin-top: 2px; font-size: var(--se-font-meta); }
+.destination-distance { display: inline-block; white-space: nowrap; }
 .dispatch-reference { color: var(--se-color-text); font-size: var(--se-font-title-sm); }
+.dispatch-total { color: var(--se-color-text); font-weight: var(--se-weight-semibold); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dispatch-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; min-height: 64px; padding: 10px 14px; }
 .dispatch-filters { display: flex; flex-wrap: wrap; gap: 4px; }
 .dispatch-filters .v-btn { padding: 0 10px; }

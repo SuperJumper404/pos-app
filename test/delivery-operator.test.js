@@ -149,6 +149,22 @@ function deferred() {
   return { promise, resolve: complete }
 }
 
+test('delivery list shows the searchable order reference, full paid total and address distance', async () => {
+  const row = { ...mission(), addressSnapshot: { street: '10 rue Test' }, distanceMeters: 2350 }
+  const f = fixture(cashier, call => call.path === '/deliveries' ? { data: [row] } : null)
+  await f.dispatch('operatorLoad', { resource: 'missions' })
+  const component = mountedComponent(f, 'DeliveryDispatch')
+  assert.ok(component.headers.some(header => header.text === 'Total'))
+  assert.match(component.$el.textContent, /#TEST-1/)
+  assert.match(component.$el.textContent, /12,50\s€/)
+  assert.match(component.$el.textContent, /10 rue Test\s+· 2,35\s*km/)
+  component.search = '#TEST-1'
+  assert.equal(component.filteredMissions.length, 1)
+  component.search = 'TEST-1'
+  assert.equal(component.filteredMissions.length, 1)
+  component.$destroy()
+})
+
 test('final fixes register refund never queries fictitious courier balance and renders origin truthfully', async () => {
   const f = fixture(cashier, call => call.path.endsWith('/refund-eligibility')
     ? { data: { eligible: true, paymentOrigin: 'register', method: 'cash', amountCents: 2400, returnSources: ['register'] } }
