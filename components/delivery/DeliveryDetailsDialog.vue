@@ -28,9 +28,13 @@
                 <img v-if="street && address && address.provider === 'google_places'" src="/google-maps-attribution.png" alt="Google Maps" height="18">
               </address>
               <div v-if="contact && (contact.name || contact.phone)" class="delivery-details__contact">
-                <span v-if="contact.name" class="delivery-details__contact-name">{{ contact.name }}</span>
-                <a v-if="phoneUrl" :href="phoneUrl"><v-icon small aria-hidden="true">mdi-phone-outline</v-icon>{{ contact.phone }}</a>
-                <span v-else-if="contact.phone"><v-icon small aria-hidden="true">mdi-phone-outline</v-icon>{{ contact.phone }}</span>
+                <strong v-if="contact.name" class="delivery-details__contact-name">{{ contact.name }}</strong>
+                <a v-if="phoneUrl" class="delivery-details__phone" :href="phoneUrl" :aria-label="'Appeler le ' + contact.phone">
+                  <v-icon aria-hidden="true">mdi-phone</v-icon><span>{{ contact.phone }}</span>
+                </a>
+                <span v-else-if="contact.phone" class="delivery-details__phone">
+                  <v-icon aria-hidden="true">mdi-phone-outline</v-icon><span>{{ contact.phone }}</span>
+                </span>
               </div>
               <dl v-if="accessFields.length" class="delivery-details__access">
                 <div v-for="field in accessFields" :key="field.key"><dt>{{ field.label }}</dt><dd>{{ address[field.key] }}</dd></div>
@@ -167,25 +171,46 @@ export default {
   overflow-wrap: anywhere;
 }
 .delivery-details__contact {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--se-space-3);
-  margin-top: var(--se-space-2);
-  color: var(--se-color-text-body);
+  display: grid;
+  justify-items: start;
+  gap: var(--se-space-2);
+  margin: var(--se-space-3) 0;
+  color: var(--se-color-text);
 }
-.delivery-details__contact-name { overflow-wrap: anywhere; }
-.delivery-details__contact a, .delivery-details__contact span:not(.delivery-details__contact-name) {
+.delivery-details__contact-name {
+  font-size: var(--se-font-title-sm);
+  font-weight: var(--se-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.delivery-details__phone {
   display: inline-flex;
   align-items: center;
-  gap: var(--se-space-2);
+  gap: var(--se-space-3);
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--se-font-title);
+  font-weight: var(--se-weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--se-line-tight);
+  overflow-wrap: anywhere;
 }
-.delivery-details__contact a {
+a.delivery-details__phone {
   min-height: var(--se-touch-target);
+  padding: var(--se-space-2) var(--se-space-3);
+  border-radius: var(--se-radius-md);
+  background: var(--se-color-primary-soft);
   color: var(--se-color-primary-hover);
-  text-underline-offset: 2px;
+  text-decoration: none;
 }
-.delivery-details__contact .v-icon { color: currentColor; }
+a.delivery-details__phone:hover { text-decoration: underline; }
+a.delivery-details__phone:focus-visible {
+  outline: 2px solid var(--se-color-primary-hover);
+  outline-offset: 2px;
+}
+.delivery-details__phone .v-icon {
+  flex: 0 0 auto;
+  color: currentColor;
+}
 .delivery-details__access {
   display: flex;
   flex-wrap: wrap;
