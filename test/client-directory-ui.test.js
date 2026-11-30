@@ -57,7 +57,29 @@ test('the shared directory renders accounts, historical clients, purchases and o
   assert.match(html, /40/)
   assert.match(html, /Sans carte/)
   assert.match(html, /Rechercher/)
+  assert.match(html, /Créer un client/)
   app.$destroy()
+})
+test('manual client creation sends one canonical phone and the selected address proof', async () => {
+  const { store, vuetify } = fixture()
+  const requests = []
+  store.dispatch = async (action, data) => { requests.push({ action, data }); return { id: '42', created: false } }
+  const Dialog = load('components/clients/ClientCreateDialog.vue').default
+  const dialog = new Vue({ ...Dialog, store, vuetify, propsData: { value: true } })
+  let selected
+  dialog.$on('saved', result => { selected = result.id })
+  dialog.name = ' Test '
+  dialog.phone = '06 12 34 56 78'
+  dialog.toggleAddress()
+  await dialog.save()
+  assert.equal(requests.length, 0)
+  dialog.resolution = { addressResolutionToken: 'verified-address', addressSnapshot: { complement: 'Porte B' } }
+  await dialog.save()
+  assert.deepEqual(JSON.parse(JSON.stringify(requests)), [{ action: 'clients/create', data: {
+    name: 'Test', phone: '+33612345678', addressResolutionToken: 'verified-address', complement: 'Porte B', instructions: '',
+  } }])
+  assert.equal(selected, '42')
+  dialog.$destroy()
 })
 test('non-administrators do not receive program or reconciliation controls', async () => {
   const { store, vuetify } = fixture(false)

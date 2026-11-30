@@ -483,7 +483,11 @@ test('web checkout verifies the entered number before it adopts the customer pro
       }
       if (path === '/customer-auth/verify') return personal
       if (path === '/customer/profile') return { id: personal.customerId, shopId: 7, name: 'Client retrouvé', contactPhone: null }
-      if (path === '/customer/addresses') return [{ id: '92', label: 'Domicile' }]
+      if (path === '/customer/addresses') return [
+        { id: '92', label: 'Domicile', lastUsedAt: '2026-11-30T12:00:00Z', addressSnapshot: postal },
+        { id: '93', label: 'Bureau', isDefault: true, addressSnapshot: { ...postal, street: '8 rue Test' } },
+      ]
+      if (path === '/customer/address-resolutions') return proof('saved')
       throw new Error(`Unexpected request: ${path}`)
     },
   }
@@ -507,6 +511,7 @@ test('web checkout verifies the entered number before it adopts the customer pro
     page.fulfillmentType = 'delivery'
     await drainVue()
     assert.equal(child('DeliveryCheckout').addresses[0].id, '92')
+    assert.equal(child('DeliveryCheckout').selectedAddressId, '92')
     page.formuser.phone = '0612345678'
     await drainVue()
     assert.equal(page.deliverySession, null)

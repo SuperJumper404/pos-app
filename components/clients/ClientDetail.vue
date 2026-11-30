@@ -14,12 +14,35 @@
           <v-row class="mb-4"><v-col cols="6" sm="3"><div class="text--secondary">Commandes</div><strong>{{ client.orderCount }}</strong></v-col><v-col cols="6" sm="3"><div class="text--secondary">Total dépensé</div><strong>{{ formatCurrency(client.totalSpent) }}</strong></v-col><v-col cols="6" sm="3"><div class="text--secondary">Panier moyen</div><strong>{{ formatCurrency(client.averageSpent) }}</strong></v-col><v-col cols="6" sm="3"><div class="text--secondary">Dernière visite</div><strong>{{ client.lastVisitLabel }}</strong></v-col></v-row>
           <p v-if="client.aliases.length" class="text--secondary">Noms utilisés : {{ client.aliases.join(', ') }}</p>
           <p v-if="client.firstOrderAt" class="text--secondary">Première commande : {{ formatDate(client.firstOrderAt) }}</p>
-          <v-tabs v-model="tab" class="mb-4"><v-tab class="text-none">Achats</v-tab><v-tab v-if="directory.capabilities.manageLoyalty" class="text-none">Fidélité</v-tab></v-tabs>
+          <v-tabs v-model="tab" class="mb-4">
+            <v-tab class="text-none">Achats</v-tab>
+            <v-tab v-if="directory.capabilities.manageLoyalty" class="text-none">Fidélité</v-tab>
+            <v-tab class="text-none">Adresses de livraison</v-tab>
+          </v-tabs>
           <v-data-table v-if="tab === 0" :headers="orderHeaders" :items="directory.selected.orders" item-key="id" :items-per-page="10" :footer-props="footer" no-data-text="Aucune commande archivée pour ce client.">
             <template #[`item.created`]="{ item }">{{ formatDate(item.created) }}</template>
             <template #[`item.total`]="{ item }">{{ formatCurrency(item.total) }}</template>
             <template #[`item.orderNumber`]="{ item }"><nuxt-link :to="`/history/ticket/${item.id}`">{{ item.orderNumber || item.id }}</nuxt-link></template>
           </v-data-table>
+          <section v-else-if="tab === addressesTab" aria-label="Carnet d’adresses de livraison">
+            <v-skeleton-loader v-if="directory.loading.addresses" type="list-item-two-line" />
+            <v-alert v-else-if="directory.errors.addresses && client.customerId" type="error" text role="alert">
+              {{ directory.errors.addresses }}
+              <v-btn text class="text-none" @click="loadAddresses">Réessayer</v-btn>
+            </v-alert>
+            <p v-else-if="!addresses.length" class="py-3">Aucune adresse de livraison enregistrée.</p>
+            <v-list v-else two-line>
+              <v-list-item v-for="(address, index) in addresses" :key="address.id">
+                <v-list-item-icon><v-icon>mdi-map-marker-outline</v-icon></v-list-item-icon>
+                <v-list-item-content>
+                  <CustomerAddressSummary :value="address" :loader="displayAddress" :context-key="address.customerId" />
+                  <span v-if="address.lastUsedAt" class="text-caption text--secondary">
+                    {{ index === 0 ? 'Dernière adresse utilisée' : 'Dernière utilisation' }} · {{ formatDate(address.lastUsedAt) }}
+                  </span>
+                </v-list-item-content>
+              </v-list-item>
+            </v-list>
+          </section>
           <section v-else-if="directory.capabilities.manageLoyalty" aria-label="Carte et mouvements de fidélité">
             <p v-if="!client.loyalty" class="py-4">Ce client n’a pas de carte de fidélité. Il peut rejoindre le programme depuis son parcours client.</p>
             <template v-else>
@@ -55,10 +78,12 @@
 </template>
 <script>
 import price from '@/helpers/price'
+import CustomerAddressSummary from '@/components/customer/CustomerAddressSummary.vue'
 export default {
+  components: { CustomerAddressSummary },
   mixins: [price],
   props: { value: Boolean, id: { type: String, default: '' } },
-  data: () => ({ tab: 0, adjustment: null, reason: '', target: null, targetSearch: '', searchTimer: null,
+  data: () => ({ tab: 0, addresses: [], adjustment: null, reason: '', target: null, targetSearch: '', searchTimer: null,
     footer: { 'items-per-page-text': 'Lignes par page', 'page-text': '{0}–{1} sur {2}' },
     orderHeaders: [{ text: 'Date', value: 'created' }, { text: 'Commande', value: 'orderNumber' }, { text: 'Montant', value: 'total' }],
     pointHeaders: [{ text: 'Date', value: 'createdAt' }, { text: 'Mouvement', value: 'kind' }, { text: 'Points', value: 'points' }, { text: 'Motif', value: 'reason' }],
@@ -66,6 +91,7 @@ export default {
   computed: {
     directory() { return this.$store.state.clients },
     client() { return this.directory.selected && this.directory.selected.client },
+    addressesTab() { return this.directory.capabilities.manageLoyalty ? 2 : 1 },
     loyalty() { return this.$store.state.loyalty },
     member() { return this.client && this.client.loyalty && this.loyalty.selected && this.loyalty.selected.id === this.client.loyalty.id ? this.loyalty.selected : null },
     candidates() {
@@ -76,7 +102,10 @@ export default {
   watch: {
     value: { immediate: true, handler(open, previous) { if (open) { this.tab = 0; this.load() } else if (previous) { clearTimeout(this.searchTimer); this.$store.dispatch('clients/clearDetail'); this.$store.dispatch('loyalty/reset') } } },
     id() { if (this.value) { this.tab = 0; this.load() } },
-    tab(value) { if (value === 1 && this.client?.loyalty) this.loadMember() },
+    tab(value) {
+      if (value === this.addressesTab) this.loadAddresses()
+      else if (value === 1 && this.client?.loyalty) this.loadMember()
+    },
     targetSearch(value) { clearTimeout(this.searchTimer); if (this.value && value && value !== this.target) this.searchTimer = setTimeout(() => this.$store.dispatch('clients/searchCandidates', value), 300) },
   },
   beforeDestroy() { clearTimeout(this.searchTimer); if (this.value) { this.$store.dispatch('clients/clearDetail'); this.$store.dispatch('loyalty/reset') } },
@@ -84,7 +113,16 @@ export default {
     notifyMember() { if (this.directory.capabilities.manageLoyalty && this.client?.loyalty) this.$emit('notify', { ...this.client.loyalty, name: this.client.name }) },
     required(value) { return typeof value === 'string' && !!value.trim() || 'Champ obligatoire' },
     integer(value) { return Number.isSafeInteger(value) && value !== 0 || 'Saisissez un entier non nul' },
-    async load() { this.target = null; this.targetSearch = ''; this.adjustment = null; this.reason = ''; await this.$store.dispatch('clients/detail', this.id) },
+    async load() { this.addresses = []; this.target = null; this.targetSearch = ''; this.adjustment = null; this.reason = ''; await this.$store.dispatch('clients/detail', this.id) },
+    async loadAddresses() {
+      const customerId = this.client?.customerId
+      if (!customerId) return
+      const addresses = await this.$store.dispatch('clients/addresses', customerId)
+      if (this.value && this.client?.customerId === customerId && !this._isDestroyed) this.addresses = addresses || []
+    },
+    displayAddress(address) {
+      return this.$store.dispatch('clients/displayAddress', { customerId: address.customerId, addressId: address.id })
+    },
     loadMember() { this.$store.dispatch('loyalty/reset'); if (this.client?.loyalty) return this.$store.dispatch('loyalty/memberHistory', this.client.loyalty.id) },
     async adjust() {
       if (!this.member || !this.$refs.adjustForm.validate()) return

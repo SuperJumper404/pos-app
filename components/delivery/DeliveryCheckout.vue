@@ -20,8 +20,8 @@
           </v-expansion-panels>
         </template>
         <v-select v-if="!orderDialog || addresses.length" :value="selectedAddressId" :items="addressOptions" item-text="label" item-value="id" :label="orderDialog ? 'Carnet d’adresses' : 'Adresse de livraison'" outlined :dense="orderDialog" :disabled="disabled" :class="{ 'delivery-saved-book': orderDialog && selectedAddress }" @change="selectAddress">
-          <template v-if="orderDialog" #selection="{ item }"><span class="delivery-saved-selection">{{ savedAddressText(item) }}</span></template>
-          <template #item="{ item }"><div><strong>{{ item.label }}</strong><CustomerAddressSummary v-if="item.id" :value="item" :loader="displayAddress" :context-key="bookContext" /></div></template>
+          <template #selection="{ item }"><span class="delivery-saved-selection">{{ savedAddressText(item) }}</span></template>
+          <template #item="{ item }"><div><strong>{{ item.id && item.id === lastUsedAddressId ? 'Dernière adresse utilisée' : item.label }}</strong><CustomerAddressSummary v-if="item.id" :value="item" :loader="displayAddress" :context-key="bookContext" /></div></template>
         </v-select>
         <DeliveryAddressInput :key="addressContext" ref="addressInput" :value="selectedAddress" :context-key="addressContext" :resolver="resolveAddress" :suggester="suggestAddresses" :disabled="disabled || !available" :compact="orderDialog" @resolved="onResolved" />
         <div v-if="distanceLabel || (orderDialog && canEditFee)" class="delivery-address-meta">
@@ -100,6 +100,7 @@ export default {
       return [{ id, name, contactPhone: phone, contactEmail: email }, ...this.delivery.profiles]
     },
     addresses() { return this.session ? this.account.addresses : this.profileAddresses },
+    lastUsedAddressId() { return this.addresses.find(row => row.lastUsedAt)?.id || null },
     addressOptions() { return [{ id: null, label: 'Nouvelle adresse' }, ...this.addresses] },
     selectedAddress() { return this.addresses.find(address => address.id === this.selectedAddressId) || null },
     distanceLabel() {
@@ -222,7 +223,10 @@ export default {
       this.applyPhoneProfile(this.phoneProfile)
     },
     async loadBook() {
-      if (this.session && this.value === 'delivery') await this.$store.dispatch('customer/loadAddresses')
+      if (!this.session || this.value !== 'delivery') return
+      const scope = this.bookContext
+      const addresses = await this.$store.dispatch('customer/loadAddresses')
+      if (scope === this.bookContext) await this.offerLatestAddress(addresses)
     },
     async searchCustomers() {
       this.searching = true
@@ -272,10 +276,21 @@ export default {
       const scope = this.bookContext
       try {
         const addresses = await this.$store.dispatch('delivery/loadAddresses', id)
-        if (!this._isDestroyed && scope === this.bookContext) this.profileAddresses = addresses || []
+        if (!this._isDestroyed && scope === this.bookContext) {
+          this.profileAddresses = addresses || []
+          await this.offerLatestAddress(this.profileAddresses)
+        }
       } catch (_) {
         if (!this._isDestroyed && scope === this.bookContext) this.error = 'Le carnet est indisponible. Saisissez une adresse pour cette commande.'
       }
+    },
+    async offerLatestAddress(addresses) {
+      if (this._isDestroyed || this.locked || this.disabled || this.value !== 'delivery' || this.selectedAddressId || this.resolution || !addresses?.length) return
+      const input = this.$refs.addressInput
+      if (input?.postalEdited || input?.query || input?.resolving) return
+      const saved = addresses.filter(row => row.id && row.addressSnapshot)
+      const latest = saved.find(row => row.lastUsedAt) || saved.find(row => row.isDefault) || saved[0]
+      if (latest) await this.selectAddress(latest.id)
     },
     async selectAddress(id) {
       this.selectedAddressId = id

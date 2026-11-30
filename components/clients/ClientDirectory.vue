@@ -16,6 +16,7 @@
         <v-text-field v-model="search" outlined dense hide-details aria-label="Rechercher un client" placeholder="Rechercher un nom, téléphone, email ou carte" prepend-inner-icon="mdi-magnify" clearable class="se-search-field clients-search-field client-directory-search" />
         <v-select v-model="filter" :items="filters" outlined dense hide-details label="Afficher" class="client-directory-filter" />
         <div class="client-directory-actions">
+          <v-btn color="primary" depressed class="text-none" @click="createDialog = true"><v-icon left small>mdi-account-plus-outline</v-icon>Créer un client</v-btn>
           <v-btn outlined class="text-none" :loading="directory.loading.list" @click="load"><v-icon left small>mdi-refresh</v-icon>Actualiser</v-btn>
           <v-btn v-if="directory.capabilities.reconcile" outlined class="text-none" :disabled="directory.loading.action" @click="previewReconciliation"><v-icon left small>mdi-account-convert-outline</v-icon>Rapprocher l’historique</v-btn>
           <v-btn color="primary" depressed class="text-none" :disabled="!directory.total" :loading="directory.loading.export" @click="downloadCsv"><v-icon left small>mdi-download</v-icon>Télécharger CSV</v-btn>
@@ -43,6 +44,7 @@
       </v-data-table>
     </v-card>
     <ClientDetail :id="selectedId || ''" :value="Boolean(selectedId)" @input="!$event && (selectedId = null)" @updated="load" @notify="notifyMember" />
+    <ClientCreateDialog v-if="createDialog" v-model="createDialog" @saved="openCreatedClient" />
     <v-dialog v-model="reconcileDialog" max-width="560" :persistent="directory.loading.action">
       <v-card>
         <v-card-title class="se-modal-title">Rapprocher les contacts historiques</v-card-title>
@@ -63,12 +65,13 @@
 <script>
 import price from '@/helpers/price'
 import ClientDetail from '@/components/clients/ClientDetail.vue'
+import ClientCreateDialog from '@/components/clients/ClientCreateDialog.vue'
 export default {
-  components: { ClientDetail },
+  components: { ClientDetail, ClientCreateDialog },
   mixins: [price],
   data() {
     const query = this.$store.state.clients.query
-    return { search: query.q, filter: query.filter, selectedId: null, searchTimer: null, reconcileDialog: false, preview: null, completed: false,
+    return { search: query.q, filter: query.filter, selectedId: null, createDialog: false, searchTimer: null, reconcileDialog: false, preview: null, completed: false,
       options: { page: query.page, itemsPerPage: query.pageSize, sortBy: [query.sortBy], sortDesc: [query.sortDesc] },
       footer: { 'items-per-page-options': [10, 25, 50, 100], 'items-per-page-text': 'Clients par page', 'page-text': '{0}–{1} sur {2}' } }
   },
@@ -100,10 +103,10 @@ export default {
     search() { clearTimeout(this.searchTimer); this.searchTimer = setTimeout(() => this.firstPage(), 300) },
     filter() { this.firstPage() },
     options: { deep: true, handler() { this.load() } },
-    staffScope() { clearTimeout(this.searchTimer); this.selectedId = null; this.reconcileDialog = false; this.completed = false; this.search = ''; this.filter = 'all'; this.firstPage() },
+    staffScope() { clearTimeout(this.searchTimer); this.selectedId = null; this.createDialog = false; this.reconcileDialog = false; this.completed = false; this.search = ''; this.filter = 'all'; this.firstPage() },
   },
   mounted() { this.load() },
-  deactivated() { clearTimeout(this.searchTimer); this.selectedId = null; this.$store.dispatch('clients/clearDetail') },
+  deactivated() { clearTimeout(this.searchTimer); this.selectedId = null; this.createDialog = false; this.$store.dispatch('clients/clearDetail') },
   beforeDestroy() { clearTimeout(this.searchTimer); this.$store.dispatch('clients/clearDetail') },
   methods: {
     async notifyMember(member) { this.selectedId = null; await this.$nextTick(); this.$emit('notify', member) },
@@ -112,6 +115,7 @@ export default {
       pageSize: this.options.itemsPerPage, sortBy: this.options.sortBy[0] || 'lastOrderAt', sortDesc: this.options.sortDesc[0] ?? true }) },
     sourceLabel(item) { return item.verified ? 'Compte vérifié' : item.source === 'historical' ? 'Contact historique' : 'Fiche client' },
     openClient(item) { this.selectedId = item.id },
+    openCreatedClient(client) { this.createDialog = false; this.openClient(client); this.load() },
     async previewReconciliation() { this.preview = null; this.completed = false; this.reconcileDialog = true; this.preview = await this.$store.dispatch('clients/reconcile', true) },
     async applyReconciliation() {
       const result = await this.$store.dispatch('clients/reconcile', false)
