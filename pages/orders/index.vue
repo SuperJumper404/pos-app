@@ -690,10 +690,15 @@ export default {
       this.$store.dispatch('orders/getAllOrder')
     },
     deleteSelectedOrders() {
+      const ordinaryOrders = this.selectedOrders.filter(order => !this.isDeliveryOrder(order))
+      if (ordinaryOrders.length !== this.selectedOrders.length) {
+        this.$store.dispatch('notifications/info', 'Les commandes en livraison s’annulent depuis le menu Livraison.')
+      }
+      if (!ordinaryOrders.length) return
       this.deleteLoading = true
 
       Promise.all(
-        this.selectedOrders.map((element) =>
+        ordinaryOrders.map((element) =>
           this.$store.dispatch('orders/deleteOrder', {
             id: element.id,
             notify: false,
@@ -703,7 +708,6 @@ export default {
         .then((results) => {
           const deletedOrders = results.filter(Boolean).length
           this.selectedOrders = []
-          this.deleteLoading = false
           if (deletedOrders) {
             this.$store.dispatch('notifications/success', {
               message:
@@ -714,6 +718,7 @@ export default {
           }
         })
         .finally(() => {
+          this.deleteLoading = false
           this.$store.dispatch('orders/getAllOrder')
         })
     },

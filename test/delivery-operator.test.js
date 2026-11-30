@@ -165,6 +165,32 @@ test('delivery list shows the searchable order reference, full paid total and ad
   component.$destroy()
 })
 
+test('bulk cancellation requires a reason and uses the confirmed versions of eligible rows', async () => {
+  const row = { ...mission(), allowedActions: ['cancel'] }
+  const onRoad = { ...mission(), id: '52', orderReference: 'TEST-2', deliveryStatus: 'in_transit', allowedActions: [] }
+  const canceled = { ...row, deliveryStatus: 'canceled', version: 3, allowedActions: [] }
+  const f = fixture(cashier, call => {
+    if (call.path === '/deliveries') return { data: [row, onRoad] }
+    if (call.path.endsWith('/cancel') || call.path.endsWith(row.id)) return { data: canceled }
+  })
+  await f.dispatch('operatorLoad', { resource: 'missions' })
+  const component = mountedComponent(f, 'DeliveryDispatch')
+  component.cancelSelection = [row, onRoad]
+  component.openCancellation()
+  assert.deepEqual(component.cancelTargets.map(item => item.id), [row.id])
+  await component.confirmCancellation()
+  assert.equal(f.calls.some(call => call.method === 'post'), false)
+  component.cancelReason = 'Demande du client'
+  await component.confirmCancellation()
+  const requests = f.calls.filter(call => call.method === 'post')
+  assert.deepEqual(requests.map(call => call.path), [`/deliveries/${row.id}/cancel`])
+  assert.equal(requests[0].body.expectedVersion, row.version)
+  assert.equal(requests[0].body.reason, 'Demande du client')
+  assert.equal(component.missionGroups.closed[0].id, row.id)
+  assert.equal(component.cancelFeedback.type, 'success')
+  component.$destroy()
+})
+
 test('final fixes register refund never queries fictitious courier balance and renders origin truthfully', async () => {
   const f = fixture(cashier, call => call.path.endsWith('/refund-eligibility')
     ? { data: { eligible: true, paymentOrigin: 'register', method: 'cash', amountCents: 2400, returnSources: ['register'] } }
