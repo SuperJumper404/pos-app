@@ -6,7 +6,7 @@
     <div class="dispatch-toolbar se-order-toolbar">
       <div v-if="canManageAvailability" class="dispatch-availability">
         <v-switch
-          :input-value="requestedAvailability ?? deliveryEnabled"
+          :input-value="requestedAvailability === null ? deliveryEnabled : requestedAvailability"
           :label="deliveryEnabled ? 'Livraison active' : 'Livraison en pause'"
           color="success"
           :loading="requestedAvailability !== null"

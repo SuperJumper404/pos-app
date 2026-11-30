@@ -659,7 +659,11 @@ test('one switch in the dispatch toolbar saves delivery availability without sub
     const dispatch = child('DeliveryDispatch')
     const preferences = child('DeliverySettings')
     assert.equal(page.tab, 0)
-    assert.match(fs.readFileSync(path.join(root, 'components/delivery/DeliveryDispatch.vue'), 'utf8'), /dispatch-toolbar[\s\S]*?<v-switch/)
+    const source = fs.readFileSync(path.join(root, 'components/delivery/DeliveryDispatch.vue'), 'utf8')
+    assert.match(source, /dispatch-toolbar[\s\S]*?<v-switch/)
+    const compiled = compiler.compile(compiler.parseComponent(source).template.content)
+    const transpile = require('vue-template-es2015-compiler')
+    assert.doesNotThrow(() => transpile(`function render() {${compiled.render}}`))
     assert.doesNotMatch(fs.readFileSync(path.join(root, 'components/delivery/DeliverySettings.vue'), 'utf8'), /v-model="form.enabled"/)
     preferences.form.bands[0].feeCents = 600
     const original = record
