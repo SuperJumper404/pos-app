@@ -36,8 +36,8 @@ for (const invalid of invalidSettlements) {
 assert.strictEqual(validHistoryPage({ items: [settlement, settlement], total: 2 }), false)
 assert.strictEqual(validHistoryPage({ items: [{ ...order, entryType: 'unknown' }], total: 1 }), false)
 
-const DeliveryStatus = { name: 'DeliveryStatus', props: ['value'], render(h) { return h('span', deliveryStatus(this.value).label) } }
-const { component, template } = load('pages/history/index.vue', { DeliveryStatus, TakeawayChip: {}, VatBreakdown: {},
+const DeliveryStatus = { name: 'DeliveryStatus', props: ['value', 'orderReference'], render(h) { return h('span', deliveryStatus(this.value).label) } }
+const { component, template } = load('pages/history/index.vue', { DeliveryStatus, TakeawayChip: { name: 'TakeawayChip' }, VatBreakdown: {},
   TerminalPaymentAttachments: {}, OrderCustomerContact: {}, formatdate: {}, price: {}, moment: require('moment'), groupCustomizationSelections: () => [] })
 const find = (node, predicate) => node && (predicate(node) ? node : (node.children || []).map(childNode => find(childNode, predicate)).find(Boolean))
 const calls = []
@@ -58,12 +58,20 @@ const run = async () => {
   assert.strictEqual(table.data.attrs['server-items-length'], 28)
   const slots = table.data.scopedSlots
   const statusCell = item => ({ children: [].concat(slots['item.status']({ item })) })
-  const findDeliveryBadge = item => find(statusCell(item), node => node.componentOptions?.Ctor.options.name === 'DeliveryStatus')
-  assert.equal(findDeliveryBadge({ ...order, status: 3 }), undefined, 'finishing preparation alone does not set a delivery status')
+  const referenceCell = item => ({ children: [slots['item.ordernumber']({ item })].flat(Infinity) })
+  const findComponent = (cell, name) => find(cell, node => node.componentOptions?.Ctor.options.name === name)
+  const findDeliveryBadge = item => findComponent(referenceCell(item), 'DeliveryStatus')
+  assert.equal(findDeliveryBadge({ ...order, status: 3 }), undefined)
+  assert.ok(findComponent(referenceCell({ ...order, is_takeaway: 1 }), 'TakeawayChip'))
   assert.equal(findDeliveryBadge(terminal), undefined)
-  for (const [status, label] of [['in_transit', 'En cours de livraison'], ['delivered', 'Livrée']]) {
+  assert.equal(findDeliveryBadge(settlement), undefined)
+  assert.equal(findDeliveryBadge({ ...order, fulfillment_type: 'delivery' }).componentOptions.propsData.orderReference, true)
+  for (const [status, label] of [['in_transit', 'En cours de livraison'], ['delivered', 'Livrée'], ['canceled', 'Annulée'], ['failed', 'Échec']]) {
     const finishedOrder = { ...order, status: 3, delivery_status: status }
     assert.ok(find(statusCell(finishedOrder), node => node.text?.trim() === 'Terminée'))
+    assert.equal(findComponent(statusCell(finishedOrder), 'DeliveryStatus'), undefined)
+    assert.equal(findComponent(referenceCell(finishedOrder), 'TakeawayChip'), undefined)
+    assert.equal(findDeliveryBadge(finishedOrder).componentOptions.propsData.orderReference, false)
     assert.equal(deliveryStatus(findDeliveryBadge(finishedOrder).componentOptions.propsData.value).label, label)
   }
   const expansion = { children: [].concat(slots['item.data-table-expand']({ item: settlement, expand: () => {}, isExpanded: false })) }
