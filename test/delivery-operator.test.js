@@ -167,6 +167,28 @@ test('delivery list shows the order reference, total, distance and preparation c
   component.$destroy()
 })
 
+test('delivery detail keeps the total in the footer and groups the contact and items in the body', () => {
+  const { store } = fixture()
+  const delivery = { ...mission(), orderReference: '#6881', remainingDueCents: 500,
+    contactSnapshot: { name: 'Client test', phone: '0612345678' },
+    addressSnapshot: { street: '10 rue Test', apartment: '12', instructions: 'Entrée arrière' },
+    items: [{ name: 'Menu test', quantity: 2, customizations: [{ step: 'Option', choice: 'Sans oignon' }] }] }
+  const dialog = new Vue({ ...compiledComponent('components/delivery/DeliveryDetailsDialog.vue'), store,
+    propsData: { value: true, delivery, orderLink: { path: '/orders/detail/42', label: 'Ouvrir en caisse' } } }).$mount()
+  const find = (node, predicate) => predicate(node) ? node : node.childNodes.map(child => find(child, predicate)).find(Boolean)
+  try {
+    const surface = find(dialog.$el, node => node.attrs.role === 'dialog')
+    assert.equal(surface.attrs['aria-labelledby'], 'delivery-details-title')
+    assert.match(surface.textContent, /Commande #6881/)
+    const body = find(surface, node => (node.attrs.class || '').includes('delivery-details__body'))
+    assert.match(body.textContent, /10 rue Test[\s\S]*Client test[\s\S]*Entrée arrière[\s\S]*Menu test[\s\S]*Sans oignon/)
+    assert.equal(find(body, node => node.attrs.href === 'tel:0612345678').attrs.href, 'tel:0612345678')
+    assert.doesNotMatch(body.textContent, /Total de la commande/)
+    const footer = find(surface, node => (node.attrs.class || '').includes('delivery-details__footer'))
+    assert.match(footer.textContent, /Total de la commande[\s\S]*12,50\s*€[\s\S]*5,00\s*€[\s\S]*Ouvrir en caisse/)
+  } finally { dialog.$destroy() }
+})
+
 test('bulk cancellation requires a reason and uses the confirmed versions of eligible rows', async () => {
   const row = { ...mission(), allowedActions: ['cancel'] }
   const onRoad = { ...mission(), id: '52', orderReference: 'TEST-2', deliveryStatus: 'in_transit', allowedActions: [] }
