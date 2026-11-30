@@ -2,17 +2,20 @@
   <v-container fluid class="delivery-workspace">
     <header class="delivery-heading">
       <h1>Livraison</h1>
-      <v-btn outlined class="text-none" :loading="busy" @click="refresh"><v-icon left small>mdi-refresh</v-icon>Actualiser</v-btn>
+      <v-btn outlined class="text-none" :loading="busy" @click="refresh"><v-icon left>mdi-refresh</v-icon>Actualiser</v-btn>
     </header>
     <template v-if="scopeReady">
-      <v-tabs v-model="tab" show-arrows class="delivery-tabs mb-5" aria-label="Tâches de livraison">
+      <v-tabs v-model="tab" show-arrows class="delivery-tabs" aria-label="Tâches de livraison">
         <v-tab v-for="item in visibleTabs" :key="item.value"><v-icon left small>{{ item.icon }}</v-icon>{{ item.text }}</v-tab>
       </v-tabs>
-      <v-alert v-if="error" type="error" text role="alert">{{ error }}</v-alert>
-      <DeliveryDispatch v-show="tab === 0" :key="`dispatch:${actorKey}`" />
-      <DeliveryCashRemittances v-show="tab === 1" :key="`cash:${actorKey}`" />
-      <DeliverySettings v-if="admin" v-show="tab === 2" :key="`settings:${actorKey}`" />
+      <div class="delivery-panel">
+        <v-alert v-if="error" type="error" text role="alert">{{ error }}</v-alert>
+        <DeliveryDispatch v-show="tab === 0" :key="`dispatch:${actorKey}`" />
+        <DeliveryCashRemittances v-show="tab === 1" :key="`cash:${actorKey}`" />
+        <DeliverySettings v-if="admin" v-show="tab === 2" :key="`settings:${actorKey}`" />
+      </div>
     </template>
+    <v-skeleton-loader v-else-if="authorized" type="list-item, table-tbody" aria-label="Chargement des livraisons" />
   </v-container>
 </template>
 
@@ -58,17 +61,20 @@ export default {
 </script>
 
 <style scoped>
-.delivery-workspace { max-width: 1440px; padding: 24px clamp(12px, 3vw, 32px); color: var(--se-color-text); }
+.delivery-workspace { max-width: 1440px; padding: 24px 32px 32px; color: var(--se-color-text); }
 .delivery-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
-.delivery-heading h1 { font-size: clamp(1.5rem, 3vw, 1.75rem); font-weight: 700; line-height: 1.15; }
-.delivery-tabs { border-bottom: 1px solid var(--se-color-border); }
+.delivery-heading h1 { font-size: var(--se-font-page-title); font-weight: 700; line-height: 1.2; }
+.delivery-tabs { border: 1px solid var(--se-color-border); border-radius: 12px 12px 0 0; overflow: hidden; }
+.delivery-panel { min-width: 0; padding: 20px; border: 1px solid var(--se-color-border); border-top: 0; border-radius: 0 0 12px 12px; background: var(--se-color-surface); }
 .delivery-workspace ::v-deep .v-btn { min-height: 44px; letter-spacing: 0; }
 .delivery-workspace ::v-deep .v-btn--icon { width: 44px; height: 44px; }
-.delivery-workspace ::v-deep .v-tab { min-height: 48px; letter-spacing: 0; text-transform: none; }
+.delivery-workspace ::v-deep .v-tab { min-height: 48px; letter-spacing: 0; text-transform: none; font-weight: 600; }
 .delivery-workspace ::v-deep td { font-variant-numeric: tabular-nums; }
 .delivery-workspace ::v-deep .v-card { border-radius: 8px; }
 .delivery-workspace ::v-deep .v-card__title { font-size: 1.25rem; overflow-wrap: anywhere; }
 @media (max-width: 599px) {
+  .delivery-workspace { padding: 16px 12px 24px; }
+  .delivery-panel { padding: 12px; }
   .delivery-tabs ::v-deep .v-slide-group__content { flex-basis: 100%; transform: none !important; }
   .delivery-tabs ::v-deep .v-slide-group__prev,
   .delivery-tabs ::v-deep .v-slide-group__next,

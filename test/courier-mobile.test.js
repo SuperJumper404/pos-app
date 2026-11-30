@@ -71,6 +71,8 @@ function compiled(file) {
   return { ...options, components: { ...options.components, ...Object.fromEntries([...new Set(source.match(/v-[a-z-]+/g) || [])].map(tag => [tag, leaf])),
     CourierMission: file.endsWith('CourierMission.vue') ? undefined : compiledChild('CourierMission', source),
     CourierPayment: file.endsWith('CourierPayment.vue') ? undefined : compiledChild('CourierPayment', source),
+    DeliveryDetailsDialog: file.endsWith('DeliveryDetailsDialog.vue') ? undefined : compiledChild('DeliveryDetailsDialog', source),
+    DeliveryStatus: file.endsWith('DeliveryStatus.vue') ? undefined : compiledChild('DeliveryStatus', source),
     CustomerAddressSummary: source.includes('<CustomerAddressSummary') ? compiled('components/customer/CustomerAddressSummary.vue') : undefined },
   render: vm.compileFunction(result.render, []), staticRenderFns: result.staticRenderFns.map(code => vm.compileFunction(code, [])) }
 }
@@ -387,6 +389,23 @@ test('compiled mission builds fixed encoded phone/maps URLs and has no cancel/re
   assert.equal(action(component, 'refund'), undefined); assert.equal(action(component, 'cancel'), undefined)
   component.$props.mission = mission(); await drain()
   assert.equal(nodes(component.$el, node => node.attrs && node.attrs.href === 'tel:%2B33700000000').length, 1)
+})
+
+test('the courier opens a read-only order detail from a mission', async t => {
+  const f = await fixture(t)
+  const { component: page } = f.mount('pages/livreur/index.vue')
+  await page.refresh()
+  const button = action(page, 'view-order')
+  assert(button)
+  assert.match(button.textContent, /Voir la commande/)
+  await page.openDetails(f.rows[0].id)
+  await drain()
+  assert.match(page.$el.textContent, /Fixture meal/)
+  assert.match(page.$el.textContent, /Large/)
+  assert.equal(f.calls.filter(call => call.path === `/courier/deliveries/${f.rows[0].id}`).length, 1)
+  page.closeDetails()
+  await drain()
+  assert.doesNotMatch(page.$el.textContent, /Fixture meal/)
 })
 
 test('mounted page clears private child state on identity/logout and never grants operator privileges', async t => {

@@ -32,6 +32,7 @@
 
 <script>
 const { completePhone } = require('@/helpers/clientPhone')
+const { deliveryAddressLabel } = require('@/helpers/deliveryPresentation')
 
 export default {
   props: {
@@ -61,13 +62,10 @@ export default {
       return this.staffShopId && (this.order.delivery_id != null || this.order.fulfillment_type === 'delivery')
         ? this.order.deliveryAddress : null
     },
-    addressLine() {
-      const { street, postalCode, city } = this.address || {}
-      return [street, [postalCode, city].filter(Boolean).join(' ')].filter(Boolean).join(', ')
-    },
+    addressLine() { return deliveryAddressLabel(this.address || undefined) },
     addressDetails() {
-      const { complement, building, floor, intercom } = this.address || {}
-      return [complement, building && `Bâtiment ${building}`, floor && `Étage ${floor}`, intercom && `Interphone ${intercom}`].filter(Boolean).join(' · ')
+      const { complement, apartment, building, floor, intercom } = this.address || {}
+      return [complement, apartment && `Appartement ${apartment}`, building && `Bâtiment ${building}`, floor && `Étage ${floor}`, intercom && `Interphone ${intercom}`].filter(Boolean).join(' · ')
     },
     email() { return this.showEmail ? this.profile?.customer.email : '' },
     points() {

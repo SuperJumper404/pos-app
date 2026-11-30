@@ -101,6 +101,9 @@ function compiledComponent(file) {
   } }
   const options = load(file).default
   const components = Object.fromEntries([...new Set(source.match(/v-[a-z-]+/g))].map(tag => [tag, leaf]))
+  for (const name of ['DeliveryDetailsDialog', 'DeliveryStatus']) {
+    if (source.includes(`<${name}`)) components[name] = compiledComponent(`components/delivery/${name}.vue`)
+  }
   return { ...options, components: { ...options.components, ...components },
     render: vm.compileFunction(compiled.render, []), staticRenderFns: compiled.staticRenderFns.map(code => vm.compileFunction(code, [])) }
 }
@@ -691,6 +694,8 @@ test('round1 I1 retained page replaces private children across shops then clears
   const first = retained.child('DeliveryDispatch')
   const oldCash = retained.child('DeliveryCashRemittances')
   await first.openDetails(f.store.state.delivery.operator.missions[0])
+  assert.equal(first.detailsOpen, true)
+  assert.equal(first.detailsDelivery.orderReference, 'TEST-1')
   first.reason = 'Shop7 internal reason'
   oldCash.reason = 'Shop7 cash reason'; oldCash.result = { remittanceId: 'private-receipt', remainingDueCents: 750 }
   await Vue.nextTick()
@@ -701,6 +706,7 @@ test('round1 I1 retained page replaces private children across shops then clears
   assert.equal(first._isDestroyed, true)
   assert.notEqual(second, first)
   assert.equal(second.detailsOpen, false)
+  assert.equal(second.detailsDelivery, null)
   assert.equal(second.selected, null)
   assert.equal(second.reason, '')
   assert.equal(retained.child('DeliveryCashRemittances').result, null)

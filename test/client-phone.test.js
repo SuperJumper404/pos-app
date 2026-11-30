@@ -23,6 +23,7 @@ function load(relative, globals = {}) {
   const module = { exports: {} }
   vm.compileFunction(code, ['module', 'exports', 'require', 'setTimeout', 'clearTimeout'])(module, module.exports,
     name => name === './delivery' ? { buildDeliveryApi: () => ({}) } : name.startsWith('@/helpers/clientPhone') ? load('helpers/clientPhone.js', globals)
+      : name === '@/helpers/deliveryPresentation' ? load('helpers/deliveryPresentation.js', globals)
       : name.startsWith('@/') ? {} : require(name.startsWith('.') ? path.resolve(path.dirname(filename), name) : name),
     globals.setTimeout || setTimeout, globals.clearTimeout || clearTimeout)
   return module.exports

@@ -1,29 +1,31 @@
 <template>
-  <section aria-labelledby="delivery-dispatch-title">
-    <h2 id="delivery-dispatch-title">Suivi des livraisons</h2>
-    <p class="section-help">Retrouvez les commandes de cet établissement, choisissez un livreur et suivez la remise au client.</p>
+  <section class="dispatch" aria-label="Suivi des livraisons">
     <div v-if="pendingAttempts.length" class="pending-attempts mb-4" aria-label="Actions à vérifier">
       <v-btn v-for="attempt in pendingAttempts" :key="attempt.slot" text :disabled="attempt.pending.status === 'sending'" @click="resumeAttempt(attempt)"><v-icon left>mdi-refresh-alert</v-icon>Reprendre {{ actionLabel(attempt.operation).toLowerCase() }} #{{ attempt.deliveryId }}</v-btn>
     </div>
     <div class="dispatch-toolbar">
+      <v-text-field v-model="search" class="dispatch-search se-search-field" prepend-inner-icon="mdi-magnify" placeholder="Rechercher une commande"
+                    aria-label="Rechercher une commande" outlined dense hide-details clearable />
       <div class="dispatch-filters" role="group" aria-label="Filtrer les livraisons par état">
         <v-btn v-for="item in filters" :key="item.value" type="button" text class="text-none" :class="{ 'filter-selected': filter === item.value }" :aria-pressed="String(filter === item.value)" @click="filter = item.value">
-          {{ item.text }}<span v-if="item.value !== 'closed'" class="filter-count">{{ missionGroups[item.value].length }}</span>
+          {{ item.text }} <span v-if="item.value !== 'closed'" class="filter-count">{{ missionGroups[item.value].length }}</span>
         </v-btn>
       </div>
-      <v-text-field v-model="search" class="dispatch-search" prepend-inner-icon="mdi-magnify" label="Rechercher une commande" outlined dense hide-details clearable />
     </div>
     <p v-if="filter === 'closed'" class="section-help mt-3">{{ historyLabel }}</p>
     <v-data-table :headers="headers" :items="filteredMissions" :loading="busy" :items-per-page="20" :mobile-breakpoint="800" :header-props="{ sortByText: 'Trier par' }" :footer-props="{ itemsPerPageText: 'Livraisons par page', itemsPerPageAllText: 'Toutes', pageText: '{0}–{1} sur {2}' }" item-key="id" class="dispatch-table mt-4" :no-data-text="emptyMessage" loading-text="Chargement des livraisons…">
-      <template #[`item.orderReference`]="{ item }"><strong>{{ item.orderReference }}</strong><div v-if="item.addressSnapshot && item.addressSnapshot.street" class="destination">{{ addressLabel(item.addressSnapshot) }}</div></template>
+      <template #[`item.orderReference`]="{ item }">
+        <strong>{{ item.orderReference }}</strong>
+        <div v-if="item.addressSnapshot && addressLabel(item.addressSnapshot)" class="destination">{{ addressLabel(item.addressSnapshot) }}</div>
+      </template>
       <template #[`item.preparationStatus`]="{ item }">{{ preparationLabel(item.preparationStatus) }}</template>
       <template #[`item.paymentStatus`]="{ item }"><span>{{ paymentLabel(item.paymentStatus) }}</span><div v-if="item.remainingDueCents" class="payment-due">{{ money(item.remainingDueCents) }} à encaisser</div></template>
-      <template #[`item.deliveryStatus`]="{ item }"><v-chip small class="delivery-status" :class="'delivery-status--' + item.deliveryStatus">{{ statusLabel(item.deliveryStatus) }}</v-chip></template>
+      <template #[`item.deliveryStatus`]="{ item }"><DeliveryStatus :value="item.deliveryStatus" /></template>
       <template #[`item.courierId`]="{ item }">{{ courierName(item.courierId) }}</template>
       <template #[`item.actions`]="{ item }">
         <div class="row-actions">
           <v-btn v-if="primaryAction(item)" text color="primary" class="text-none" @click="openAction(item, primaryAction(item))">{{ primaryAction(item) === 'assign' ? 'Attribuer' : 'Résoudre' }}</v-btn>
-          <v-btn text class="text-none" @click="openDetails(item)">Voir le détail</v-btn>
+          <v-btn text class="text-none" :aria-label="'Voir le détail de ' + item.orderReference" @click="openDetails(item)"><v-icon left small>mdi-clipboard-list-outline</v-icon>Voir le détail</v-btn>
           <v-menu v-if="secondaryActions(item).length" offset-y>
             <template #activator="{ on, attrs }"><v-btn icon title="Autres actions" :aria-label="'Actions pour ' + item.orderReference" v-bind="attrs" v-on="on"><v-icon>mdi-dots-vertical</v-icon></v-btn></template>
             <v-list dense><v-list-item v-for="action in secondaryActions(item)" :key="action" @click="action === 'refund' ? openRefund(item) : openAction(item, action)"><v-list-item-title>{{ actionLabel(action) }}</v-list-item-title></v-list-item></v-list>
@@ -31,19 +33,8 @@
         </div>
       </template>
     </v-data-table>
-    <v-dialog v-model="detailsOpen" max-width="640" scrollable>
-      <v-card v-if="selected"><v-card-title class="se-modal-title">{{ currentDelivery.orderReference }}</v-card-title><v-card-text>
-        <p>{{ statusLabel(currentDelivery.deliveryStatus) }} · {{ paymentLabel(currentDelivery.paymentStatus) }} · {{ courierName(currentDelivery.courierId) }}</p>
-        <h3>Adresse de livraison</h3>
-        <address v-if="currentDelivery.addressSnapshot && currentDelivery.addressSnapshot.street">{{ addressLabel(currentDelivery.addressSnapshot) }}<div v-if="currentDelivery.addressSnapshot.complement">{{ currentDelivery.addressSnapshot.complement }}</div><div v-if="currentDelivery.addressSnapshot.instructions">{{ currentDelivery.addressSnapshot.instructions }}</div></address>
-        <p v-else>{{ busy ? 'Chargement de l’adresse…' : 'Adresse de livraison indisponible.' }}</p>
-        <div v-if="currentDelivery.addressSnapshot && currentDelivery.addressSnapshot.provider === 'google_places' && currentDelivery.addressSnapshot.street" class="py-2 px-3"><img src="/google-maps-attribution.png" alt="Google Maps" height="18"></div>
-        <p v-if="currentDelivery.contactSnapshot" class="mt-3"><strong>Contact client</strong><br>{{ currentDelivery.contactSnapshot.name }} {{ currentDelivery.contactSnapshot.phone }}</p>
-        <h3>Articles commandés</h3>
-        <v-simple-table dense><tbody><tr v-for="(item, index) in currentDelivery.items || []" :key="index"><td>{{ item.quantity }} x {{ item.name }}<div v-for="(choice, choiceIndex) in item.customizations || []" :key="choiceIndex" class="text-caption">{{ choice.step }} : {{ choice.choice }}</div></td></tr></tbody></v-simple-table>
-        <p v-if="currentDelivery.financials" class="mt-4">Total {{ money(Math.round(currentDelivery.financials.grand_total * 100)) }} · À encaisser {{ money(currentDelivery.remainingDueCents) }}</p>
-      </v-card-text><v-card-actions><v-spacer /><v-btn text @click="detailsOpen = false">Fermer</v-btn></v-card-actions></v-card>
-    </v-dialog>
+    <DeliveryDetailsDialog :value="detailsOpen" :delivery="detailsDelivery" :loading="detailsLoading" :error="detailsError"
+                           :courier-name="courierName(detailsDelivery && detailsDelivery.courierId)" :order-link="detailsOrderLink" @input="!$event && closeDetails()" />
     <v-dialog :value="actionOpen" max-width="560" persistent>
       <v-card><v-card-title class="se-modal-title">{{ actionLabel(operation) }}</v-card-title><v-card-text>
         <v-alert v-if="operator.error" type="error" text role="alert">{{ operator.error }}</v-alert>
@@ -89,10 +80,15 @@
 
 <script>
 import { operatorIdentity } from '@/store/delivery'
+import DeliveryDetailsDialog from '@/components/delivery/DeliveryDetailsDialog.vue'
+import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 const { v4: refundReadKey } = require('uuid')
-const { isDeliveryAdmin } = require('@/helpers/staffRoles')
+const { canAccessModule, isDeliveryAdmin } = require('@/helpers/staffRoles')
+const { deliveryAddressLabel, deliveryPreparation, deliveryPayment, deliveryStatus } = require('@/helpers/deliveryPresentation')
 export default {
+  components: { DeliveryDetailsDialog, DeliveryStatus },
   data: () => ({ filter: 'operational', search: '', selected: null, operation: '', actionOpen: false, detailsOpen: false,
+    detailsDelivery: null, detailsRequest: null, detailsLoading: false, detailsError: '',
     courierId: null, reason: '', resolutionAction: 'resume', physicalTransferConfirmed: false,
     refundOpen: false, refundLoading: false, refundReadId: null, refundReadFailed: false, returnSource: null, refundConfirmed: false, refundResult: null,
     historyLabel: 'Jusqu’à 100 commandes récentes livrées, annulées ou en échec.',
@@ -112,6 +108,16 @@ export default {
         .filter(attempt => attempt.operation !== 'correctTerminal' || isDeliveryAdmin(this.$store.state.users.user))
     },
     busy() { return this.operator.loading > 0 },
+    detailsOrderLink() {
+      const { activeOrderId, archivedOrderId } = this.detailsDelivery || {}
+      const user = this.$store.state.users.user
+      if (!user || this.operator.identity !== this.identity) return null
+      const validId = id => /^[1-9]\d*$/.test(String(id))
+      const hasModule = module => canAccessModule(user.access, module, user.module_permissions, user.is_primary_admin)
+      if (validId(activeOrderId) && hasModule('orders')) return { path: `/orders/detail/${activeOrderId}`, label: 'Ouvrir en caisse' }
+      if (validId(archivedOrderId) && hasModule('history')) return { path: `/history/ticket/${archivedOrderId}`, label: 'Voir le ticket' }
+      return null
+    },
     missionGroups() {
       const groups = { operational: [], unassigned: [], ongoing: [], issue: [], closed: [] }
       for (const row of this.operator.missions) {
@@ -172,10 +178,10 @@ export default {
     currentIdentity(identity) { return !this._isDestroyed && identity === this.identity },
     money(cents) { return ((cents || 0) / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }) },
     courierName(id) { const row = [...this.operator.couriers, ...this.operator.holders].find(row => String(row.id) === String(id)); return row ? row.username : id ? `Livreur #${id}` : 'Aucun livreur' },
-    addressLabel(address) { return address ? [address.street, [address.postalCode, address.city].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '' },
-    preparationLabel(value) { return { 0: 'Reçue', 1: 'Reçue', 2: 'En préparation', 3: 'Prête' }[value] || 'Non renseignée' },
-    paymentLabel(value) { return { paid: 'Payée', unpaid: 'Non réglée', refunded: 'Remboursée', requires_payment: 'Paiement en attente', pending: 'Paiement en attente' }[value] || 'Non renseigné' },
-    statusLabel(value) { return { unassigned: 'À attribuer', assigned: 'Attribuée', in_transit: 'En livraison', issue: 'À résoudre', delivered: 'Livrée', failed: 'Échec', canceled: 'Annulée' }[value] || 'Non renseigné' },
+    addressLabel(address) { return deliveryAddressLabel(address || undefined) },
+    preparationLabel: deliveryPreparation,
+    paymentLabel: deliveryPayment,
+    statusLabel(value) { return deliveryStatus(value).label },
     actionLabel(value) { return { assign: 'Choisir le livreur', reportIssue: 'Signaler un problème', resolveIssue: 'Résoudre le problème', correctTerminal: 'Corriger une livraison clôturée', refund: 'Remboursement manuel complet' }[value] || '' },
     primaryAction(item) {
       const actions = item.allowedActions || []
@@ -196,7 +202,27 @@ export default {
       if (attempt.operation === 'refund') await this.openRefund(selected)
       else this.openAction(selected, attempt.operation)
     },
-    async openDetails(item) { this.selected = item; this.detailsOpen = true; await this.$store.dispatch('delivery/operatorLoad', { resource: 'detail', deliveryId: item.id }) },
+    closeDetails() {
+      this.detailsOpen = false
+      this.detailsDelivery = null
+      this.detailsRequest = null
+      this.detailsLoading = false
+      this.detailsError = ''
+    },
+    async openDetails(item) {
+      const identity = this.identity
+      const request = Symbol('delivery details')
+      this.detailsOpen = true
+      this.detailsDelivery = null
+      this.detailsRequest = request
+      this.detailsLoading = true
+      this.detailsError = ''
+      const detail = await this.$store.dispatch('delivery/operatorLoad', { resource: 'detail', deliveryId: item.id })
+      if (!this.currentIdentity(identity) || this.detailsRequest !== request) return
+      this.detailsLoading = false
+      this.detailsDelivery = detail
+      if (!detail) this.detailsError = 'Impossible de lire la commande. Actualisez les livraisons et réessayez.'
+    },
     openAction(item, operation) {
       this.selected = item; this.operation = operation; this.courierId = item.courierId; this.reason = ''; this.resolutionAction = 'resume'; this.physicalTransferConfirmed = false; this.actionOpen = true
     },
@@ -228,8 +254,6 @@ export default {
 </script>
 
 <style scoped>
-h2 { font-size: 20px; font-weight: 600; }
-h3 { font-size: 14px; font-weight: 600; }
 .section-help, .destination { color: var(--se-color-text-muted); }
 .section-help { margin: 4px 0 16px; }
 .destination { margin-top: 2px; font-size: 0.875rem; }
@@ -237,18 +261,14 @@ h3 { font-size: 14px; font-weight: 600; }
 .dispatch-filters { display: flex; flex-wrap: wrap; gap: 4px; }
 .dispatch-filters .v-btn { padding: 0 10px; }
 .dispatch-filters .filter-selected { color: var(--se-color-primary-hover); background: var(--se-color-primary-soft); }
-.filter-count { margin-left: 6px; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.filter-count { min-width: 20px; margin-left: 6px; padding: 1px 4px; border-radius: var(--se-radius-sm); background: var(--se-color-surface-muted); font-size: var(--se-font-meta); font-variant-numeric: tabular-nums; }
 .dispatch-search { flex: 1 1 230px; max-width: 320px; }
 .dispatch-table { border: 1px solid var(--se-color-border); border-radius: 12px; }
-.dispatch-table .delivery-status.delivery-status--unassigned,
-.dispatch-table .delivery-status.delivery-status--issue { background: var(--se-color-warning-soft); color: var(--se-color-warning-ink); }
-.dispatch-table .delivery-status.delivery-status--assigned,
-.dispatch-table .delivery-status.delivery-status--in_transit { background: var(--se-color-primary-soft); color: var(--se-color-primary-hover); }
-.dispatch-table .delivery-status.delivery-status--delivered { background: var(--se-color-success-soft); color: var(--se-color-success-ink); }
+.dispatch-table ::v-deep thead { background: var(--se-color-surface-muted); }
+.dispatch-table ::v-deep tbody td { padding-top: 4px; padding-bottom: 4px; }
 .row-actions { display: flex; flex-wrap: wrap; align-items: center; }
 .row-actions .v-btn:not(.v-btn--icon) { padding: 0 8px; }
 .payment-due { margin-top: 2px; font-size: 0.875rem; color: var(--se-color-warning-ink); }
-address { font-style: normal; overflow-wrap: anywhere; }
 .pending-attempts { display: flex; flex-wrap: wrap; gap: 8px; }
 .pending-attempts .v-btn { max-width: 100%; height: auto; min-height: 44px; }
 .pending-attempts ::v-deep .v-btn__content { white-space: normal; overflow-wrap: anywhere; }
