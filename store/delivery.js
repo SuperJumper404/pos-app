@@ -4,7 +4,7 @@ import buildURL from 'axios/lib/helpers/buildURL'
 const { v4: operatorKey } = require('uuid')
 const { buildCheckoutItems } = require('../helpers/customizations')
 const { canOperateDelivery, isDeliveryAdmin } = require('../helpers/staffRoles')
-const operatorState = () => ({ identity: null, sequence: 0, missions: [], couriers: [], holders: [], settings: null,
+const operatorState = () => ({ identity: null, sequence: 0, missions: [], missionsLoaded: false, couriers: [], holders: [], settings: null,
   balances: {}, eligibility: {}, eligibilityChecks: {}, pending: {}, reads: {}, error: null, loading: 0 })
 
 export const namespaced = true
@@ -123,6 +123,7 @@ export const mutations = {
   },
   OPERATOR_DATA(state, { resource, result, courierId, deliveryId }) {
     const operator = state.operator
+    if (resource === 'missions') operator.missionsLoaded = true
     if (resource === 'settings' && operator.settings && result?.revision < operator.settings.revision) return
     if (resource === 'balance') operator.balances = { ...operator.balances, [courierId]: result }
     else if (resource === 'eligibility') operator.eligibility = { ...operator.eligibility, [deliveryId]: result }

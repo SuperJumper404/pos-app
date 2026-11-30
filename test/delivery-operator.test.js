@@ -167,6 +167,24 @@ test('delivery list shows the order reference, total, distance and preparation c
   component.$destroy()
 })
 
+test('the delivery overview counts active and recently delivered missions independently of table filters', async () => {
+  const statuses = ['unassigned', 'assigned', 'in_transit', 'issue', 'delivered', 'failed', 'canceled']
+  const rows = statuses.map((deliveryStatus, index) => ({ ...mission(), id: String(index + 1), deliveryStatus }))
+  const f = fixture(cashier, () => ({ data: rows }))
+  const component = mountedComponent(f, 'DeliveryDispatch')
+  try {
+    assert.match(component.$el.textContent, /Chargement des livraisons/)
+    await f.dispatch('operatorLoad', { resource: 'missions' })
+    await Vue.nextTick()
+    component.filter = 'closed'
+    component.search = 'aucun résultat'
+    await Vue.nextTick()
+    assert.deepEqual(component.overviewStats.map(stat => stat.value), [1, 2, 1, 1])
+    assert.match(component.$el.textContent, /Flux de livraison\s+4 livraisons actives/)
+    assert.equal(component.filteredMissions.length, 0)
+  } finally { component.$destroy() }
+})
+
 test('delivery detail keeps the total in the footer and groups the contact and items in the body', () => {
   const { store } = fixture()
   const delivery = { ...mission(), orderReference: '#6881', remainingDueCents: 500,

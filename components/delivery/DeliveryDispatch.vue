@@ -1,5 +1,23 @@
 <template>
   <section class="dispatch" aria-label="Suivi des livraisons">
+    <section class="delivery-overview" aria-labelledby="delivery-overview-title">
+      <div class="delivery-overview__lead">
+        <span class="delivery-overview__icon delivery-overview__icon--primary"><v-icon aria-hidden="true">mdi-truck-fast-outline</v-icon></span>
+        <div>
+          <h2 id="delivery-overview-title">Flux de livraison</h2>
+          <p>{{ overviewStatus }}</p>
+        </div>
+      </div>
+      <ul class="delivery-overview__stats">
+        <li v-for="stat in overviewStats" :key="stat.label" class="delivery-overview__stat">
+          <span class="delivery-overview__icon" :class="'delivery-overview__icon--' + stat.tone"><v-icon small aria-hidden="true">{{ stat.icon }}</v-icon></span>
+          <div>
+            <strong>{{ operator.missionsLoaded ? stat.value : '—' }}</strong>
+            <span class="delivery-overview__label">{{ stat.label }}</span>
+          </div>
+        </li>
+      </ul>
+    </section>
     <div v-if="pendingAttempts.length" class="pending-attempts mb-4" aria-label="Actions à vérifier">
       <v-btn v-for="attempt in pendingAttempts" :key="attempt.slot" outlined color="primary" class="se-order-action text-none" :disabled="attempt.pending.status === 'sending'" @click="resumeAttempt(attempt)"><v-icon left>mdi-refresh-alert</v-icon>Reprendre {{ actionLabel(attempt.operation).toLowerCase() }} #{{ attempt.deliveryId }}</v-btn>
     </div>
@@ -20,7 +38,7 @@
       </div>
       <div class="dispatch-filters" role="group" aria-label="Filtrer les livraisons par état">
         <v-btn v-for="item in filters" :key="item.value" type="button" text class="se-order-action text-none" :class="{ 'filter-selected': filter === item.value }" :aria-pressed="String(filter === item.value)" @click="filter = item.value">
-          {{ item.text }} <span v-if="item.value !== 'closed'" class="filter-count">{{ missionGroups[item.value].length }}</span>
+          {{ item.text }}
         </v-btn>
       </div>
       <v-btn v-if="cancelSelection.length" color="error" depressed class="se-order-action text-none"
@@ -203,6 +221,20 @@ export default {
         if (status === 'assigned' || status === 'in_transit') groups.ongoing.push(row)
       }
       return groups
+    },
+    overviewStatus() {
+      if (!this.operator.missionsLoaded) return this.operator.error ? 'Aperçu indisponible' : 'Chargement des livraisons…'
+      const active = this.missionGroups.operational.length
+      return active > 1 ? `${active} livraisons actives` : `${active} livraison active`
+    },
+    overviewStats() {
+      const { unassigned, ongoing, issue, closed } = this.missionGroups
+      return [
+        { label: 'À attribuer', value: unassigned.length, icon: 'mdi-account-plus-outline', tone: 'warning' },
+        { label: 'En cours', value: ongoing.length, icon: 'mdi-bike-fast', tone: 'primary' },
+        { label: 'À résoudre', value: issue.length, icon: 'mdi-alert-circle-outline', tone: 'danger' },
+        { label: 'Livrées récemment', value: closed.filter(row => row.deliveryStatus === 'delivered').length, icon: 'mdi-check-circle-outline', tone: 'success' },
+      ]
     },
     filteredMissions() {
       const query = (this.search || '').trim().toLocaleLowerCase()
@@ -407,6 +439,58 @@ export default {
 .destination-distance { display: inline-block; white-space: nowrap; }
 .dispatch-reference { color: var(--se-color-text); font-size: var(--se-font-title-sm); }
 .dispatch-total { color: var(--se-color-text); font-weight: var(--se-weight-semibold); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.delivery-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--se-space-3);
+  padding: var(--se-space-3) var(--se-space-4);
+  border-bottom: 1px solid var(--se-color-border-soft);
+  background: var(--se-color-bg);
+}
+.delivery-overview__lead, .delivery-overview__stat {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 76px;
+  gap: var(--se-space-3);
+  padding: var(--se-space-3);
+  border: 1px solid var(--se-color-border);
+  border-radius: var(--se-radius-md);
+  background: var(--se-color-surface);
+}
+.delivery-overview__lead { flex: 1 1 240px; padding-inline: var(--se-space-4); }
+.delivery-overview__lead h2 { font-size: var(--se-font-title-sm); line-height: var(--se-line-tight); }
+.delivery-overview__lead p { margin: var(--se-space-1) 0 0; color: var(--se-color-text-muted); font-size: var(--se-font-small); }
+.delivery-overview .delivery-overview__stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: 3 1 570px;
+  min-width: 0;
+  gap: var(--se-space-2);
+  padding: 0;
+  list-style: none;
+}
+.delivery-overview__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--se-radius-lg);
+}
+.delivery-overview__lead .delivery-overview__icon { width: 46px; height: 46px; }
+.delivery-overview__icon--primary { background: var(--se-color-primary-soft); color: var(--se-color-primary-hover); }
+.delivery-overview__icon--warning { background: var(--se-color-warning-soft); color: var(--se-color-warning-ink); }
+.delivery-overview__icon--danger { background: var(--se-color-danger-soft); color: var(--se-color-danger); }
+.delivery-overview__icon--success { background: var(--se-color-success-soft); color: var(--se-color-success-ink); }
+.delivery-overview__icon .v-icon { color: currentColor; }
+.delivery-overview__stat strong { display: block; font-size: var(--se-font-title); font-variant-numeric: tabular-nums; line-height: var(--se-line-tight); }
+.delivery-overview__label { display: block; margin-top: var(--se-space-1); color: var(--se-color-text-muted); font-size: var(--se-font-caption); font-weight: var(--se-weight-semibold); }
+@media (max-width: 700px) {
+  .delivery-overview .delivery-overview__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .delivery-overview__stat { min-height: 64px; gap: var(--se-space-2); }
+}
 .dispatch-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; min-height: 64px; padding: 10px 14px; }
 .dispatch-availability {
   display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px 0 10px;
@@ -416,7 +500,6 @@ export default {
 .dispatch-filters { display: flex; flex-wrap: wrap; gap: 4px; }
 .dispatch-filters .v-btn { padding: 0 10px; }
 .dispatch-filters .filter-selected { color: var(--se-color-primary-hover); background: var(--se-color-primary-soft); }
-.filter-count { min-width: 20px; margin-left: 6px; padding: 1px 4px; border-radius: var(--se-radius-sm); background: var(--se-color-surface-muted); font-size: var(--se-font-meta); font-variant-numeric: tabular-nums; }
 .dispatch-search { flex: 1 1 230px; max-width: 360px; }
 .dispatch-table { border-radius: 0 0 var(--se-radius-md) var(--se-radius-md); }
 .dispatch-checkbox { margin: 0; padding: 0; }
