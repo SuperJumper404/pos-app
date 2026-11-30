@@ -644,19 +644,67 @@ test('mounted Vue renders terminal correction and account actions only for admin
   }
 })
 
-test('settings suspension is one settings PUT and no mission cancel; validation blocks malformed bands and missing VAT', async () => {
-  const f = fixture(admin, call => call.method === 'put' ? { data: { ...settings(), enabled: false, revision: 4 } } : null)
+test('one switch in the dispatch toolbar saves delivery availability without submitting draft settings or canceling missions', async () => {
+  let record = settings()
+  let delayedRead
+  const f = fixture(admin, call => {
+    if (call.path !== '/delivery/settings') return null
+    if (call.method === 'put') record = { ...record, enabled: call.body.enabled, revision: record.revision + 1 }
+    else if (delayedRead) return delayedRead.promise
+    return { data: record }
+  })
+  const { page, child } = mountedPage(f)
+  try {
+    await drainVue()
+    const dispatch = child('DeliveryDispatch')
+    const preferences = child('DeliverySettings')
+    assert.equal(page.tab, 0)
+    assert.match(fs.readFileSync(path.join(root, 'components/delivery/DeliveryDispatch.vue'), 'utf8'), /dispatch-toolbar[\s\S]*?<v-switch/)
+    assert.doesNotMatch(fs.readFileSync(path.join(root, 'components/delivery/DeliverySettings.vue'), 'utf8'), /v-model="form.enabled"/)
+    preferences.form.bands[0].feeCents = 600
+    const original = record
+    delayedRead = deferred()
+    const refresh = f.dispatch('operatorLoad', { resource: 'settings' })
+    await drainVue()
+    await dispatch.setDeliveryAvailability(false)
+    delayedRead.resolve({ data: original })
+    await refresh
+    await Vue.nextTick()
+    const writes = f.calls.filter(call => call.method === 'put')
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0].path, '/delivery/settings')
+    assert.equal(writes[0].body.expectedRevision, 3)
+    assert.equal(writes[0].body.enabled, false)
+    assert.deepEqual(writes[0].body.bands, settings().bands)
+    assert.equal(preferences.form.enabled, false)
+    assert.equal(preferences.form.revision, 4)
+    assert.equal(preferences.form.bands[0].feeCents, 600)
+    assert.equal(f.calls.some(call => /cancel|resolve-issue/.test(call.path)), false)
+    await dispatch.setDeliveryAvailability(true)
+    assert.equal(f.store.state.delivery.operator.settings.enabled, true)
+  } finally { page.$destroy() }
+})
+
+test('the delivery switch refuses missing setup and keeps the server state after a rejected write', async () => {
+  let record = { ...settings(), enabled: false, origin: null }
+  const f = fixture(admin, call => call.method === 'put' ? { status: 409, code: 'DELIVERY_VERSION_CONFLICT' } : { data: record })
   await f.dispatch('operatorLoad', { resource: 'settings' })
-  const component = f.component('DeliverySettings')
-  component.form.fiscalPolicy.vatRate = null
-  await component.save()
-  assert.equal(f.calls.filter(call => call.method === 'put').length, 0)
-  component.useSettings(settings())
-  component.form.enabled = false
-  await component.save()
-  assert.equal(f.calls.filter(call => call.method === 'put').length, 1)
-  assert.equal(f.calls.some(call => /cancel|resolve-issue/.test(call.path)), false)
-  component.$destroy()
+  const dispatch = f.component('DeliveryDispatch')
+  const restricted = fixture(cashier)
+  const cashierDispatch = restricted.component('DeliveryDispatch')
+  try {
+    await dispatch.setDeliveryAvailability(true)
+    assert.match(dispatch.availabilityError, /Réglages de livraison/)
+    assert.equal(f.calls.some(call => call.method === 'put'), false)
+    record = { ...settings(), enabled: false }
+    await f.dispatch('operatorLoad', { resource: 'settings' })
+    await dispatch.setDeliveryAvailability(true)
+    assert.equal(dispatch.requestedAvailability, null)
+    assert.equal(f.store.state.delivery.operator.settings.enabled, false)
+    assert.equal(f.calls.filter(call => call.method === 'put').length, 1)
+    await cashierDispatch.setDeliveryAvailability(true)
+    assert.equal(restricted.calls.length, 0)
+  } finally { dispatch.$destroy(); cashierDispatch.$destroy() }
 })
 
 test('resolved source-insufficient refund cannot create success and lost refund always replays same original source', async () => {

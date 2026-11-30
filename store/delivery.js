@@ -123,6 +123,7 @@ export const mutations = {
   },
   OPERATOR_DATA(state, { resource, result, courierId, deliveryId }) {
     const operator = state.operator
+    if (resource === 'settings' && operator.settings && result?.revision < operator.settings.revision) return
     if (resource === 'balance') operator.balances = { ...operator.balances, [courierId]: result }
     else if (resource === 'eligibility') operator.eligibility = { ...operator.eligibility, [deliveryId]: result }
     else if (resource === 'detail') {
@@ -301,6 +302,7 @@ export const actions = {
     const sequence = state.operator.sequence
     const body = { ...clone(settings), expectedRevision: settings.revision }
     delete body.shopId
+    commit('OPERATOR_ERROR', null)
     try {
       const result = unwrap(await api(this).request({ method: 'put', path: '/delivery/settings', body }))
       if (sequence !== state.operator.sequence || identity !== operatorIdentity(rootState)) return null

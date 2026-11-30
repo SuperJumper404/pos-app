@@ -26,11 +26,6 @@
       <v-alert v-if="originSaved" type="success" text role="status" class="mt-3 mb-0">Adresse de départ enregistrée.</v-alert>
     </section>
     <v-form v-if="form" @submit.prevent="save">
-      <section class="settings-section" aria-labelledby="delivery-availability-heading">
-        <h2 id="delivery-availability-heading">Disponibilité</h2>
-        <v-switch v-model="form.enabled" label="Accepter les nouvelles commandes en livraison" hide-details :disabled="saving" />
-        <p v-if="!form.enabled" class="settings-help mt-2">Les commandes déjà acceptées restent à traiter pendant la pause.</p>
-      </section>
       <section class="settings-section" aria-labelledby="delivery-rates-heading">
         <h2 id="delivery-rates-heading">Zone et frais de livraison</h2>
         <p class="settings-help">Fixez les frais selon la distance à vol d’oiseau depuis l’adresse de départ. Le dernier palier délimite la zone de livraison.</p>
@@ -92,7 +87,17 @@ export default {
     },
   },
   watch: {
-    settings: { immediate: true, handler(value) { if (value && !this.savingOrigin) this.useSettings(value) } },
+    settings: { immediate: true, handler(value, previous) {
+      if (!value || this.savingOrigin) return
+      const availabilityOnly = previous && value.enabled !== previous.enabled && Object.keys(value).every(key =>
+        ['enabled', 'revision', 'originDisplay'].includes(key) || JSON.stringify(value[key]) === JSON.stringify(previous[key]))
+      if (availabilityOnly && this.form) {
+        this.form.enabled = value.enabled
+        if (this.form.revision === previous.revision) this.form.revision = value.revision
+      } else {
+        this.useSettings(value)
+      }
+    } },
   },
   methods: {
     useSettings(value) {
