@@ -14,6 +14,7 @@ export default {
 .delivery-state {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   min-height: 27px;
   padding: 3px 9px;
   border-radius: var(--se-radius-sm);
@@ -22,7 +23,7 @@ export default {
   font-size: var(--se-font-meta);
   font-weight: 600;
   line-height: 1.35;
-  white-space: nowrap;
+  text-align: center;
 }
 .delivery-state--active { color: var(--se-color-primary-hover); background: var(--se-color-primary-soft); }
 .delivery-state--attention { color: var(--se-color-warning-ink); background: var(--se-color-warning-soft); }

@@ -1,7 +1,7 @@
 const status = {
   unassigned: { label: 'À attribuer', tone: 'attention' },
   assigned: { label: 'Attribuée', tone: 'active' },
-  in_transit: { label: 'En livraison', tone: 'active' },
+  in_transit: { label: 'En cours de livraison', tone: 'active' },
   issue: { label: 'À résoudre', tone: 'attention' },
   delivered: { label: 'Livrée', tone: 'success' },
   failed: { label: 'Échec', tone: 'error' },

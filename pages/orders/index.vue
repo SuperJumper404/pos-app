@@ -173,6 +173,9 @@
           >
             Annulée
           </v-chip>
+          <div v-if="item.delivery_status" class="orders-delivery-status">
+            <DeliveryStatus :value="item.delivery_status" />
+          </div>
         </template>
         <template #[`item.actions`]="{ item }">
           <div class="orders-actions">
@@ -290,6 +293,7 @@
               >
                 {{ orderLaneStatusText(order) }}
               </v-chip>
+              <DeliveryStatus v-if="order.delivery_status" :value="order.delivery_status" />
             </div>
             <div class="orders-lane-order__actions">
               <v-btn
@@ -366,6 +370,7 @@
   </v-container>
 </template>
 <script>
+import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import formatdate from '@/helpers/formatdate'
 import moment from 'moment'
 import price from '@/helpers/price'
@@ -379,6 +384,7 @@ const {
   isProviderRefundable,
 } = require('@/helpers/paymentStatus')
 export default {
+  components: { DeliveryStatus },
   mixins: [formatdate, price],
   middleware: 'auth',
   data() {
@@ -1439,6 +1445,8 @@ export default {
   flex-direction: column;
   gap: 6px;
 }
+
+.orders-delivery-status { margin-top: 4px; }
 
 .orders-lane-order__total {
   color: var(--se-color-text);

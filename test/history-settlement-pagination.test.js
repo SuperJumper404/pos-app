@@ -1,6 +1,7 @@
 const assert = require('assert')
 const Vue = require('vue')
 const { validHistoryPage } = require('../helpers/history')
+const { deliveryStatus } = require('../helpers/deliveryPresentation')
 const load = require('./helpers/vue-component')
 
 const eventAt = '2026-11-12T10:00:00Z'
@@ -35,8 +36,9 @@ for (const invalid of invalidSettlements) {
 assert.strictEqual(validHistoryPage({ items: [settlement, settlement], total: 2 }), false)
 assert.strictEqual(validHistoryPage({ items: [{ ...order, entryType: 'unknown' }], total: 1 }), false)
 
-const { component, template } = load('pages/history/index.vue', { TakeawayChip: {}, VatBreakdown: {},
-  TerminalPaymentAttachments: {}, formatdate: {}, price: {}, moment: require('moment'), groupCustomizationSelections: () => [] })
+const DeliveryStatus = { name: 'DeliveryStatus', props: ['value'], render(h) { return h('span', deliveryStatus(this.value).label) } }
+const { component, template } = load('pages/history/index.vue', { DeliveryStatus, TakeawayChip: {}, VatBreakdown: {},
+  TerminalPaymentAttachments: {}, OrderCustomerContact: {}, formatdate: {}, price: {}, moment: require('moment'), groupCustomizationSelections: () => [] })
 const find = (node, predicate) => node && (predicate(node) ? node : (node.children || []).map(childNode => find(childNode, predicate)).find(Boolean))
 const calls = []
 const routes = []
@@ -55,6 +57,15 @@ const run = async () => {
   assert.strictEqual(table.data.attrs['item-key'], 'rowKey')
   assert.strictEqual(table.data.attrs['server-items-length'], 28)
   const slots = table.data.scopedSlots
+  const statusCell = item => ({ children: [].concat(slots['item.status']({ item })) })
+  const findDeliveryBadge = item => find(statusCell(item), node => node.componentOptions?.Ctor.options.name === 'DeliveryStatus')
+  assert.equal(findDeliveryBadge({ ...order, status: 3 }), undefined, 'finishing preparation alone does not set a delivery status')
+  assert.equal(findDeliveryBadge(terminal), undefined)
+  for (const [status, label] of [['in_transit', 'En cours de livraison'], ['delivered', 'Livrée']]) {
+    const finishedOrder = { ...order, status: 3, delivery_status: status }
+    assert.ok(find(statusCell(finishedOrder), node => node.text?.trim() === 'Terminée'))
+    assert.equal(deliveryStatus(findDeliveryBadge(finishedOrder).componentOptions.propsData.value).label, label)
+  }
   const expansion = { children: [].concat(slots['item.data-table-expand']({ item: settlement, expand: () => {}, isExpanded: false })) }
   const expandButton = find(expansion, node => node.tag === 'v-btn')
   assert.ok(expandButton, 'A settlement must expose the archive links expansion')

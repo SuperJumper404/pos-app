@@ -273,6 +273,9 @@
           </v-chip>
           <v-chip v-if="item.status === 3" color="primary"> Terminée </v-chip>
           <v-chip v-if="item.status === 4" color="warning"> Annulée </v-chip>
+          <div v-if="item.entryType === 'order' && item.delivery_status" class="mt-1">
+            <DeliveryStatus :value="item.delivery_status" />
+          </div>
         </template>
         <template #[`item.actions`]="{ item }">
           <div class="history-row-actions">
@@ -323,6 +326,7 @@
 </template>
 <script>
 import TakeawayChip from '@/components/orders/TakeawayChip'
+import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import OrderCustomerContact from '@/components/orders/OrderCustomerContact.vue'
 import VatBreakdown from '@/components/orders/VatBreakdown'
 import TerminalPaymentAttachments from '@/components/history/TerminalPaymentAttachments.vue'
@@ -336,7 +340,7 @@ const {
 } = require('@/helpers/paymentStatus')
 const { attemptStorageKey, positiveId, terminalStatusText, terminalStatusColor } = require('@/helpers/standaloneTerminal')
 export default {
-  components: { TakeawayChip, VatBreakdown, TerminalPaymentAttachments, OrderCustomerContact },
+  components: { TakeawayChip, DeliveryStatus, VatBreakdown, TerminalPaymentAttachments, OrderCustomerContact },
   mixins: [formatdate, price],
   middleware: 'auth',
   data() {

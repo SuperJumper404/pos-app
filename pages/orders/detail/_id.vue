@@ -39,6 +39,7 @@
                 </v-icon>
                 {{ detailStatusMeta.label }}
               </v-chip>
+              <DeliveryStatus v-if="orderSummary.delivery_status" :value="orderSummary.delivery_status" />
             </div>
             <div
               v-if="orderPaymentStatus"
@@ -568,6 +569,7 @@
 <script>
 import OrderEditModal from '@/components/orders/OrderEditModal'
 import OrderCustomerContact from '@/components/orders/OrderCustomerContact.vue'
+import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import TakeawayChip from '@/components/orders/TakeawayChip'
 import VatBreakdown from '@/components/orders/VatBreakdown'
 import DeliveryCheckout from '@/components/delivery/DeliveryCheckout.vue'
@@ -605,6 +607,7 @@ export default {
   components: {
     OrderEditModal,
     OrderCustomerContact,
+    DeliveryStatus,
     TakeawayChip,
     VatBreakdown,
     DeliveryCheckout,

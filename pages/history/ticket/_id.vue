@@ -26,6 +26,7 @@
           <div>
             <div class="history-ticket-header__meta">
               <TakeawayChip :value="dataArchivedOrder.is_takeaway" :fulfillment-type="dataArchivedOrder.fulfillment_type" />
+              <DeliveryStatus v-if="dataArchivedOrder.delivery_status" :value="dataArchivedOrder.delivery_status" />
               <span>{{ currentDate }}</span>
             </div>
             <h1>Ticket #{{ receiptPayload.orderNumber }}</h1>
@@ -181,6 +182,7 @@
 </template>
 <script>
 import TakeawayChip from '@/components/orders/TakeawayChip'
+import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 // import formatdate from '@/helpers/formatdate'
 import price from '@/helpers/price'
 // import moment from 'moment'
@@ -220,7 +222,7 @@ const parseCardReceiptDetails = (value) => {
 }
 
 export default {
-  components: { TakeawayChip },
+  components: { TakeawayChip, DeliveryStatus },
   mixins: [price],
   data() {
     return {

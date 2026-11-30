@@ -76,6 +76,9 @@ assert.match(detailSource, /<span class="order-detail-header__label">Table<\/spa
 assert.match(detailSource, /{{ orderTableLabel }}/)
 assert.match(detailSource, /<span class="order-detail-header__label">Statut<\/span>/)
 assert.match(detailSource, /{{ detailStatusMeta\.label }}/)
+assert.match(detailSource, /<DeliveryStatus v-if="orderSummary\.delivery_status" :value="orderSummary\.delivery_status"/)
+assert.match(ordersSource, /<DeliveryStatus :value="item\.delivery_status"/)
+assert.match(ordersSource, /<DeliveryStatus v-if="order\.delivery_status" :value="order\.delivery_status"/)
 assert.match(detailSource, /:color="detailStatusMeta\.color"/)
 assert.match(
   detailSource,
