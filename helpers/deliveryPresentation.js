@@ -18,6 +18,21 @@ const deliveryReferenceStatus = value => {
   return { label: 'Livraison', tone: 'attention' }
 }
 
+const groupDeliveryMissions = missions => {
+  const groups = { operational: [], unassigned: [], ongoing: [], issue: [], closed: [] }
+  for (const row of missions) {
+    const status = row.deliveryStatus
+    if (['delivered', 'failed', 'canceled'].includes(status)) {
+      groups.closed.push(row)
+      continue
+    }
+    groups.operational.push(row)
+    if (status === 'unassigned' || status === 'issue') groups[status].push(row)
+    if (status === 'assigned' || status === 'in_transit') groups.ongoing.push(row)
+  }
+  return groups
+}
+
 const deliveryAddressLabel = ({ street, line1, postalCode, city } = {}) => (
   [street || line1, [postalCode, city].filter(Boolean).join(' ')].filter(Boolean).join(', ')
 )
@@ -32,4 +47,4 @@ const deliveryMoney = cents => Number.isSafeInteger(cents)
   ? new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(cents / 100)
   : 'Indisponible'
 
-module.exports = { deliveryStatus, deliveryReferenceStatus, deliveryAddressLabel, deliveryPhoneLink, deliveryMoney }
+module.exports = { deliveryStatus, deliveryReferenceStatus, groupDeliveryMissions, deliveryAddressLabel, deliveryPhoneLink, deliveryMoney }

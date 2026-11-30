@@ -167,22 +167,25 @@ test('delivery list shows the order reference, total, distance and preparation c
   component.$destroy()
 })
 
-test('the delivery overview counts active and recently delivered missions independently of table filters', async () => {
+test('the delivery overview sits above the tabs and remains independent of table filters', async () => {
   const statuses = ['unassigned', 'assigned', 'in_transit', 'issue', 'delivered', 'failed', 'canceled']
   const rows = statuses.map((deliveryStatus, index) => ({ ...mission(), id: String(index + 1), deliveryStatus }))
-  const f = fixture(cashier, () => ({ data: rows }))
-  const component = mountedComponent(f, 'DeliveryDispatch')
+  const f = fixture(cashier, call => call.path === '/deliveries' ? { data: rows } : null)
+  const { page, child } = mountedPage(f)
   try {
-    assert.match(component.$el.textContent, /Chargement des livraisons/)
-    await f.dispatch('operatorLoad', { resource: 'missions' })
-    await Vue.nextTick()
+    await drainVue()
+    const component = child('DeliveryDispatch')
+    const classes = className => page.$el.childNodes.findIndex(node => (node.attrs.class || '').split(' ').includes(className))
+    const overviewIndex = classes('delivery-overview')
+    assert.ok(overviewIndex >= 0 && overviewIndex < classes('delivery-tabs'))
     component.filter = 'closed'
     component.search = 'aucun résultat'
     await Vue.nextTick()
-    assert.deepEqual(component.overviewStats.map(stat => stat.value), [1, 2, 1, 1])
-    assert.match(component.$el.textContent, /Flux de livraison\s+4 livraisons actives/)
+    assert.deepEqual(page.overviewStats.map(stat => stat.value), [1, 2, 1, 1])
+    assert.match(page.$el.textContent, /Flux de livraison\s+4 livraisons actives/)
+    assert.doesNotMatch(component.$el.textContent, /Flux de livraison/)
     assert.equal(component.filteredMissions.length, 0)
-  } finally { component.$destroy() }
+  } finally { page.$destroy() }
 })
 
 test('delivery detail keeps the total in the footer and groups the contact and items in the body', () => {

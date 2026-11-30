@@ -5,6 +5,24 @@
       <v-btn outlined class="se-order-action text-none" :loading="busy" @click="refresh">Actualiser <v-icon small right>mdi-refresh</v-icon></v-btn>
     </header>
     <template v-if="scopeReady">
+      <section v-if="tab === 0" class="delivery-overview" aria-labelledby="delivery-overview-title">
+        <div class="delivery-overview__lead">
+          <span class="delivery-overview__icon delivery-overview__icon--primary"><v-icon aria-hidden="true">mdi-truck-fast-outline</v-icon></span>
+          <div>
+            <h2 id="delivery-overview-title">Flux de livraison</h2>
+            <p>{{ overviewStatus }}</p>
+          </div>
+        </div>
+        <ul class="delivery-overview__stats">
+          <li v-for="stat in overviewStats" :key="stat.label" class="delivery-overview__stat">
+            <span class="delivery-overview__icon" :class="'delivery-overview__icon--' + stat.tone"><v-icon small aria-hidden="true">{{ stat.icon }}</v-icon></span>
+            <div>
+              <strong>{{ operator.missionsLoaded ? stat.value : '—' }}</strong>
+              <span class="delivery-overview__label">{{ stat.label }}</span>
+            </div>
+          </li>
+        </ul>
+      </section>
       <v-tabs v-model="tab" show-arrows class="delivery-tabs" aria-label="Tâches de livraison">
         <v-tab v-for="item in visibleTabs" :key="item.value"><v-icon left small>{{ item.icon }}</v-icon>{{ item.text }}</v-tab>
       </v-tabs>
@@ -24,6 +42,7 @@ import DeliveryDispatch from '@/components/delivery/DeliveryDispatch.vue'
 import DeliveryCashRemittances from '@/components/delivery/DeliveryCashRemittances.vue'
 import DeliverySettings from '@/components/delivery/DeliverySettings.vue'
 import { operatorIdentity } from '@/store/delivery'
+const { groupDeliveryMissions } = require('@/helpers/deliveryPresentation')
 const { isDeliveryAdmin, canOperateDelivery } = require('@/helpers/staffRoles')
 
 export default {
@@ -35,13 +54,29 @@ export default {
     { value: 'settings', text: 'Réglages de livraison', icon: 'mdi-tune-variant' },
   ] }),
   computed: {
+    operator() { return this.$store.state.delivery.operator },
+    missionGroups() { return groupDeliveryMissions(this.operator.missions) },
+    overviewStatus() {
+      if (!this.operator.missionsLoaded) return this.operator.error ? 'Aperçu indisponible' : 'Chargement des livraisons…'
+      const active = this.missionGroups.operational.length
+      return active > 1 ? `${active} livraisons actives` : `${active} livraison active`
+    },
+    overviewStats() {
+      const { unassigned, ongoing, issue, closed } = this.missionGroups
+      return [
+        { label: 'À attribuer', value: unassigned.length, icon: 'mdi-account-plus-outline', tone: 'warning' },
+        { label: 'En cours', value: ongoing.length, icon: 'mdi-bike-fast', tone: 'primary' },
+        { label: 'À résoudre', value: issue.length, icon: 'mdi-alert-circle-outline', tone: 'danger' },
+        { label: 'Livrées récemment', value: closed.filter(row => row.deliveryStatus === 'delivered').length, icon: 'mdi-check-circle-outline', tone: 'success' },
+      ]
+    },
     admin() { return isDeliveryAdmin(this.$store.state.users.user) },
     visibleTabs() { return this.admin ? this.tabs : this.tabs.slice(0, 2) },
     actorKey() { return operatorIdentity(this.$store.state) },
     authorized() { return this.$store.state.authenticated !== false && canOperateDelivery(this.$store.state.users.user) },
-    scopeReady() { return this.authorized && this.$store.state.delivery.operator.identity === this.actorKey },
-    error() { return this.$store.state.delivery.operator.error },
-    busy() { return this.$store.state.delivery.operator.loading > 0 },
+    scopeReady() { return this.authorized && this.operator.identity === this.actorKey },
+    error() { return this.operator.error },
+    busy() { return this.operator.loading > 0 },
   },
   watch: { actorKey() { this.tab = 0; this.refresh() } },
   mounted() { this.refresh() },
@@ -64,6 +99,56 @@ export default {
 .delivery-workspace { padding: var(--se-space-5); color: var(--se-color-text); }
 .delivery-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .delivery-heading h1 { font-size: var(--se-font-display); font-weight: var(--se-weight-bold); line-height: var(--se-line-tight); }
+.delivery-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--se-space-3);
+  margin-bottom: var(--se-space-5);
+}
+.delivery-overview__lead, .delivery-overview__stat {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 76px;
+  gap: var(--se-space-3);
+  padding: var(--se-space-3);
+  border: 1px solid var(--se-color-border);
+  border-radius: var(--se-radius-md);
+  background: var(--se-color-surface);
+}
+.delivery-overview__lead { flex: 1 1 240px; padding-inline: var(--se-space-4); }
+.delivery-overview__lead h2 { font-size: var(--se-font-title-sm); line-height: var(--se-line-tight); }
+.delivery-overview__lead p { margin: var(--se-space-1) 0 0; color: var(--se-color-text-muted); font-size: var(--se-font-small); }
+.delivery-overview .delivery-overview__stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: 3 1 570px;
+  min-width: 0;
+  gap: var(--se-space-2);
+  padding: 0;
+  list-style: none;
+}
+.delivery-overview__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--se-radius-lg);
+}
+.delivery-overview__lead .delivery-overview__icon { width: 46px; height: 46px; }
+.delivery-overview__icon--primary { background: var(--se-color-primary-soft); color: var(--se-color-primary-hover); }
+.delivery-overview__icon--warning { background: var(--se-color-warning-soft); color: var(--se-color-warning-ink); }
+.delivery-overview__icon--danger { background: var(--se-color-danger-soft); color: var(--se-color-danger); }
+.delivery-overview__icon--success { background: var(--se-color-success-soft); color: var(--se-color-success-ink); }
+.delivery-overview__icon .v-icon { color: currentColor; }
+.delivery-overview__stat strong { display: block; font-size: var(--se-font-title); font-variant-numeric: tabular-nums; line-height: var(--se-line-tight); }
+.delivery-overview__label { display: block; margin-top: var(--se-space-1); color: var(--se-color-text-muted); font-size: var(--se-font-caption); font-weight: var(--se-weight-semibold); }
+@media (max-width: 700px) {
+  .delivery-overview .delivery-overview__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .delivery-overview__stat { min-height: 64px; gap: var(--se-space-2); }
+}
 .delivery-tabs { border: 1px solid var(--se-color-border); border-radius: var(--se-radius-md) var(--se-radius-md) 0 0; overflow: hidden; }
 .delivery-panel { min-width: 0; padding: 20px; border: 1px solid var(--se-color-border); border-top: 0; border-radius: 0 0 var(--se-radius-md) var(--se-radius-md); background: var(--se-color-surface); }
 .delivery-workspace ::v-deep .v-btn { min-height: 44px; letter-spacing: 0; }
