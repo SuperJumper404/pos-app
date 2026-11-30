@@ -29,7 +29,6 @@
       </template>
       <template #[`item.paymentStatus`]="{ item }">
         <OrderPaymentStatus :delivery="item" />
-        <div v-if="item.remainingDueCents" class="payment-due">{{ money(item.remainingDueCents) }} à encaisser</div>
       </template>
       <template #[`item.deliveryStatus`]="{ item }"><DeliveryStatus :value="item.deliveryStatus" /></template>
       <template #[`item.courierId`]="{ item }">{{ courierName(item.courierId) }}</template>
@@ -299,7 +298,6 @@ export default {
 .dispatch-table { border-radius: 0 0 var(--se-radius-md) var(--se-radius-md); }
 .row-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .row-actions .v-btn.se-order-action { min-height: 32px; }
-.payment-due { margin-top: 3px; font-size: var(--se-font-meta); color: var(--se-color-warning-ink); }
 .pending-attempts { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 14px 0; }
 .pending-attempts .v-btn { max-width: 100%; height: auto; min-height: 44px; }
 .pending-attempts ::v-deep .v-btn__content { white-space: normal; overflow-wrap: anywhere; }
