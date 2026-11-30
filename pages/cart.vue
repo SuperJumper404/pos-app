@@ -175,13 +175,13 @@
             :cashier="!isSiteCheckout"
             :customer-draft="{ name: formuser.customer, contactPhone: formuser.phone }"
             :phone-profile="clientPhoneResult && clientPhoneResult.customer"
+            :customer-session="siteCheckoutSession"
             :disabled="loadingBtn || stripePreparing"
             :locked="deliveryAttemptLocked"
             @quote="acceptDeliveryQuote"
             @address="deliveryResolution = $event"
             @ready="deliveryConfirmed = $event"
             @customer="selectDeliveryCustomer"
-            @verified-profile="selectVerifiedProfile"
           />
           <v-alert v-if="deliveryAttemptLocked" type="info" text>
             Cette tentative reste liee a son adresse et a son total initial.
@@ -248,12 +248,27 @@
                 label="Numéro de téléphone"
                 :rules="customerPhoneRules"
                 placeholder="06 12 34 56 78"
-                :hint="isSiteCheckout ? 'Confirmez ce numéro pour accéder à votre profil.' : clientLookupEnabled ? 'Le numéro permet de retrouver la fiche client.' : ''"
-                :persistent-hint="clientLookupEnabled || isSiteCheckout"
+                :hint="clientLookupEnabled ? 'Le numéro permet de retrouver la fiche client.' : ''"
+                :persistent-hint="clientLookupEnabled"
                 validate-on-blur
                 class="mb-5"
                 :required="customerPhoneRequired"
               ></v-text-field>
+              <template v-if="siteCheckoutPhone && !deliveryAttemptLocked && !qrOrderFormLocked">
+                <div v-if="siteCheckoutSession" class="d-flex flex-wrap align-center mb-3">
+                  <span class="text-body-2" role="status"><v-icon small left color="success">mdi-check-circle-outline</v-icon>{{ siteVerifiedProfile ? 'Profil retrouvé' : 'Numéro vérifié' }}</span>
+                  <v-btn text small class="text-none" :disabled="loadingBtn || stripePreparing" @click="siteGuestPhone = siteCheckoutPhone">Continuer en invité</v-btn>
+                </div>
+                <CustomerCodeLogin
+                  v-else-if="siteCheckoutAccount && siteCheckoutPhone !== siteGuestPhone"
+                  :key="`${checkoutShopId}:${siteCheckoutPhone}`"
+                  :initial-phone="siteCheckoutPhone"
+                  :disabled="loadingBtn || stripePreparing || siteProfileLoading"
+                  class="mb-3"
+                  phone-only
+                  @authenticated="acceptSitePhoneVerification"
+                />
+              </template>
               <p v-if="clientPhoneResult && clientPhonePoints != null" class="mt-n4 mb-4 text-body-2" role="status"><strong>{{ clientPhoneResult.created && !clientPhoneResult.knownFromHistory ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</p>
               <p v-else-if="clientPhoneMessage" class="mt-n4 mb-4 text-body-2 text--secondary" role="status">{{ clientPhoneMessage }}</p>
               <v-checkbox
@@ -554,7 +569,7 @@ import { buildCheckoutIntentSignature as buildCheckoutPayloadSignature, buildCou
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
 import { validateCustomerPhone } from '@/helpers/customerPhone'
 import terminalCheckout from '@/mixins/terminalCheckout'
-import { phoneLookupMixin, matchingFrozenPhoneSession } from '@/helpers/clientPhone'
+import { completePhone, phoneLookupMixin, matchingFrozenPhoneSession } from '@/helpers/clientPhone'
 import {
   applyServerQuoteToCart,
   findCartTargetForCheckoutError,
@@ -574,6 +589,7 @@ export default {
     ProductCustomizationWizard,
     CustomizationSummary,
     DeliveryCheckout: () => import('@/components/delivery/DeliveryCheckout.vue'),
+    CustomerCodeLogin: () => import('@/components/customer/CustomerCodeLogin.vue'),
     LoyaltyCheckout: () => import('@/components/loyalty/LoyaltyCheckout.vue'),
   },
   mixins: [price, terminalCheckout, phoneLookupMixin],
@@ -699,6 +715,10 @@ export default {
       isTakeaway: false,
     },
     verifiedProfileFields: {},
+    siteProfile: null,
+    siteProfileLoading: false,
+    sitePhoneProof: null,
+    siteGuestPhone: '',
     // Pour le moment on a que l'espece
     items: ['Carte Bleu ', 'Espèce', 'Ticket Restaurant'],
   }),
@@ -717,6 +737,24 @@ export default {
     deliveryTrackingScope() { return [this.$store.state.cart, this.$store.state.cart?.deliveryTrackingGeneration,
       this.checkoutShopId, this.fulfillmentType] },
     isSiteCheckout() { return (this.$store.state.users && this.$store.state.users.user.order_source || localStorage.getItem('order_source')) === 'web' },
+    siteCheckoutShopId() { return this.isSiteCheckout && !this.isOrderEditActive ? this.checkoutShopId : null },
+    siteCheckoutPhone() { return this.siteCheckoutShopId && completePhone(this.formuser.phone) || '' },
+    siteCheckoutAccount() {
+      const account = this.$store.state.customer
+      return this.siteCheckoutShopId && account?.shopId === this.siteCheckoutShopId ? account : null
+    },
+    siteAccountSession() { return this.siteCheckoutAccount?.session || null },
+    siteCheckoutSession() {
+      const session = this.siteAccountSession
+      const phone = this.siteCheckoutPhone
+      if (!session || !phone || phone === this.siteGuestPhone) return null
+      const savedPhone = this.siteProfile?.session === session && completePhone(this.siteProfile.profile.contactPhone)
+      const proof = this.sitePhoneProof
+      return savedPhone === phone || (proof?.session === session && proof.phone === phone) ? session : null
+    },
+    siteVerifiedProfile() {
+      return this.siteCheckoutSession && this.siteProfile?.session === this.siteCheckoutSession ? this.siteProfile.profile : null
+    },
     deliveryContext() { return this.isSiteCheckout || [0, 1, 4, 5].includes(this.access) },
     isDelivery() { return this.fulfillmentType === 'delivery' },
     deliveryDiscount() { return this.$store.state.delivery && this.$store.state.delivery.discount || { type: 'none', value: 0 } },
@@ -728,6 +766,7 @@ export default {
       }
       const customer = this.$store.state.customer
       if (this.deliveryAttemptLocked && !this.$store.get('cart/clientOrderPayload').customerContextId) return null
+      if (this.isSiteCheckout && !this.deliveryAttemptLocked) return this.siteCheckoutSession
       return (this.isSiteCheckout || [2, 3].includes(this.access)) && customer && customer.shopId === this.checkoutShopId ? customer.session : null
     },
     deliveryPaymentOptions() { return [
@@ -954,6 +993,20 @@ export default {
     },
   },
   watch: {
+    siteCheckoutShopId() {
+      this.siteGuestPhone = ''
+      this.sitePhoneProof = null
+      this.loadSiteCheckoutSession()
+    },
+    siteAccountSession: {
+      immediate: true,
+      handler(session) { this.readSiteCheckoutProfile(session) },
+    },
+    siteCheckoutPhone(phone, previous) {
+      if (this.siteGuestPhone === previous) this.siteGuestPhone = ''
+    },
+    siteVerifiedProfile(profile) { this.selectVerifiedProfile(profile) },
+    siteCheckoutSession() { this.handleStripeCheckoutChange() },
     qrCheckoutAwaitingReceipt() {
       this.qrAutoResume?.schedule()
     },
@@ -1057,6 +1110,7 @@ export default {
       this.$store.dispatch('servicePoints/getAll'),
     ])
     this.loadPage = false
+    this.loadSiteCheckoutSession()
     if (this.phoneLookupEnabled && this.$route?.query?.payment_intent) {
       const query = { ...this.$route.query }
       delete query.payment_intent
@@ -1088,6 +1142,28 @@ export default {
     this.clearStripeAutoPrepareTimeout()
   },
   methods: {
+    loadSiteCheckoutSession() {
+      const shopId = this.siteCheckoutShopId
+      if (!Number.isSafeInteger(shopId) || shopId <= 0 || this.deliveryAttemptLocked) return
+      const account = this.$store.state.customer
+      if (!account || account.shopId !== shopId) return this.$store.dispatch('customer/loadSession', { shopId })
+      if (!account.channelsLoaded && !account.busy) return this.$store.dispatch('customer/loadChannels')
+    },
+    async readSiteCheckoutProfile(session) {
+      this.siteProfile = null
+      this.siteProfileLoading = Boolean(session) && !this.deliveryAttemptLocked
+      if (!this.siteProfileLoading) return
+      try {
+        const profile = await this.$store.dispatch('customer/loadProfile')
+        if (!this._isDestroyed && this.siteAccountSession === session && profile) this.siteProfile = { session, profile }
+      } finally {
+        if (!this._isDestroyed && this.siteAccountSession === session) this.siteProfileLoading = false
+      }
+    },
+    acceptSitePhoneVerification(phone) {
+      const session = this.siteAccountSession
+      if (session && phone && phone === this.siteCheckoutPhone) this.sitePhoneProof = { session, phone }
+    },
     startQrAutoResume() {
       this.qrRecoveryOnline = navigator.onLine !== false
       this.qrAutoResume = createQrAutoResume({

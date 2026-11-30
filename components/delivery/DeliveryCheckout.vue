@@ -1,15 +1,6 @@
 <template>
   <section class="delivery-checkout" :class="{ 'delivery-checkout--dialog': orderDialog }">
     <v-select v-if="!hideMode" :value="value" :items="modes" label="Mode de remise" outlined :disabled="disabled || locked" @change="selectMode" />
-    <template v-if="site && !locked">
-      <div class="delivery-account-actions">
-        <span v-if="session"><v-icon small>mdi-account-check-outline</v-icon> Compte connecté</span>
-        <v-btn v-if="session" text :disabled="disabled" @click="logout">Continuer en invité</v-btn>
-        <v-btn v-else text :disabled="disabled" @click="loginOpen = !loginOpen"><v-icon left>mdi-account-outline</v-icon>{{ loginOpen ? 'Continuer en invité' : 'Retrouver mon profil' }}</v-btn>
-      </div>
-      <CustomerCodeLogin v-if="loginOpen && !session" :shop-id="shopId" :initial-phone="customerPhone" />
-      <v-alert v-if="accountError" type="warning" text>{{ accountError }}</v-alert>
-    </template>
     <template v-if="value === 'delivery'">
       <v-alert v-if="!available && !locked" type="warning" text role="alert">La livraison est indisponible. Votre panier est conserve.</v-alert>
       <template v-if="!locked">
@@ -66,7 +57,6 @@
 
 <script>
 import DeliveryAddressInput from '@/components/delivery/DeliveryAddressInput.vue'
-import CustomerCodeLogin from '@/components/customer/CustomerCodeLogin.vue'
 import CustomerAddressSummary from '@/components/customer/CustomerAddressSummary.vue'
 import { operatorIdentity } from '@/store/delivery'
 const { buildAddressDisplayQueue } = require('@/helpers/deliveryAddressDisplay')
@@ -74,7 +64,7 @@ const { parseDeclarationCents } = require('@/helpers/cashReconciliation')
 const { completePhone } = require('@/helpers/clientPhone')
 
 export default {
-  components: { DeliveryAddressInput, CustomerCodeLogin, CustomerAddressSummary },
+  components: { DeliveryAddressInput, CustomerAddressSummary },
   props: {
     shopId: { type: Number, required: true },
     cart: { type: Array, default: () => [] },
@@ -88,9 +78,10 @@ export default {
     cashier: { type: Boolean, default: false },
     customerDraft: { type: Object, default: null },
     phoneProfile: { type: Object, default: null },
+    customerSession: { type: Object, default: null },
   },
   data: () => ({ resolution: null, currentQuote: null, quotedBasis: null, confirmedBasis: null, sequence: 0, loading: false,
-    error: '', loginOpen: false, selectedAddressId: null, profileId: null, profileAddresses: [],
+    error: '', selectedAddressId: null, profileId: null, profileAddresses: [],
     automaticProfileId: null, addressDraftVersion: 0, customerQuery: '', searching: false,
     newCustomer: { name: '', contactPhone: '' }, saving: false, expiryTimer: null, actorEpoch: 0,
     preview: null, previewError: '', feeSelection: 'auto', customFee: '', recommendedFee: null, showFeeOptions: false }),
@@ -99,8 +90,7 @@ export default {
     customerToCreate() { return this.customerDraft || this.newCustomer },
     available() { return this.delivery.shopId === this.shopId && this.delivery.enabled },
     account() { return this.$store.state.customer },
-    session() { return this.site && this.account && this.account.shopId === this.shopId ? this.account.session : null },
-    accountError() { return this.account && this.account.error && this.account.error.message },
+    session() { return this.site && this.customerSession?.shopId === this.shopId ? this.customerSession : null },
     modes() { return [...(this.site ? [] : [{ text: 'Sur place', value: 'dine_in' }]), { text: 'Emporter', value: 'takeaway' },
       ...(this.available || this.value === 'delivery' ? [{ text: 'Livraison', value: 'delivery', disabled: !this.available }] : [])] },
     customerPhone() { return completePhone(this.customerDraft?.contactPhone) },
@@ -152,6 +142,7 @@ export default {
     shopId() { this.openShop() },
     value(value) {
       if (value !== 'delivery') return this.invalidate()
+      this.loadBook()
       this.applyPhoneProfile(this.phoneProfile)
       this.refreshQuote()
     },
@@ -163,7 +154,6 @@ export default {
     },
     session() {
       if (this.locked) return
-      this.$emit('verified-profile', null)
       if (this.value === 'delivery') {
         this.selectedAddressId = null; this.resolution = null; this.resetAddressPricing(); this.invalidate()
       }
@@ -228,21 +218,12 @@ export default {
       this.automaticProfileId = null
       this.profileAddresses = []
       await this.$store.dispatch('delivery/loadSettings', this.shopId)
-      if (this.site && this.account.shopId !== this.shopId) await this.$store.dispatch('customer/loadSession', { shopId: this.shopId })
       await this.loadBook()
       this.applyPhoneProfile(this.phoneProfile)
     },
     async loadBook() {
-      const session = this.session
-      if (!session) return
-      const addressRead = this.$store.dispatch('customer/loadAddresses')
-      if (this.site) {
-        const profile = await this.$store.dispatch('customer/loadProfile')
-        if (!this._isDestroyed && !this.locked && this.session === session && profile) this.$emit('verified-profile', profile)
-      }
-      await addressRead
+      if (this.session && this.value === 'delivery') await this.$store.dispatch('customer/loadAddresses')
     },
-    async logout() { await this.$store.dispatch('customer/logout'); this.loginOpen = false },
     async searchCustomers() {
       this.searching = true
       this.error = ''
@@ -392,7 +373,6 @@ export default {
 .delivery-saved-book ::v-deep .v-select__selections input { flex: 0 0 0; min-width: 0; padding: 0; }
 .delivery-checkout .v-btn { min-height: 44px; height: auto; white-space: normal; }
 .delivery-checkout ::v-deep .v-btn__content { white-space: normal; }
-.delivery-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .delivery-totals { margin-block: 16px; font-variant-numeric: tabular-nums; }
 .delivery-totals > div { display: flex; justify-content: space-between; gap: 12px; padding-block: 4px; }
 .delivery-totals span { overflow-wrap: anywhere; }

@@ -158,6 +158,7 @@ async function mountCheckout(f, { site = false } = {}) {
   f.store.state.users.user.order_source = site ? 'web' : 'pos'
   const options = compiledComponent('pages/cart.vue', { '@stripe/stripe-js': { loadStripe: () => Promise.resolve(stripe) } })
   options.components.Loading = { functional: true, render: h => h('div') }
+  options.components.CustomerCodeLogin = compiledComponent('components/customer/CustomerCodeLogin.vue')
   const checkout = compiledComponent('components/delivery/DeliveryCheckout.vue')
   checkout.components.DeliveryAddressInput = compiledComponent('components/delivery/DeliveryAddressInput.vue')
   const page = new Vue({ ...options, store: f.store,
@@ -465,6 +466,65 @@ test('a verified web profile fills empty contact fields and clears only its own 
   selectVerifiedProfile.call(page, null)
   assert.equal(page.formuser.customer, '')
   assert.equal(page.formuser.phone, '06 23 45 67 89')
+})
+
+test('web checkout verifies the entered number before it adopts the customer profile', async () => {
+  const f = fixture()
+  const requests = []
+  f.store.$customerApi = {
+    browserBinding: () => 'b'.repeat(64),
+    async request({ path, body }) {
+      requests.push({ path, body })
+      if (path.startsWith('/shopInfo')) return { shop_name: 'Fixture' }
+      if (path === '/customer-auth/channels') return { sms: true, email: true }
+      if (path === '/customer-auth/session') throw Object.assign(new Error('No session'), { status: 401 })
+      if (path === '/customer-auth/challenges') {
+        return { challengeId: '91', expiresAt: '2099-01-01T00:00:00Z', status: 'sent' }
+      }
+      if (path === '/customer-auth/verify') return personal
+      if (path === '/customer/profile') return { id: personal.customerId, shopId: 7, name: 'Client retrouvé', contactPhone: null }
+      if (path === '/customer/addresses') return [{ id: '92', label: 'Domicile' }]
+      throw new Error(`Unexpected request: ${path}`)
+    },
+  }
+  await f.store.dispatch('cart/setTocart', copy(cart))
+  const { page } = await mountCheckout(f, { site: true })
+  try {
+    const child = name => page.$children.find(component => component.$vnode.componentOptions.tag === name)
+    const login = child('CustomerCodeLogin')
+    assert.equal(login.initialPhone, '+33700000000')
+    assert.deepEqual(login.availableChannels.map(channel => channel.value), ['sms'])
+    assert.equal(page.deliverySession, null)
+    assert.equal(requests.some(request => request.path === '/customer-auth/challenges' || request.path === '/customer/profile'), false)
+    await login.sendCode()
+    assert.equal(requests.find(request => request.path === '/customer-auth/challenges').body.destination, '+33700000000')
+    login.code = '123456'
+    await login.verify()
+    await drainVue()
+    assert.equal(page.formuser.customer, 'Client retrouvé')
+    assert.equal(page.formuser.phone, '0700000000')
+    assert.equal(page.deliverySession.customerId, personal.customerId)
+    page.fulfillmentType = 'delivery'
+    await drainVue()
+    assert.equal(child('DeliveryCheckout').addresses[0].id, '92')
+    page.formuser.phone = '0612345678'
+    await drainVue()
+    assert.equal(page.deliverySession, null)
+    assert.equal(page.formuser.customer, '')
+    assert.equal(child('DeliveryCheckout').addresses.length, 0)
+    assert.equal(child('CustomerCodeLogin').initialPhone, '+33612345678')
+    page.formuser.phone = '07 00 00 00 00'
+    await drainVue()
+    assert.equal(page.formuser.customer, 'Client retrouvé')
+    assert.equal(page.deliverySession.customerId, personal.customerId)
+    assert.equal(requests.filter(request => request.path === '/customer-auth/challenges').length, 1)
+    page.siteGuestPhone = page.siteCheckoutPhone
+    await drainVue()
+    assert.equal(page.deliverySession, null)
+    assert.equal(page.formuser.phone, '07 00 00 00 00')
+  } finally {
+    page.$destroy()
+  }
 })
 
 test('Google actual Vuetify preserves saved addresses on initialization', async () => {
@@ -1543,13 +1603,21 @@ test('staff owned-address adapter remains bearer-scoped with a same-shop persona
   assert(f.calls.every(call => call.credentials === false))
 })
 
-test('explicit switch from delivery to takeaway retains matching customer CSRF context on existing site checkout', () => {
+test('explicit switch from delivery to takeaway retains the verified context for the same phone', async () => {
   const f = fixture()
+  f.store.$customerApi = { async request({ path }) {
+    assert.equal(path, '/customer/profile')
+    return { id: personal.customerId, shopId: 7, name: 'Client retrouvé', contactPhone: '+33700000000' }
+  } }
   f.store.state.users.user.order_source = 'web'
   f.store.commit('customer/RESET', 7)
   f.store.commit('customer/SESSION', personal)
   const page = new Vue({ ...load('pages/cart.vue').default, store: f.store })
   try {
+    assert.equal(page.buildOrderPayload('cash', false).customerSession, null)
+    page.formuser.phone = '07 00 00 00 00'
+    page.fulfillmentType = 'delivery'
+    await drainVue()
     page.fulfillmentType = 'takeaway'
     const payload = page.buildOrderPayload('cash', false)
     assert.equal(payload.customerSession.customerId, personal.customerId)
