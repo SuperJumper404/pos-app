@@ -589,6 +589,9 @@ export default {
 @media (max-width: 600px) { .history-action-button { min-height: 44px; } }
 .history-order-reference { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .history-order-reference > span { white-space: nowrap; }
+@media (min-width: 1264px) {
+  .history-order-reference { flex-wrap: nowrap; min-width: max-content; }
+}
 .history-terminal-status.v-chip { background-color: var(--se-color-surface-muted) !important; color: var(--se-color-text) !important; }
 .history-terminal-status--succeeded.v-chip { background-color: var(--se-color-success-soft) !important; }
 .history-terminal-status--failed.v-chip { background-color: var(--se-color-danger-soft) !important; }
