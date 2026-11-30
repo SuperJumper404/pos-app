@@ -58,12 +58,13 @@ test('the shared directory renders accounts, historical clients, purchases and o
   assert.match(html, /Sans carte/)
   assert.match(html, /Rechercher/)
   assert.match(html, /Créer un client/)
+  assert.doesNotMatch(html, /Rapprocher l’historique/)
   app.$destroy()
 })
 test('manual client creation sends one canonical phone and the selected address proof', async () => {
   const { store, vuetify } = fixture()
   const requests = []
-  store.dispatch = async (action, data) => { requests.push({ action, data }); return { id: '42', created: false } }
+  store.dispatch = (action, data) => { requests.push({ action, data }); return Promise.resolve({ id: '42', created: false }) }
   const Dialog = load('components/clients/ClientCreateDialog.vue').default
   const dialog = new Vue({ ...Dialog, store, vuetify, propsData: { value: true } })
   let selected

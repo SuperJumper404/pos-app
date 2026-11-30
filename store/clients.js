@@ -65,9 +65,6 @@ export const actions = {
     return request(this, context, { lane: 'candidates', params: { q, page: 1, pageSize: 25 }, mutation: 'CANDIDATES' })
   },
   exportCsv(context) { return request(this, context, { lane: 'export', path: '/export', params: { ...context.state.query }, csv: true }) },
-  reconcile(context, dryRun = true) {
-    return request(this, context, { lane: 'action', path: '/reconcile', method: 'post', data: { dryRun } })
-  },
   linkContact(context, { contactKey, customerId }) {
     return request(this, context, { lane: 'action', path: `/contacts/${encodeURIComponent(contactKey)}/link`, method: 'post', data: { customerId } })
   },
