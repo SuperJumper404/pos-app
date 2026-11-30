@@ -178,6 +178,7 @@ test('the delivery overview sits above the tabs and remains independent of table
     const classes = className => page.$el.childNodes.findIndex(node => (node.attrs.class || '').split(' ').includes(className))
     const overviewIndex = classes('delivery-overview')
     assert.ok(overviewIndex >= 0 && overviewIndex < classes('delivery-tabs'))
+    assert.equal(classes('delivery-heading'), -1)
     component.filter = 'closed'
     component.search = 'aucun résultat'
     await Vue.nextTick()

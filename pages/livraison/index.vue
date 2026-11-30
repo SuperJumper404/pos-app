@@ -1,9 +1,5 @@
 <template>
   <v-container fluid class="delivery-workspace">
-    <header class="delivery-heading">
-      <h1>Livraison</h1>
-      <v-btn outlined class="se-order-action text-none" :loading="busy" @click="refresh">Actualiser <v-icon small right>mdi-refresh</v-icon></v-btn>
-    </header>
     <template v-if="scopeReady">
       <section v-if="tab === 0" class="delivery-overview" aria-labelledby="delivery-overview-title">
         <div class="delivery-overview__lead">
@@ -76,7 +72,6 @@ export default {
     authorized() { return this.$store.state.authenticated !== false && canOperateDelivery(this.$store.state.users.user) },
     scopeReady() { return this.authorized && this.operator.identity === this.actorKey },
     error() { return this.operator.error },
-    busy() { return this.operator.loading > 0 },
   },
   watch: { actorKey() { this.tab = 0; this.refresh() } },
   mounted() { this.refresh() },
@@ -97,8 +92,6 @@ export default {
 
 <style scoped>
 .delivery-workspace { padding: var(--se-space-5); color: var(--se-color-text); }
-.delivery-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
-.delivery-heading h1 { font-size: var(--se-font-display); font-weight: var(--se-weight-bold); line-height: var(--se-line-tight); }
 .delivery-overview {
   display: flex;
   flex-wrap: wrap;
