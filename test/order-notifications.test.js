@@ -45,5 +45,7 @@ assert.match(
   'le layout ne doit jamais créer plusieurs timers de commandes'
 )
 assert.match(layoutSource, /beforeDestroy\(\)[\s\S]*?stopOrdersPolling\(\)/)
+assert.match(layoutSource, /navigationBadges\[item\.routeName\]/)
+assert.match(layoutSource, /livraison: this\.deliveryBadgeScope && this\.pendingDeliveryCount > 0/)
 
 console.log('order notification tests passed')

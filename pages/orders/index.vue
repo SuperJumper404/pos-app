@@ -112,11 +112,9 @@
           <div class="order-reference">
             <div class="order-reference__number">
               #{{ item.ordernumber }}
-              <v-chip v-if="item.fulfillment_type === 'delivery'" small color="warning" dark title="Livraison">
-                <v-icon x-small left>mdi-truck-delivery</v-icon>Livraison
-              </v-chip>
+              <DeliveryStatus v-if="isDeliveryOrder(item)" :value="item.delivery_status" order-reference />
               <v-chip
-                v-if="isTakeawayOrder(item)"
+                v-else-if="isTakeawayOrder(item)"
                 small
                 color="warning"
                 dark
@@ -173,9 +171,6 @@
           >
             Annulée
           </v-chip>
-          <div v-if="item.delivery_status" class="orders-delivery-status">
-            <DeliveryStatus :value="item.delivery_status" />
-          </div>
         </template>
         <template #[`item.actions`]="{ item }">
           <div class="orders-actions">
@@ -276,6 +271,7 @@
             <div class="orders-lane-order__main">
               <div class="orders-lane-order__number">
                 #{{ order.ordernumber }}
+                <DeliveryStatus v-if="isDeliveryOrder(order)" :value="order.delivery_status" order-reference />
               </div>
               <div class="orders-lane-order__meta">
                 {{ order.service_point_name || 'Sans table' }}
@@ -293,7 +289,6 @@
               >
                 {{ orderLaneStatusText(order) }}
               </v-chip>
-              <DeliveryStatus v-if="order.delivery_status" :value="order.delivery_status" />
             </div>
             <div class="orders-lane-order__actions">
               <v-btn
@@ -628,8 +623,10 @@ export default {
     unlockOrderPrint(order) {
       this.$delete(this.printingOrderIds, order.id)
     },
+    isDeliveryOrder(item) {
+      return item.fulfillment_type === 'delivery' || item.delivery_id != null
+    },
     isTakeawayOrder(item) {
-      if (item && item.fulfillment_type === 'delivery') return false
       return [true, 1, '1'].includes(item && item.is_takeaway)
     },
     async toggleKitchenClosed(value) {
@@ -1423,6 +1420,7 @@ export default {
   align-items: center;
   color: var(--se-color-text);
   display: flex;
+  flex-wrap: wrap;
   font-size: var(--se-font-body);
   font-weight: var(--se-weight-bold);
   gap: 7px;
@@ -1445,8 +1443,6 @@ export default {
   flex-direction: column;
   gap: 6px;
 }
-
-.orders-delivery-status { margin-top: 4px; }
 
 .orders-lane-order__total {
   color: var(--se-color-text);
@@ -1627,6 +1623,7 @@ export default {
   align-items: center;
   color: var(--se-color-text);
   display: flex;
+  flex-wrap: wrap;
   font-size: var(--se-font-title-sm);
   font-weight: var(--se-weight-bold);
   gap: 7px;

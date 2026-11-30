@@ -24,6 +24,7 @@ const {
   buildOrderTicketCloudXml,
   sendOrderTicket,
 } = require('../helpers/orderTicket')
+const { deliveryReferenceStatus } = require('../helpers/deliveryPresentation')
 
 assert.match(detailSource, /v-if="canUseStaffOrderActions && canCollectOrder[^"]*"/)
 assert.match(detailSource, /@click="openPaymentDialog"/)
@@ -77,8 +78,14 @@ assert.match(detailSource, /{{ orderTableLabel }}/)
 assert.match(detailSource, /<span class="order-detail-header__label">Statut<\/span>/)
 assert.match(detailSource, /{{ detailStatusMeta\.label }}/)
 assert.match(detailSource, /<DeliveryStatus v-if="orderSummary\.delivery_status" :value="orderSummary\.delivery_status"/)
-assert.match(ordersSource, /<DeliveryStatus :value="item\.delivery_status"/)
-assert.match(ordersSource, /<DeliveryStatus v-if="order\.delivery_status" :value="order\.delivery_status"/)
+const orderReferenceSlot = ordersSource.split('item.ordernumber`')[1].split('</template>')[0]
+const orderStatusSlot = ordersSource.split('item.status`')[1].split('</template>')[0]
+assert.match(orderReferenceSlot, /class="order-reference__number"[\s\S]*?<DeliveryStatus v-if="isDeliveryOrder\(item\)" :value="item\.delivery_status" order-reference/)
+assert.doesNotMatch(orderStatusSlot, /DeliveryStatus/)
+assert.match(ordersSource, /class="orders-lane-order__number"[\s\S]*?<DeliveryStatus v-if="isDeliveryOrder\(order\)" :value="order\.delivery_status" order-reference/)
+for (const [value, label] of [[undefined, 'Livraison'], ['assigned', 'Livraison'], ['in_transit', 'En route'], ['delivered', 'Livrée']]) {
+  assert.strictEqual(deliveryReferenceStatus(value).label, label)
+}
 assert.match(detailSource, /:color="detailStatusMeta\.color"/)
 assert.match(
   detailSource,

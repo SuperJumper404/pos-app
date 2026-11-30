@@ -132,6 +132,16 @@ export const mutations = {
 }
 
 export const actions = {
+  async readActiveCount({ rootState }) {
+    const identity = operatorIdentity(rootState)
+    try {
+      assertOperator(rootState)
+      const result = unwrap(await api(this).request({ path: '/delivery/active-count' }))
+      return identity === operatorIdentity(rootState) && Number.isSafeInteger(result?.count) && result.count >= 0 ? result.count : null
+    } catch (_) {
+      return null
+    }
+  },
   operatorInitialize({ state, rootState, commit }) {
     const identity = rootState.authenticated !== false && canOperateDelivery(operatorUser(rootState)) ? operatorIdentity(rootState) : null
     if (state.operator.identity !== identity) commit('OPERATOR_RESET', identity)

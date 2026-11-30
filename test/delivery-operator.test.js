@@ -107,6 +107,22 @@ function compiledComponent(file) {
   return { ...options, components: { ...options.components, ...components },
     render: vm.compileFunction(compiled.render, []), staticRenderFns: compiled.staticRenderFns.map(code => vm.compileFunction(code, [])) }
 }
+
+test('delivery badge reads only the current restaurant counter and drops a stale reply', async () => {
+  let complete
+  const pending = new Promise(resolve => { complete = resolve })
+  const f = fixture(admin, call => call.path === '/delivery/active-count' ? pending : null)
+  const request = f.dispatch('readActiveCount')
+  f.store.state.users.user = { ...admin, shopid: 8 }
+  complete({ data: { count: 3 } })
+  assert.equal(await request, null)
+  assert.deepEqual(f.calls.map(call => call.path), ['/delivery/active-count'])
+  const denied = fixture(courier)
+  assert.equal(await denied.dispatch('readActiveCount'), null)
+  assert.equal(denied.calls.length, 0)
+  const empty = fixture(admin, () => ({ data: { count: 0 } }))
+  assert.equal(await empty.dispatch('readActiveCount'), 0)
+})
 function mountedComponent(f, name) {
   return new Vue({ ...compiledComponent(`components/delivery/${name}.vue`), store: f.store }).$mount()
 }
