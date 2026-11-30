@@ -91,8 +91,8 @@
                 :value="item.delivery_status || undefined"
                 :order-reference="!item.delivery_status"
               />
+              <TakeawayChip v-else :value="item.is_takeaway" small show-icon :icon-size="12" />
             </div>
-            <TakeawayChip v-if="!isDeliveryOrder(item)" :value="item.is_takeaway" :fulfillment-type="item.fulfillment_type" />
           </template>
         </template>
         <template #expanded-item="{ item }">
