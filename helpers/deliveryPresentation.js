@@ -18,7 +18,6 @@ const deliveryReferenceStatus = value => {
   return { label: 'Livraison', tone: 'attention' }
 }
 
-const deliveryPreparation = value => ({ 0: 'Reçue', 1: 'Reçue', 2: 'En préparation', 3: 'Prête' }[value] || 'Non renseignée')
 const deliveryAddressLabel = ({ street, line1, postalCode, city } = {}) => (
   [street || line1, [postalCode, city].filter(Boolean).join(' ')].filter(Boolean).join(', ')
 )
@@ -33,4 +32,4 @@ const deliveryMoney = cents => Number.isSafeInteger(cents)
   ? new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(cents / 100)
   : 'Indisponible'
 
-module.exports = { deliveryStatus, deliveryReferenceStatus, deliveryPreparation, deliveryAddressLabel, deliveryPhoneLink, deliveryMoney }
+module.exports = { deliveryStatus, deliveryReferenceStatus, deliveryAddressLabel, deliveryPhoneLink, deliveryMoney }

@@ -35,9 +35,12 @@ assert.match(
 )
 assert.match(
   ordersSource,
-  /v-if="item\.status === 1"[\s\S]*?color="grey"[\s\S]*?En attente[\s\S]*?v-if="item\.status === 2"[\s\S]*?color="success"[\s\S]*?En préparation[\s\S]*?v-if="item\.status === 3"[\s\S]*?color="primary"[\s\S]*?Terminée[\s\S]*?v-if="item\.status === 4"[\s\S]*?color="warning"[\s\S]*?Annulée/,
-  'order status chips must keep the original status colors'
+  /<OrderPreparationStatus :value="item\.status"\s*\/>/,
+  'order preparation uses the same chip as delivery'
 )
+const { component: preparationChip } = require('./helpers/vue-component')('components/orders/OrderPreparationStatus.vue')
+assert.deepStrictEqual([1, 2, 3, 4].map(value => preparationChip.computed.display.call({ value }).color),
+  ['grey', 'success', 'primary', 'warning'], 'order status chips keep the original status colors')
 assert.match(
   ordersSource,
   /<OrderPaymentStatus :order="item"\s*\/>/,

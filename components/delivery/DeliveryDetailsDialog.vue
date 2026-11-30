@@ -16,7 +16,7 @@
         </v-alert>
         <template v-else>
           <dl class="delivery-details__summary">
-            <div><dt>Préparation</dt><dd>{{ preparation }}</dd></div>
+            <div><dt>Préparation</dt><dd><OrderPreparationStatus :value="delivery.preparationStatus" show-unknown /></dd></div>
             <div><dt>Paiement</dt><dd><OrderPaymentStatus :delivery="delivery" /></dd></div>
             <div v-if="!courier && courierName"><dt>Livreur</dt><dd>{{ courierName }}</dd></div>
           </dl>
@@ -70,14 +70,15 @@
 <script>
 import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import OrderPaymentStatus from '@/components/orders/OrderPaymentStatus.vue'
-const { deliveryAddressLabel, deliveryPhoneLink, deliveryPreparation, deliveryMoney } = require('@/helpers/deliveryPresentation')
+import OrderPreparationStatus from '@/components/orders/OrderPreparationStatus.vue'
+const { deliveryAddressLabel, deliveryPhoneLink, deliveryMoney } = require('@/helpers/deliveryPresentation')
 const accessFields = [
   { key: 'complement', label: 'Complément' }, { key: 'apartment', label: 'Appartement' },
   { key: 'building', label: 'Bâtiment' }, { key: 'floor', label: 'Étage' }, { key: 'intercom', label: 'Interphone' },
 ]
 
 export default {
-  components: { DeliveryStatus, OrderPaymentStatus },
+  components: { DeliveryStatus, OrderPaymentStatus, OrderPreparationStatus },
   props: {
     value: Boolean, delivery: { type: Object, default: null }, loading: Boolean, courier: Boolean,
     error: { type: String, default: '' }, courierName: { type: String, default: '' }, orderLink: { type: Object, default: null },
@@ -90,7 +91,6 @@ export default {
     phoneUrl() { return deliveryPhoneLink(this.contact?.phone) },
     accessFields() { return this.address ? accessFields.filter(field => this.address[field.key]) : [] },
     items() { return this.delivery?.items || [] },
-    preparation() { return deliveryPreparation(this.delivery?.preparationStatus) },
     total() { return deliveryMoney(Math.round(Number(this.delivery?.financials?.grand_total) * 100)) },
     due() { return deliveryMoney(this.delivery?.remainingDueCents) },
   },

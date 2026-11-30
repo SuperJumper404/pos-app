@@ -51,7 +51,9 @@
           </span>
         </div>
       </template>
-      <template #[`item.preparationStatus`]="{ item }">{{ preparationLabel(item.preparationStatus) }}</template>
+      <template #[`item.preparationStatus`]="{ item }">
+        <OrderPreparationStatus :value="item.preparationStatus" show-unknown />
+      </template>
       <template #[`item.financials.grand_total`]="{ item }">
         <div class="dispatch-total">{{ totalLabel(item.financials) }}</div>
       </template>
@@ -142,12 +144,13 @@ import { operatorIdentity } from '@/store/delivery'
 import DeliveryDetailsDialog from '@/components/delivery/DeliveryDetailsDialog.vue'
 import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import OrderPaymentStatus from '@/components/orders/OrderPaymentStatus.vue'
+import OrderPreparationStatus from '@/components/orders/OrderPreparationStatus.vue'
 import price from '@/helpers/price'
 const { v4: refundReadKey } = require('uuid')
 const { canAccessModule, isDeliveryAdmin } = require('@/helpers/staffRoles')
-const { deliveryAddressLabel, deliveryPreparation, deliveryStatus } = require('@/helpers/deliveryPresentation')
+const { deliveryAddressLabel, deliveryStatus } = require('@/helpers/deliveryPresentation')
 export default {
-  components: { DeliveryDetailsDialog, DeliveryStatus, OrderPaymentStatus },
+  components: { DeliveryDetailsDialog, DeliveryStatus, OrderPaymentStatus, OrderPreparationStatus },
   mixins: [price],
   data: () => ({ filter: 'operational', search: '', selected: null, operation: '', actionOpen: false, detailsOpen: false,
     requestedAvailability: null, availabilityError: '',
@@ -293,7 +296,6 @@ export default {
       const total = financials?.grand_total
       return total == null ? '—' : this.formatCurrency(total)
     },
-    preparationLabel: deliveryPreparation,
     statusLabel(value) { return deliveryStatus(value).label },
     actionLabel(value) { return { assign: 'Choisir le livreur', cancel: 'Annuler la livraison', reportIssue: 'Signaler un problème', resolveIssue: 'Résoudre le problème', correctTerminal: 'Corriger une livraison clôturée', refund: 'Remboursement manuel complet' }[value] || '' },
     primaryAction(item) {

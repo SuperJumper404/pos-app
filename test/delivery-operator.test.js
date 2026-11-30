@@ -105,6 +105,7 @@ function compiledComponent(file) {
     if (source.includes(`<${name}`)) components[name] = compiledComponent(`components/delivery/${name}.vue`)
   }
   if (source.includes('<OrderPaymentStatus')) components.OrderPaymentStatus = compiledComponent('components/orders/OrderPaymentStatus.vue')
+  if (source.includes('<OrderPreparationStatus')) components.OrderPreparationStatus = compiledComponent('components/orders/OrderPreparationStatus.vue')
   return { ...options, components: { ...options.components, ...components },
     render: vm.compileFunction(compiled.render, []), staticRenderFns: compiled.staticRenderFns.map(code => vm.compileFunction(code, [])) }
 }
@@ -149,7 +150,7 @@ function deferred() {
   return { promise, resolve: complete }
 }
 
-test('delivery list shows the searchable order reference, full paid total and address distance', async () => {
+test('delivery list shows the order reference, total, distance and preparation chip from Orders', async () => {
   const row = { ...mission(), addressSnapshot: { street: '10 rue Test' }, distanceMeters: 2350 }
   const f = fixture(cashier, call => call.path === '/deliveries' ? { data: [row] } : null)
   await f.dispatch('operatorLoad', { resource: 'missions' })
@@ -158,6 +159,7 @@ test('delivery list shows the searchable order reference, full paid total and ad
   assert.match(component.$el.textContent, /#TEST-1/)
   assert.match(component.$el.textContent, /12,50\s€/)
   assert.match(component.$el.textContent, /10 rue Test\s+· 2,35\s*km/)
+  assert.match(component.$el.textContent, /Terminée/)
   component.search = '#TEST-1'
   assert.equal(component.filteredMissions.length, 1)
   component.search = 'TEST-1'

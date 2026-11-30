@@ -137,34 +137,7 @@
           <OrderPaymentStatus :order="item" />
         </template>
         <template #[`item.status`]="{ item }">
-          <v-chip
-            v-if="item.status === 1"
-            color="grey"
-            class="orders-data-chip"
-          >
-            En attente
-          </v-chip>
-          <v-chip
-            v-if="item.status === 2"
-            color="success"
-            class="orders-data-chip"
-          >
-            En préparation
-          </v-chip>
-          <v-chip
-            v-if="item.status === 3"
-            color="primary"
-            class="orders-data-chip"
-          >
-            Terminée
-          </v-chip>
-          <v-chip
-            v-if="item.status === 4"
-            color="warning"
-            class="orders-data-chip"
-          >
-            Annulée
-          </v-chip>
+          <OrderPreparationStatus :value="item.status" />
         </template>
         <template #[`item.actions`]="{ item }">
           <div class="orders-actions">
@@ -361,6 +334,7 @@
 <script>
 import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import OrderPaymentStatus from '@/components/orders/OrderPaymentStatus.vue'
+import OrderPreparationStatus from '@/components/orders/OrderPreparationStatus.vue'
 import formatdate from '@/helpers/formatdate'
 import moment from 'moment'
 import price from '@/helpers/price'
@@ -370,7 +344,7 @@ import {
 } from '@/helpers/orderTicket'
 const { isProviderRefundable } = require('@/helpers/paymentStatus')
 export default {
-  components: { DeliveryStatus, OrderPaymentStatus },
+  components: { DeliveryStatus, OrderPaymentStatus, OrderPreparationStatus },
   mixins: [formatdate, price],
   middleware: 'auth',
   data() {

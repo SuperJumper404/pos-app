@@ -74,6 +74,7 @@ function compiled(file) {
     DeliveryDetailsDialog: file.endsWith('DeliveryDetailsDialog.vue') ? undefined : compiledChild('DeliveryDetailsDialog', source),
     DeliveryStatus: file.endsWith('DeliveryStatus.vue') ? undefined : compiledChild('DeliveryStatus', source),
     OrderPaymentStatus: source.includes('<OrderPaymentStatus') ? compiled('components/orders/OrderPaymentStatus.vue') : undefined,
+    OrderPreparationStatus: source.includes('<OrderPreparationStatus') ? compiled('components/orders/OrderPreparationStatus.vue') : undefined,
     CustomerAddressSummary: source.includes('<CustomerAddressSummary') ? compiled('components/customer/CustomerAddressSummary.vue') : undefined },
   render: vm.compileFunction(result.render, []), staticRenderFns: result.staticRenderFns.map(code => vm.compileFunction(code, [])) }
 }
