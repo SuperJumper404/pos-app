@@ -231,6 +231,12 @@ test('operator role gate denies courier and forged primary flags; one Delivery e
   const layout = load('layouts/default.vue').default
   const entries = layout.computed.navigationItems.call({ userAccess: 0, list: [], modulePermissions: null, isPrimaryAdmin: true })
   assert.equal(entries.filter(item => item.to === '/livraison').length, 1)
+  const deliveryEntry = entries.find(item => item.to === '/livraison')
+  for (const path of ['/livraison', '/livraison/']) {
+    const header = layout.computed.currentPage.call({ $route: { name: 'livraison', path }, list: [] })
+    assert.equal(header.icon, deliveryEntry.icon)
+    assert.equal(header.title, deliveryEntry.title)
+  }
   assert.deepEqual(new Vue({ ...page, store: fixture().store }).tabs.map(tab => tab.text), ['Commandes à livrer', 'Remise d’espèces', 'Réglages de livraison'])
 })
 
