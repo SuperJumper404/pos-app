@@ -1,9 +1,9 @@
 export const namespaced = true
 export const state = () => ({ items: [], total: 0, metrics: {}, capabilities: {}, needsImport: false,
   selected: null, candidates: [], query: { q: '', filter: 'all', page: 1, pageSize: 25, sortBy: 'lastOrderAt', sortDesc: true },
-  loading: { list: false, detail: false, candidates: false, action: false, export: false, create: false, addresses: false },
-  errors: { list: '', detail: '', candidates: '', action: '', export: '', create: '', addresses: '' },
-  sequence: { list: 0, detail: 0, candidates: 0, action: 0, export: 0, create: 0, addresses: 0 }, epoch: 0, owner: null })
+  loading: { list: false, detail: false, candidates: false, action: false, export: false, create: false, addresses: false, contact: false },
+  errors: { list: '', detail: '', candidates: '', action: '', export: '', create: '', addresses: '', contact: '' },
+  sequence: { list: 0, detail: 0, candidates: 0, action: 0, export: 0, create: 0, addresses: 0, contact: 0 }, epoch: 0, owner: null })
 const identity = root => JSON.stringify(root.users && root.users.user)
 export const mutations = {
   RESET(current) { Object.assign(current, { ...state(), epoch: current.epoch + 1 }) },
@@ -17,8 +17,19 @@ export const mutations = {
     current.capabilities = result.capabilities || {}; current.needsImport = result.needsImport === true
   },
   DETAIL(current, result) { current.selected = result },
+  CONTACT(current, { id, name, phone }) {
+    const client = current.selected?.client
+    if (client?.customerId === id) {
+      current.selected.client = { ...client, name: name || client.name, phone: phone || client.phone }
+    }
+  },
   CANDIDATES(current, result) { current.candidates = result.items || [] },
-  CLEAR_DETAIL(current) { current.sequence.detail++; current.sequence.candidates++; current.selected = null; current.loading.detail = false; current.loading.candidates = false; current.errors.detail = ''; current.candidates = [] },
+  CLEAR_DETAIL(current) {
+    for (const lane of ['detail', 'candidates', 'contact']) {
+      current.sequence[lane]++; current.loading[lane] = false; current.errors[lane] = ''
+    }
+    current.selected = null; current.candidates = []
+  },
 }
 async function request(host, context, { lane, path = '', method = 'get', data, params, mutation, csv = false }) {
   const { state, rootState, commit } = context
@@ -45,6 +56,9 @@ async function request(host, context, { lane, path = '', method = 'get', data, p
 }
 export const actions = {
   create(context, data) { return request(this, context, { lane: 'create', method: 'post', data }) },
+  updateContact(context, { customerId, ...data }) {
+    return request(this, context, { lane: 'contact', path: `/${encodeURIComponent(customerId)}`, method: 'patch', data, mutation: 'CONTACT' })
+  },
   addresses(context, id) { return request(this, context, { lane: 'addresses', path: `/${encodeURIComponent(id)}/addresses` }) },
   displayAddress(context, { customerId, addressId }) {
     return request(this, context, { path: `/${encodeURIComponent(customerId)}/addresses/${encodeURIComponent(addressId)}` })

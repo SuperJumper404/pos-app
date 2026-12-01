@@ -19,6 +19,7 @@ const errors = {
   LOYALTY_TABLE_REQUIRED: 'Scannez le QR de votre table pour rejoindre le programme.',
   LOYALTY_PHONE_REQUIRED: 'Actualisez la page et renseignez votre numéro de téléphone pour rejoindre la fidélité.',
   LOYALTY_PHONE_VERIFICATION_REQUIRED: 'Vérifiez votre numéro pour accéder à votre carte.',
+  LOYALTY_CONTACT_PHONE_UNVERIFIED: 'Utilisez le numéro associé à votre carte de fidélité.',
   LOYALTY_SESSION_INVALID: 'Retrouvez votre carte avec votre numéro de téléphone depuis le QR de votre table.',
   LOYALTY_CSRF_FORBIDDEN: 'Actualisez votre carte puis réessayez.',
   CUSTOMER_DESTINATION_INVALID: 'Saisissez un numéro de téléphone valide, avec son indicatif pour un numéro étranger.',

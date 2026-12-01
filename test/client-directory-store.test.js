@@ -66,6 +66,22 @@ test('individual client linking sends the selected client ID to the contacts rou
   assert.equal(f.calls[0].url, `/baseurl/api/v1/clients/contacts/${contactKey}/link`)
   assert.deepEqual(f.calls[0].data, { customerId: '9007199254740993' })
 })
+test('saving contact details updates the active fiche without dropping its orders', async () => {
+  const orders = [{ id: 'order' }]
+  const f = fixture(request => request.method === 'patch' ? { id: '42', name: 'Camille', phone: '+33612345678' }
+    : { client: { id: '42', customerId: '42', name: 'Ancien nom' }, orders })
+  await f.dispatch('detail', '42')
+  await f.dispatch('updateContact', { customerId: '42', name: 'Camille', phone: '+33612345678' })
+  assert.equal(f.calls[1].method, 'patch')
+  assert.equal(f.calls[1].url, '/baseurl/api/v1/clients/42')
+  assert.deepEqual(f.calls[1].data, { name: 'Camille', phone: '+33612345678' })
+  assert.equal(f.state.selected.client.name, 'Camille')
+  assert.equal(f.state.selected.client.phone, '+33612345678')
+  assert.equal(f.state.selected.orders, orders)
+  clients.mutations.CONTACT(f.state, { id: '42', name: '', phone: '+33623456789' })
+  assert.equal(f.state.selected.client.name, 'Camille')
+  assert.equal(f.state.selected.client.phone, '+33623456789')
+})
 test('legacy client roles with residual staff permissions do not request the directory', async () => {
   const f = fixture()
   f.rootState.users.user.access = 2

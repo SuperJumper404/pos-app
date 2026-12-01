@@ -1,7 +1,7 @@
 <template>
-  <v-dialog :value="value" :fullscreen="$vuetify.breakpoint.xsOnly" scrollable max-width="1080" @input="$emit('input', $event)">
+  <v-dialog :value="value" :fullscreen="$vuetify.breakpoint.xsOnly" :persistent="savingContact" scrollable max-width="1080" @input="$emit('input', $event)">
     <v-card class="client-detail se-modal" role="dialog" aria-labelledby="client-detail-name" aria-modal="true">
-      <v-btn icon class="client-detail-close" aria-label="Fermer la fiche client" @click="$emit('input', false)">
+      <v-btn icon class="client-detail-close" aria-label="Fermer la fiche client" :disabled="savingContact" @click="$emit('input', false)">
         <v-icon aria-hidden="true">mdi-close</v-icon>
       </v-btn>
       <div class="client-detail-shell">
@@ -11,14 +11,31 @@
             <v-icon v-else>mdi-account-outline</v-icon>
           </div>
           <div class="client-detail-identity">
-            <h2 id="client-detail-name">{{ client && client.name || 'Fiche client' }}</h2>
+            <div class="client-detail-name-row">
+              <h2 id="client-detail-name">{{ client && client.name || 'Fiche client' }}</h2>
+              <v-btn v-if="client && client.customerId" ref="editContactButton" icon class="client-detail-edit" aria-label="Modifier le nom et le téléphone" title="Modifier le nom et le téléphone"
+                     :aria-expanded="String(Boolean(contactDraft))" :disabled="savingContact" @click="toggleContactEditor">
+                <v-icon small aria-hidden="true">mdi-pencil-outline</v-icon>
+              </v-btn>
+            </div>
             <span v-if="client && client.verified" class="client-detail-status client-detail-status--verified">
               <v-icon small aria-hidden="true">mdi-check-decagram-outline</v-icon>Compte vérifié
             </span>
             <span v-else-if="client && client.source === 'historical'" class="client-detail-status">Contact historique</span>
           </div>
           <template v-if="client">
-            <div v-if="client.phone || client.email" class="client-detail-contact">
+            <v-form v-if="contactDraft" class="client-contact-form" aria-label="Modifier les coordonnées" @submit.prevent="saveContact" @keydown.esc.native.stop.prevent="cancelContact">
+              <v-alert v-if="directory.errors.contact && contactAttempted" type="error" dense text light role="alert">{{ directory.errors.contact }}</v-alert>
+              <v-text-field ref="editContactName" v-model="contactDraft.name" label="Nom" outlined dense light autocomplete="name" maxlength="255" :disabled="savingContact"
+                            :rules="[value => value.trim() === (client.name || '') || Boolean(value.trim()) || 'Renseignez le nom.']" validate-on-blur />
+              <v-text-field v-model="contactDraft.phone" label="Numéro de téléphone" outlined dense light autocomplete="tel" type="tel" :disabled="savingContact"
+                            :rules="[value => value.trim() === (client.phone || '') || Boolean(normalizeContactPhone(value)) || 'Vérifiez le numéro de téléphone.']" validate-on-blur />
+              <div class="client-contact-actions">
+                <v-btn type="button" text light class="text-none" :disabled="savingContact" @click="cancelContact">Annuler</v-btn>
+                <v-btn type="submit" color="primary" depressed class="text-none" :disabled="!canSaveContact" :loading="savingContact">Enregistrer</v-btn>
+              </div>
+            </v-form>
+            <div v-else-if="client.phone || client.email" class="client-detail-contact">
               <a v-if="client.phone" :href="`tel:${client.phone}`" class="client-detail-phone">
                 <v-icon small aria-hidden="true">mdi-phone-outline</v-icon><span>{{ client.phone }}</span>
               </a>
@@ -138,11 +155,12 @@
 <script>
 import price from '@/helpers/price'
 import CustomerAddressSummary from '@/components/customer/CustomerAddressSummary.vue'
+import { completePhone } from '@/helpers/clientPhone'
 export default {
   components: { CustomerAddressSummary },
   mixins: [price],
   props: { value: Boolean, id: { type: String, default: '' } },
-  data: () => ({ tab: 0, addresses: [], adjustment: null, reason: '', target: null, targetSearch: '', searchTimer: null,
+  data: () => ({ tab: 0, addresses: [], adjustment: null, reason: '', target: null, targetSearch: '', searchTimer: null, contactDraft: null, contactAttempted: false,
     footer: { 'items-per-page-text': 'Lignes par page', 'page-text': '{0}–{1} sur {2}' },
     orderHeaders: [{ text: 'Commande', value: 'orderNumber' }, { text: 'Date', value: 'created' }, { text: 'Montant', value: 'total', align: 'end' }],
     pointHeaders: [{ text: 'Date', value: 'createdAt' }, { text: 'Mouvement', value: 'kind' }, { text: 'Points', value: 'points' }, { text: 'Motif', value: 'reason' }],
@@ -150,6 +168,24 @@ export default {
   computed: {
     directory() { return this.$store.state.clients },
     client() { return this.directory.selected && this.directory.selected.client },
+    savingContact() { return Boolean(this.directory.loading.contact) },
+    contactChanges() {
+      if (!this.contactDraft || !this.client) return {}
+      const name = this.contactDraft.name.trim()
+      const phone = this.contactDraft.phone.trim()
+      const normalizedPhone = completePhone(phone)
+      return {
+        ...(name !== (this.client.name || '') && { name }),
+        ...(normalizedPhone && normalizedPhone !== completePhone(this.client.phone) && { phone: normalizedPhone }),
+      }
+    },
+    canSaveContact() {
+      if (!this.contactDraft || !this.client || this.savingContact) return false
+      const phone = this.contactDraft.phone.trim()
+      if (phone !== (this.client.phone || '') && !completePhone(phone)) return false
+      const { name, phone: updatedPhone } = this.contactChanges
+      return (name === undefined || name !== '') && Boolean(name || updatedPhone)
+    },
     initials() {
       const words = (this.client?.name || '').trim().split(/\s+/).filter(Boolean)
       return [words[0], words.length > 1 && words[words.length - 1]].filter(Boolean).map(word => Array.from(word)[0]).join('').toLocaleUpperCase('fr-FR')
@@ -169,7 +205,18 @@ export default {
     },
   },
   watch: {
-    value: { immediate: true, handler(open, previous) { if (open) { this.tab = 0; this.load() } else if (previous) { clearTimeout(this.searchTimer); this.$store.dispatch('clients/clearDetail'); this.$store.dispatch('loyalty/reset') } } },
+    value: {
+      immediate: true,
+      handler(open, previous) {
+        if (open) { this.tab = 0; this.load() }
+        else if (previous) {
+          this.contactDraft = null
+          clearTimeout(this.searchTimer)
+          this.$store.dispatch('clients/clearDetail')
+          this.$store.dispatch('loyalty/reset')
+        }
+      },
+    },
     id() { if (this.value) { this.tab = 0; this.load() } },
     tab(value) {
       if (this.$refs.sectionScroll) this.$refs.sectionScroll.scrollTop = 0
@@ -180,6 +227,28 @@ export default {
   },
   beforeDestroy() { clearTimeout(this.searchTimer); if (this.value) { this.$store.dispatch('clients/clearDetail'); this.$store.dispatch('loyalty/reset') } },
   methods: {
+    normalizeContactPhone: completePhone,
+    toggleContactEditor() {
+      if (this.contactDraft) return this.cancelContact()
+      this.contactDraft = { name: this.client.name || '', phone: this.client.phone || '' }
+      this.contactAttempted = false
+      this.$nextTick(() => this.$refs.editContactName?.focus())
+    },
+    cancelContact() {
+      if (this.savingContact) return
+      this.contactDraft = null
+      this.$nextTick(() => this.$refs.editContactButton?.$el.focus())
+    },
+    async saveContact() {
+      if (!this.canSaveContact || !this.client.customerId) return
+      const draft = this.contactDraft
+      this.contactAttempted = true
+      const result = await this.$store.dispatch('clients/updateContact', { customerId: this.client.customerId, ...this.contactChanges })
+      if (result && !this._isDestroyed && this.value && this.contactDraft === draft) {
+        this.cancelContact()
+        this.$emit('updated')
+      }
+    },
     selectTab(index) {
       this.tab = index
       this.$nextTick(() => this.$refs.sectionTabs?.$el.querySelector(`#client-detail-tab-${index}`)?.focus())
@@ -195,7 +264,7 @@ export default {
     notifyMember() { if (this.directory.capabilities.manageLoyalty && this.client?.loyalty && !this.client.loyalty.cardPending) this.$emit('notify', { ...this.client.loyalty, name: this.client.name }) },
     required(value) { return typeof value === 'string' && !!value.trim() || 'Champ obligatoire' },
     integer(value) { return Number.isSafeInteger(value) && value !== 0 || 'Saisissez un entier non nul' },
-    async load() { this.addresses = []; this.target = null; this.targetSearch = ''; this.adjustment = null; this.reason = ''; await this.$store.dispatch('clients/detail', this.id) },
+    async load() { this.contactDraft = null; this.addresses = []; this.target = null; this.targetSearch = ''; this.adjustment = null; this.reason = ''; await this.$store.dispatch('clients/detail', this.id) },
     async loadAddresses() {
       const customerId = this.client?.customerId
       if (!customerId) return
@@ -283,6 +352,35 @@ export default {
 }
 .client-detail-avatar .v-icon { color: inherit; }
 .client-detail-identity, .client-detail-address-content { min-width: 0; }
+.client-detail-name-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--se-space-1);
+}
+.client-detail .client-detail-edit.v-btn--icon {
+  flex: 0 0 var(--se-touch-target);
+  width: var(--se-touch-target);
+  height: var(--se-touch-target);
+  margin: -7px -8px 0 0;
+  color: var(--profile-accent);
+}
+.client-detail-edit .v-icon { color: inherit; }
+.client-detail-edit:focus-visible { outline: 2px solid var(--profile-accent); outline-offset: -2px; }
+.client-contact-form {
+  margin-top: var(--se-space-4);
+  padding: var(--se-space-3);
+  border: 1px solid var(--profile-line);
+  border-radius: var(--se-radius-md);
+  background: var(--profile-raised);
+}
+.client-contact-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--se-space-2);
+}
+.client-contact-actions .v-btn { min-height: var(--se-touch-target); }
 .client-detail-identity h2 {
   color: var(--profile-ink);
   font-size: var(--se-font-page-title);
