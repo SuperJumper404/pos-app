@@ -258,16 +258,16 @@ export default {
   background: var(--client-bg);
 }
 .client-detail-profile {
-  --profile-ink: #f3f7ff;
-  --profile-muted: #b6c6de;
-  --profile-line: #394760;
-  --profile-raised: #27344a;
-  --profile-accent: #d9eaff;
+  --profile-ink: var(--se-color-text);
+  --profile-muted: #4c607a;
+  --profile-line: #c9daef;
+  --profile-raised: var(--se-color-surface);
+  --profile-accent: var(--se-color-primary-hover);
   padding: var(--se-space-6) var(--client-pad);
-  background: var(--se-color-text);
+  background: var(--se-color-primary-soft);
   color: var(--profile-ink);
 }
-.client-detail-profile ::selection { background: var(--profile-accent); color: var(--se-color-text); }
+.client-detail-profile ::selection { background: var(--profile-accent); color: var(--profile-raised); }
 .client-detail-avatar {
   display: grid;
   width: 52px;
@@ -315,7 +315,8 @@ export default {
   padding: 0 var(--se-space-3);
   border-radius: var(--se-radius-md);
   color: var(--se-color-primary-hover);
-  background: var(--se-color-primary-soft);
+  background: var(--profile-raised);
+  border: 1px solid var(--profile-line);
   font-weight: var(--se-weight-semibold);
   font-variant-numeric: tabular-nums;
   text-decoration: none;
@@ -388,10 +389,11 @@ export default {
   padding: var(--se-space-3);
   border: 1px solid var(--profile-line);
   border-radius: var(--se-radius-md);
+  background: var(--profile-raised);
   color: var(--profile-accent);
   text-align: start;
 }
-.client-detail-loyalty-link:hover { background: var(--profile-raised); }
+.client-detail-loyalty-link:hover { border-color: var(--profile-accent); }
 .client-detail-loyalty-link .v-icon { color: inherit; }
 .client-detail-loyalty-label { display: grid; gap: var(--se-space-1); overflow-wrap: anywhere; }
 .client-detail-loyalty-label strong { font-variant-numeric: tabular-nums; }
@@ -529,8 +531,8 @@ export default {
   .client-detail-panel { padding-top: var(--se-space-5); }
 }
 @media (max-width: 899px) {
-  .client-detail-close.v-btn--icon { color: var(--se-color-primary-soft); }
-  .client-detail-close:focus-visible { outline-color: var(--se-color-primary-soft); }
+  .client-detail-close.v-btn--icon { color: var(--se-color-primary-hover); }
+  .client-detail-close:focus-visible { outline-color: var(--se-color-primary-hover); }
   .client-detail-avatar { float: left; margin: 0 var(--se-space-3) var(--se-space-2) 0; }
   .client-detail-identity { min-height: 52px; padding-right: var(--se-touch-target); }
   .client-detail-contact { display: flex; flex-wrap: wrap; column-gap: var(--se-space-3); }
