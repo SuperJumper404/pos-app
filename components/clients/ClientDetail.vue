@@ -1,127 +1,137 @@
 <template>
-  <v-dialog :value="value" :fullscreen="$vuetify.breakpoint.xsOnly" scrollable max-width="880" @input="$emit('input', $event)">
+  <v-dialog :value="value" :fullscreen="$vuetify.breakpoint.xsOnly" scrollable max-width="1080" @input="$emit('input', $event)">
     <v-card class="client-detail se-modal" role="dialog" aria-labelledby="client-detail-name" aria-modal="true">
-      <header class="client-detail-header">
-        <div class="client-detail-identity">
-          <div class="client-detail-name">
-            <h2 id="client-detail-name" class="se-modal-heading">{{ client && client.name || 'Fiche client' }}</h2>
+      <v-btn icon class="client-detail-close" aria-label="Fermer la fiche client" @click="$emit('input', false)">
+        <v-icon aria-hidden="true">mdi-close</v-icon>
+      </v-btn>
+      <div class="client-detail-shell">
+        <aside class="client-detail-profile" aria-label="Profil et coordonnées">
+          <div class="client-detail-avatar" aria-hidden="true">
+            <span v-if="initials">{{ initials }}</span>
+            <v-icon v-else>mdi-account-outline</v-icon>
+          </div>
+          <div class="client-detail-identity">
+            <h2 id="client-detail-name">{{ client && client.name || 'Fiche client' }}</h2>
             <span v-if="client && client.verified" class="client-detail-status client-detail-status--verified">
               <v-icon small aria-hidden="true">mdi-check-decagram-outline</v-icon>Compte vérifié
             </span>
             <span v-else-if="client && client.source === 'historical'" class="client-detail-status">Contact historique</span>
           </div>
-          <div v-if="client && (client.phone || client.email)" class="client-detail-contact">
-            <a v-if="client.phone" :href="`tel:${client.phone}`" class="client-detail-phone">
-              <v-icon small aria-hidden="true">mdi-phone-outline</v-icon><span>{{ client.phone }}</span>
-            </a>
-            <a v-if="client.email" :href="`mailto:${client.email}`" class="client-detail-email">
-              <v-icon small aria-hidden="true">mdi-email-outline</v-icon><span>{{ client.email }}</span>
-            </a>
-          </div>
-        </div>
-        <v-btn icon class="client-detail-close" aria-label="Fermer la fiche client" @click="$emit('input', false)">
-          <v-icon aria-hidden="true">mdi-close</v-icon>
-        </v-btn>
-      </header>
-      <v-card-text class="client-detail-body pa-0" :aria-busy="Boolean(directory.loading.detail)">
-        <div v-if="directory.loading.detail || directory.errors.detail" class="client-detail-panel">
-          <v-alert v-if="directory.errors.detail" type="error" text>{{ directory.errors.detail }}<v-btn text class="text-none" @click="load">Réessayer</v-btn></v-alert>
-          <v-skeleton-loader v-if="directory.loading.detail" type="article, table" />
-        </div>
-        <template v-else-if="client">
-          <div class="client-detail-overview">
+          <template v-if="client">
+            <div v-if="client.phone || client.email" class="client-detail-contact">
+              <a v-if="client.phone" :href="`tel:${client.phone}`" class="client-detail-phone">
+                <v-icon small aria-hidden="true">mdi-phone-outline</v-icon><span>{{ client.phone }}</span>
+              </a>
+              <a v-if="client.email" :href="`mailto:${client.email}`" class="client-detail-email">
+                <v-icon small aria-hidden="true">mdi-email-outline</v-icon><span>{{ client.email }}</span>
+              </a>
+            </div>
+            <button v-if="directory.capabilities.manageLoyalty && client.loyalty" type="button" class="client-detail-loyalty-link" aria-controls="client-detail-tabpanel" @click="selectTab(1)">
+              <v-icon aria-hidden="true">mdi-star-circle-outline</v-icon>
+              <span class="client-detail-loyalty-label">
+                <strong>{{ client.loyalty.available }} {{ client.loyalty.available === 1 ? 'point' : 'points' }}</strong>
+                <span>{{ client.loyalty.cardPending ? 'Sans carte' : 'Disponibles' }}</span>
+              </span>
+              <v-icon small aria-hidden="true">mdi-chevron-right</v-icon>
+            </button>
             <dl class="client-detail-metrics" aria-label="Résumé des achats">
               <div><dt>Commandes</dt><dd>{{ client.orderCount }}</dd></div>
               <div><dt>Total dépensé</dt><dd>{{ formatCurrency(client.totalSpent) }}</dd></div>
               <div><dt>Panier moyen</dt><dd>{{ formatCurrency(client.averageSpent) }}</dd></div>
               <div><dt>Dernière visite</dt><dd>{{ client.lastVisitLabel || '—' }}</dd></div>
             </dl>
-            <v-btn v-if="directory.capabilities.manageLoyalty && client.loyalty" text class="client-detail-loyalty-link text-none" aria-controls="client-detail-tabpanel" @click="openLoyalty">
-              <v-icon small aria-hidden="true">mdi-star-circle-outline</v-icon>
-              <strong>{{ client.loyalty.available }} {{ client.loyalty.available === 1 ? 'point' : 'points' }}</strong>
-              <span>{{ client.loyalty.cardPending ? 'Sans carte' : 'disponibles' }}</span>
-              <v-icon small aria-hidden="true">mdi-chevron-right</v-icon>
-            </v-btn>
+          </template>
+        </aside>
+        <div class="client-detail-workspace" :aria-busy="Boolean(directory.loading.detail)">
+          <div v-if="directory.loading.detail || directory.errors.detail" class="client-detail-panel client-detail-feedback">
+            <v-alert v-if="directory.errors.detail" type="error" text>{{ directory.errors.detail }}<v-btn text class="text-none" @click="load">Réessayer</v-btn></v-alert>
+            <v-skeleton-loader v-if="directory.loading.detail" type="article, table" />
           </div>
-          <v-tabs v-model="tab" class="client-detail-tabs" :grow="$vuetify.breakpoint.xsOnly" aria-label="Rubriques de la fiche client">
-            <v-tab id="client-detail-tab-0" class="text-none" aria-controls="client-detail-tabpanel"><v-icon small aria-hidden="true">mdi-receipt-text-outline</v-icon>Commandes</v-tab>
-            <v-tab v-if="directory.capabilities.manageLoyalty" id="client-detail-tab-1" ref="loyaltyTab" class="text-none" aria-controls="client-detail-tabpanel"><v-icon small aria-hidden="true">mdi-star-outline</v-icon>Fidélité</v-tab>
-            <v-tab :id="`client-detail-tab-${addressesTab}`" class="text-none" aria-controls="client-detail-tabpanel"><v-icon small aria-hidden="true">mdi-map-marker-outline</v-icon>Adresses</v-tab>
-          </v-tabs>
-          <div id="client-detail-tabpanel" class="client-detail-panel" role="tabpanel" :aria-labelledby="`client-detail-tab-${tab}`">
-            <section v-if="tab === 0">
-              <div v-if="client.firstOrderAt || client.aliases.length" class="client-detail-history-meta">
-                <span v-if="client.firstOrderAt">Première commande le {{ formatDate(client.firstOrderAt) }}</span>
-                <span v-if="client.aliases.length">Aussi connu sous le nom de {{ client.aliases.join(', ') }}</span>
-              </div>
-              <v-data-table class="client-detail-table client-detail-orders" :headers="orderHeaders" :items="directory.selected.orders" item-key="id" :mobile-breakpoint="0" :items-per-page="10" :footer-props="footer" :hide-default-footer="directory.selected.orders.length <= 10" no-data-text="Aucune commande archivée pour ce client.">
-                <template #[`item.created`]="{ item }">{{ formatDate(item.created) }}</template>
-                <template #[`item.total`]="{ item }"><strong>{{ formatCurrency(item.total) }}</strong></template>
-                <template #[`item.orderNumber`]="{ item }"><nuxt-link class="client-detail-ticket" :to="`/history/ticket/${item.id}`">#{{ String(item.orderNumber || item.id).replace(/^#/, '') }}</nuxt-link></template>
-              </v-data-table>
-            </section>
-            <section v-else-if="tab === addressesTab" aria-label="Carnet d’adresses de livraison">
-              <v-skeleton-loader v-if="directory.loading.addresses" type="list-item-two-line" />
-              <v-alert v-else-if="directory.errors.addresses && client.customerId" type="error" text role="alert">
-                {{ directory.errors.addresses }}
-                <v-btn text class="text-none" @click="loadAddresses">Réessayer</v-btn>
-              </v-alert>
-              <p v-else-if="!addresses.length" class="client-detail-empty"><v-icon aria-hidden="true">mdi-map-marker-outline</v-icon>Aucune adresse de livraison enregistrée.</p>
-              <ul v-else class="client-detail-addresses">
-                <li v-for="(address, index) in addresses" :key="address.id" class="client-detail-address">
-                  <span class="client-detail-address-icon"><v-icon aria-hidden="true">mdi-map-marker-outline</v-icon></span>
-                  <div class="client-detail-address-content">
-                    <span v-if="index === 0 && address.lastUsedAt" class="client-detail-status client-detail-status--recent">Dernière adresse utilisée</span>
-                    <CustomerAddressSummary :value="address" :loader="displayAddress" :context-key="address.customerId" />
-                    <span v-if="address.lastUsedAt" class="client-detail-annotation">Utilisée le {{ formatDate(address.lastUsedAt) }}</span>
-                  </div>
-                </li>
-              </ul>
-            </section>
-            <section v-else-if="directory.capabilities.manageLoyalty" aria-label="Carte et mouvements de fidélité">
-              <p v-if="!client.loyalty" class="client-detail-empty"><v-icon aria-hidden="true">mdi-star-outline</v-icon>Aucun solde de fidélité pour ce client.</p>
-              <template v-else>
-                <div class="client-detail-loyalty-summary">
-                  <div>
-                    <strong class="client-detail-point-balance">{{ client.loyalty.available }}</strong>
-                    <span>{{ client.loyalty.cardPending ? 'points cumulés' : 'points disponibles' }}</span>
-                  </div>
-                  <span v-if="client.loyalty.cardPending" class="client-detail-status">Sans carte</span>
-                  <span v-else class="client-detail-annotation client-card-number">Carte {{ client.loyalty.cardNumber || client.loyalty.id }}</span>
+          <template v-else-if="client">
+            <v-tabs ref="sectionTabs" v-model="tab" class="client-detail-tabs" :grow="$vuetify.breakpoint.xsOnly" aria-label="Rubriques de la fiche client" @keydown.native="navigateTabs">
+              <v-tab v-for="(section, index) in sections" :id="`client-detail-tab-${index}`" :key="section.icon" :tabindex="tab === index ? 0 : -1" class="text-none" aria-controls="client-detail-tabpanel">
+                <v-icon small aria-hidden="true">{{ section.icon }}</v-icon>{{ section.label }}
+              </v-tab>
+            </v-tabs>
+            <div ref="sectionScroll" class="client-detail-scroll">
+              <transition name="client-section">
+                <div id="client-detail-tabpanel" :key="tab" class="client-detail-panel" role="tabpanel" :aria-labelledby="`client-detail-tab-${tab}`">
+                  <section v-if="tab === 0">
+                    <div v-if="client.firstOrderAt || client.aliases.length" class="client-detail-history-meta">
+                      <span v-if="client.firstOrderAt">Première commande le {{ formatDate(client.firstOrderAt) }}</span>
+                      <span v-if="client.aliases.length">Aussi connu sous le nom de {{ client.aliases.join(', ') }}</span>
+                    </div>
+                    <v-data-table class="client-detail-table client-detail-orders" :headers="orderHeaders" :items="directory.selected.orders" item-key="id" :mobile-breakpoint="0" :items-per-page="10" :footer-props="footer" :hide-default-footer="directory.selected.orders.length <= 10" no-data-text="Aucune commande archivée pour ce client.">
+                      <template #[`item.created`]="{ item }">{{ formatDate(item.created) }}</template>
+                      <template #[`item.total`]="{ item }"><strong>{{ formatCurrency(item.total) }}</strong></template>
+                      <template #[`item.orderNumber`]="{ item }"><nuxt-link class="client-detail-ticket" :to="`/history/ticket/${item.id}`">#{{ String(item.orderNumber || item.id).replace(/^#/, '') }}</nuxt-link></template>
+                    </v-data-table>
+                  </section>
+                  <section v-else-if="tab === addressesTab" aria-label="Carnet d’adresses de livraison">
+                    <v-skeleton-loader v-if="directory.loading.addresses" type="list-item-two-line" />
+                    <v-alert v-else-if="directory.errors.addresses && client.customerId" type="error" text role="alert">
+                      {{ directory.errors.addresses }}
+                      <v-btn text class="text-none" @click="loadAddresses">Réessayer</v-btn>
+                    </v-alert>
+                    <p v-else-if="!addresses.length" class="client-detail-empty"><v-icon aria-hidden="true">mdi-map-marker-outline</v-icon>Aucune adresse de livraison enregistrée.</p>
+                    <ul v-else class="client-detail-addresses">
+                      <li v-for="(address, index) in addresses" :key="address.id" class="client-detail-address" :class="{ 'client-detail-address--recent': index === 0 && address.lastUsedAt }">
+                        <span class="client-detail-address-icon"><v-icon aria-hidden="true">mdi-map-marker-outline</v-icon></span>
+                        <div class="client-detail-address-content">
+                          <span v-if="index === 0 && address.lastUsedAt" class="client-detail-status client-detail-status--recent">Dernière adresse utilisée</span>
+                          <CustomerAddressSummary :value="address" :loader="displayAddress" :context-key="address.customerId" />
+                          <span v-if="address.lastUsedAt" class="client-detail-annotation">Utilisée le {{ formatDate(address.lastUsedAt) }}</span>
+                        </div>
+                      </li>
+                    </ul>
+                  </section>
+                  <section v-else-if="directory.capabilities.manageLoyalty" aria-label="Carte et mouvements de fidélité">
+                    <p v-if="!client.loyalty" class="client-detail-empty"><v-icon aria-hidden="true">mdi-star-outline</v-icon>Aucun solde de fidélité pour ce client.</p>
+                    <template v-else>
+                      <div class="client-detail-loyalty-summary">
+                        <div>
+                          <strong class="client-detail-point-balance">{{ client.loyalty.available }}</strong>
+                          <span>{{ client.loyalty.cardPending ? 'points cumulés' : 'points disponibles' }}</span>
+                        </div>
+                        <span v-if="client.loyalty.cardPending" class="client-detail-status">Sans carte</span>
+                        <span v-else class="client-detail-annotation client-card-number">Carte {{ client.loyalty.cardNumber || client.loyalty.id }}</span>
+                      </div>
+                      <p v-if="client.loyalty.cardPending" class="client-detail-annotation mt-3 mb-0">Les points seront disponibles sur la carte dès que le client aura vérifié son numéro.</p>
+                      <template v-else>
+                        <div class="client-detail-loyalty-actions">
+                          <dl><div><dt>Solde</dt><dd>{{ client.loyalty.balance }} pts</dd></div><div><dt>Réservés</dt><dd>{{ client.loyalty.reserved }} pts</dd></div></dl>
+                          <v-btn outlined class="text-none" @click="notifyMember"><v-icon left small aria-hidden="true">mdi-bell-outline</v-icon>Préparer une notification</v-btn>
+                        </div>
+                        <v-alert v-if="loyalty.error" type="error" text>{{ loyalty.error }}<v-btn text class="text-none" @click="loadMember">Réessayer</v-btn></v-alert>
+                        <h3 class="client-detail-section-title">Historique des points</h3>
+                        <v-data-table class="client-detail-table" :headers="pointHeaders" :items="member ? member.history : []" :loading="loyalty.busy" :items-per-page="10" :header-props="{ sortByText: 'Trier par' }" :footer-props="footer" :hide-default-footer="!member || member.history.length <= 10" no-data-text="Aucun mouvement de points.">
+                          <template #[`item.createdAt`]="{ item }">{{ formatDate(item.createdAt) }}</template>
+                          <template #[`item.kind`]="{ item }">{{ movementLabel(item.kind) }}</template>
+                          <template #[`item.points`]="{ item }"><strong>{{ item.points > 0 ? '+' : '' }}{{ item.points }}</strong></template>
+                        </v-data-table>
+                        <v-form ref="adjustForm" class="client-detail-section mt-6 pt-5" @submit.prevent="adjust">
+                          <h3 class="client-detail-section-title">Corriger les points</h3>
+                          <v-text-field v-model.number="adjustment" outlined dense type="number" label="Points à ajouter ou retirer" hint="Un nombre négatif retire des points." persistent-hint :rules="[integer]" :disabled="loyalty.busy" />
+                          <v-textarea v-model="reason" outlined dense rows="2" label="Motif obligatoire" maxlength="1000" :rules="[required]" :disabled="loyalty.busy" />
+                          <v-btn type="submit" outlined color="primary" class="text-none" :loading="loyalty.busy" :disabled="!member">Confirmer la correction</v-btn>
+                        </v-form>
+                      </template>
+                    </template>
+                  </section>
+                  <section v-if="directory.capabilities.reconcile && client.reconciliation.canLink" class="client-detail-section mt-6 pt-5">
+                    <h2 class="subtitle-1 mb-3">Rattacher cet historique</h2>
+                    <p>Choisissez la fiche client à laquelle appartiennent ces achats. Les cartes et les points ne sont pas fusionnés.</p>
+                    <v-autocomplete v-model="target" :items="candidates" item-value="customerId" :item-text="candidateLabel" :search-input.sync="targetSearch" :loading="directory.loading.candidates" outlined dense clearable no-filter label="Rechercher une fiche client existante" no-data-text="Aucune fiche correspondante." :disabled="directory.loading.action" />
+                    <v-alert v-if="directory.errors.action || directory.errors.candidates" type="error" text>{{ directory.errors.action || directory.errors.candidates }}</v-alert>
+                    <v-btn color="primary" depressed class="text-none" :disabled="!target || directory.loading.action" :loading="directory.loading.action" @click="link">Rattacher à la fiche choisie</v-btn>
+                  </section>
+                  <v-alert v-else-if="client.reconciliation.status === 'ambiguous'" type="info" text class="mt-5">Cette fiche possède déjà des données rattachées. Les comptes et les cartes restent séparés.</v-alert>
                 </div>
-                <p v-if="client.loyalty.cardPending" class="client-detail-annotation mt-3 mb-0">Les points seront disponibles sur la carte dès que le client aura vérifié son numéro.</p>
-                <template v-else>
-                  <div class="client-detail-loyalty-actions">
-                    <dl><div><dt>Solde</dt><dd>{{ client.loyalty.balance }} pts</dd></div><div><dt>Réservés</dt><dd>{{ client.loyalty.reserved }} pts</dd></div></dl>
-                    <v-btn outlined class="text-none" @click="notifyMember"><v-icon left small aria-hidden="true">mdi-bell-outline</v-icon>Préparer une notification</v-btn>
-                  </div>
-                  <v-alert v-if="loyalty.error" type="error" text>{{ loyalty.error }}<v-btn text class="text-none" @click="loadMember">Réessayer</v-btn></v-alert>
-                  <h3 class="client-detail-section-title">Historique des points</h3>
-                  <v-data-table class="client-detail-table" :headers="pointHeaders" :items="member ? member.history : []" :loading="loyalty.busy" :items-per-page="10" :header-props="{ sortByText: 'Trier par' }" :footer-props="footer" :hide-default-footer="!member || member.history.length <= 10" no-data-text="Aucun mouvement de points.">
-                    <template #[`item.createdAt`]="{ item }">{{ formatDate(item.createdAt) }}</template>
-                    <template #[`item.kind`]="{ item }">{{ movementLabel(item.kind) }}</template>
-                    <template #[`item.points`]="{ item }"><strong>{{ item.points > 0 ? '+' : '' }}{{ item.points }}</strong></template>
-                  </v-data-table>
-                  <v-form ref="adjustForm" class="client-detail-section mt-6 pt-5" @submit.prevent="adjust">
-                    <h3 class="client-detail-section-title">Corriger les points</h3>
-                    <v-text-field v-model.number="adjustment" outlined dense type="number" label="Points à ajouter ou retirer" hint="Un nombre négatif retire des points." persistent-hint :rules="[integer]" :disabled="loyalty.busy" />
-                    <v-textarea v-model="reason" outlined dense rows="2" label="Motif obligatoire" maxlength="1000" :rules="[required]" :disabled="loyalty.busy" />
-                    <v-btn type="submit" outlined color="primary" class="text-none" :loading="loyalty.busy" :disabled="!member">Confirmer la correction</v-btn>
-                  </v-form>
-                </template>
-              </template>
-            </section>
-            <section v-if="directory.capabilities.reconcile && client.reconciliation.canLink" class="client-detail-section mt-6 pt-5">
-              <h2 class="subtitle-1 mb-3">Rattacher cet historique</h2>
-              <p>Choisissez la fiche client à laquelle appartiennent ces achats. Les cartes et les points ne sont pas fusionnés.</p>
-              <v-autocomplete v-model="target" :items="candidates" item-value="customerId" :item-text="candidateLabel" :search-input.sync="targetSearch" :loading="directory.loading.candidates" outlined dense clearable no-filter label="Rechercher une fiche client existante" no-data-text="Aucune fiche correspondante." :disabled="directory.loading.action" />
-              <v-alert v-if="directory.errors.action || directory.errors.candidates" type="error" text>{{ directory.errors.action || directory.errors.candidates }}</v-alert>
-              <v-btn color="primary" depressed class="text-none" :disabled="!target || directory.loading.action" :loading="directory.loading.action" @click="link">Rattacher à la fiche choisie</v-btn>
-            </section>
-            <v-alert v-else-if="client.reconciliation.status === 'ambiguous'" type="info" text class="mt-5">Cette fiche possède déjà des données rattachées. Les comptes et les cartes restent séparés.</v-alert>
-          </div>
-        </template>
-      </v-card-text>
+              </transition>
+            </div>
+          </template>
+        </div>
+      </div>
     </v-card>
   </v-dialog>
 </template>
@@ -140,7 +150,17 @@ export default {
   computed: {
     directory() { return this.$store.state.clients },
     client() { return this.directory.selected && this.directory.selected.client },
-    addressesTab() { return this.directory.capabilities.manageLoyalty ? 2 : 1 },
+    initials() {
+      const words = (this.client?.name || '').trim().split(/\s+/).filter(Boolean)
+      return [words[0], words.length > 1 && words[words.length - 1]].filter(Boolean).map(word => Array.from(word)[0]).join('').toLocaleUpperCase('fr-FR')
+    },
+    sections() {
+      const sections = [{ label: 'Commandes', icon: 'mdi-receipt-text-outline' }]
+      if (this.directory.capabilities.manageLoyalty) sections.push({ label: 'Fidélité', icon: 'mdi-star-outline' })
+      sections.push({ label: 'Adresses', icon: 'mdi-map-marker-outline' })
+      return sections
+    },
+    addressesTab() { return this.sections.length - 1 },
     loyalty() { return this.$store.state.loyalty },
     member() { return this.client && this.client.loyalty && this.loyalty.selected && this.loyalty.selected.id === this.client.loyalty.id ? this.loyalty.selected : null },
     candidates() {
@@ -152,6 +172,7 @@ export default {
     value: { immediate: true, handler(open, previous) { if (open) { this.tab = 0; this.load() } else if (previous) { clearTimeout(this.searchTimer); this.$store.dispatch('clients/clearDetail'); this.$store.dispatch('loyalty/reset') } } },
     id() { if (this.value) { this.tab = 0; this.load() } },
     tab(value) {
+      if (this.$refs.sectionScroll) this.$refs.sectionScroll.scrollTop = 0
       if (value === this.addressesTab) this.loadAddresses()
       else if (value === 1 && this.client?.loyalty && !this.client.loyalty.cardPending) this.loadMember()
     },
@@ -159,9 +180,17 @@ export default {
   },
   beforeDestroy() { clearTimeout(this.searchTimer); if (this.value) { this.$store.dispatch('clients/clearDetail'); this.$store.dispatch('loyalty/reset') } },
   methods: {
-    openLoyalty() {
-      this.tab = 1
-      this.$nextTick(() => this.$refs.loyaltyTab?.$el.focus())
+    selectTab(index) {
+      this.tab = index
+      this.$nextTick(() => this.$refs.sectionTabs?.$el.querySelector(`#client-detail-tab-${index}`)?.focus())
+    },
+    navigateTabs(event) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.target.getAttribute('role') !== 'tab') return
+      const lastTab = this.sections.length - 1
+      const indexes = { ArrowRight: this.tab === lastTab ? 0 : this.tab + 1, ArrowLeft: this.tab === 0 ? lastTab : this.tab - 1, Home: 0, End: lastTab }
+      if (indexes[event.key] === undefined) return
+      event.preventDefault()
+      this.selectTab(indexes[event.key])
     },
     notifyMember() { if (this.directory.capabilities.manageLoyalty && this.client?.loyalty && !this.client.loyalty.cardPending) this.$emit('notify', { ...this.client.loyalty, name: this.client.name }) },
     required(value) { return typeof value === 'string' && !!value.trim() || 'Champ obligatoire' },
@@ -222,29 +251,57 @@ export default {
   --client-points: #e5c7fc;
   --client-points-bg: #3b2b4c;
 }
-.client-detail-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--se-space-2);
-  flex: 0 0 auto;
-  padding: var(--se-space-5) var(--client-pad) var(--se-space-3);
+.client-detail-shell {
+  min-height: 0;
+  max-height: 90vh;
+  overflow: auto;
+  background: var(--client-bg);
 }
+.client-detail-profile {
+  --profile-ink: #f3f7ff;
+  --profile-muted: #b6c6de;
+  --profile-line: #394760;
+  --profile-raised: #27344a;
+  --profile-accent: #d9eaff;
+  padding: var(--se-space-6) var(--client-pad);
+  background: var(--se-color-text);
+  color: var(--profile-ink);
+}
+.client-detail-profile ::selection { background: var(--profile-accent); color: var(--se-color-text); }
+.client-detail-avatar {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  margin-bottom: var(--se-space-3);
+  border: 1px solid var(--profile-line);
+  border-radius: var(--se-radius-md);
+  background: var(--profile-raised);
+  color: var(--profile-accent);
+  font-size: var(--se-font-title);
+  font-weight: var(--se-weight-semibold);
+}
+.client-detail-avatar .v-icon { color: inherit; }
 .client-detail-identity, .client-detail-address-content { min-width: 0; }
-.client-detail-name, .client-detail-contact {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--se-space-2) var(--se-space-3);
+.client-detail-identity h2 {
+  color: var(--profile-ink);
+  font-size: var(--se-font-page-title);
+  font-weight: var(--se-weight-semibold);
+  line-height: 1.24;
+  overflow-wrap: anywhere;
 }
-.client-detail .client-detail-name h2 { color: var(--client-ink); margin: 0; }
-.client-detail-contact { margin-top: var(--se-space-2); }
+.client-detail-identity .client-detail-status { margin-top: var(--se-space-2); }
+.client-detail-contact { display: grid; gap: var(--se-space-1); margin-top: var(--se-space-5); }
 .client-detail-close.v-btn--icon {
+  position: absolute;
+  z-index: 3;
+  top: var(--se-space-3);
+  right: var(--se-space-3);
   width: var(--se-touch-target);
   height: var(--se-touch-target);
-  flex: 0 0 auto;
-  margin: -4px -8px 0 0;
+  color: var(--client-ink);
 }
+.client-detail-close .v-icon { color: inherit; }
 .client-detail-contact a {
   display: inline-flex;
   align-items: center;
@@ -257,13 +314,13 @@ export default {
 .client-detail-contact .client-detail-phone {
   padding: 0 var(--se-space-3);
   border-radius: var(--se-radius-md);
-  color: var(--client-link);
-  background: var(--client-link-bg);
+  color: var(--se-color-primary-hover);
+  background: var(--se-color-primary-soft);
   font-weight: var(--se-weight-semibold);
   font-variant-numeric: tabular-nums;
   text-decoration: none;
 }
-.client-detail-contact .client-detail-email { color: var(--client-muted); text-decoration: none; }
+.client-detail-contact .client-detail-email { color: var(--profile-muted); text-decoration: none; font-size: var(--se-font-small); }
 .client-detail-contact .v-icon, .client-detail-status .v-icon { color: inherit; }
 .client-detail-contact a:hover, .client-detail-ticket:hover { text-decoration: underline; }
 .client-detail-contact a:focus-visible, .client-detail-ticket:focus-visible,
@@ -271,6 +328,7 @@ export default {
   outline: 2px solid var(--client-link);
   outline-offset: 2px;
 }
+.client-detail-profile :focus-visible { outline-color: var(--profile-accent); }
 .client-detail-status {
   display: inline-flex;
   align-items: center;
@@ -291,25 +349,26 @@ export default {
   background: var(--client-link-bg);
   color: var(--client-link);
 }
-.client-detail-overview { padding: 0 var(--client-pad) var(--se-space-3); }
-.client-detail-body { overscroll-behavior: contain; }
+.client-detail-profile .client-detail-status:not(.client-detail-status--verified) {
+  background: var(--profile-raised);
+  color: var(--profile-muted);
+}
 .client-detail-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  overflow: hidden;
-  border: 1px solid var(--client-border);
-  border-radius: var(--se-radius-md);
-  background: var(--client-muted-bg);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--se-space-3) var(--se-space-4);
+  margin-top: var(--se-space-5);
+  padding-top: var(--se-space-4);
+  border-top: 1px solid var(--profile-line);
 }
-.client-detail-metrics > div { padding: var(--se-space-3) var(--se-space-4); min-width: 0; }
-.client-detail-metrics > div + div { border-inline-start: 1px solid var(--client-border); }
-.client-detail-metrics dt, .client-detail-loyalty-actions dt, .client-detail-annotation,
+.client-detail-metrics dt { color: var(--profile-muted); font-size: var(--se-font-caption); }
+.client-detail-loyalty-actions dt, .client-detail-annotation,
 .client-detail-history-meta {
   color: var(--client-muted);
   font-size: var(--se-font-caption);
 }
 .client-detail-metrics dd {
-  color: var(--client-ink);
+  color: var(--profile-ink);
   font-size: var(--se-font-small);
   font-weight: var(--se-weight-semibold);
   margin-top: var(--se-space-1);
@@ -319,16 +378,25 @@ export default {
 .client-detail-loyalty-actions dd, .client-detail-table strong, .client-detail-ticket {
   font-variant-numeric: tabular-nums;
 }
-.client-detail .client-detail-loyalty-link.v-btn {
-  min-height: var(--se-touch-target);
-  height: auto;
-  margin: var(--se-space-2) 0 0;
-  padding: 0 var(--se-space-2);
-  color: var(--client-points);
-  font-size: var(--se-font-meta);
-  letter-spacing: 0;
+.client-detail-loyalty-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--se-space-3);
+  width: 100%;
+  margin-top: var(--se-space-3);
+  padding: var(--se-space-3);
+  border: 1px solid var(--profile-line);
+  border-radius: var(--se-radius-md);
+  color: var(--profile-accent);
+  text-align: start;
 }
-.client-detail-loyalty-link ::v-deep .v-btn__content { gap: var(--se-space-2); }
+.client-detail-loyalty-link:hover { background: var(--profile-raised); }
+.client-detail-loyalty-link .v-icon { color: inherit; }
+.client-detail-loyalty-label { display: grid; gap: var(--se-space-1); overflow-wrap: anywhere; }
+.client-detail-loyalty-label strong { font-variant-numeric: tabular-nums; }
+.client-detail-loyalty-label > span { color: var(--profile-muted); font-size: var(--se-font-caption); }
+.client-detail-workspace { min-width: 0; }
 .client-detail-tabs {
   position: sticky;
   top: 0;
@@ -337,8 +405,16 @@ export default {
   background: var(--client-bg);
   border-bottom: 1px solid var(--client-border);
 }
-.client-detail-tabs ::v-deep .v-tab { gap: var(--se-space-2); letter-spacing: 0; }
+.client-detail-tabs ::v-deep .v-tab { gap: var(--se-space-2); letter-spacing: 0; font-weight: var(--se-weight-semibold); }
+.client-detail-tabs ::v-deep .v-tab--active { color: var(--client-link); }
+.client-detail-tabs ::v-deep .v-tab:focus-visible { outline: 2px solid var(--client-link); outline-offset: -3px; }
 .client-detail-panel { padding: var(--se-space-4) var(--client-pad) var(--client-pad); }
+.client-detail-feedback { padding-top: calc(var(--se-touch-target) + var(--se-space-6)); }
+.client-section-enter-active { animation: client-section-enter 170ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes client-section-enter {
+  from { opacity: 0.66; transform: translateX(5px); }
+  to { opacity: 1; transform: translateX(0); }
+}
 .client-detail-history-meta {
   display: flex;
   flex-wrap: wrap;
@@ -375,9 +451,16 @@ export default {
 .client-detail-address {
   display: flex;
   gap: var(--se-space-3);
-  padding: var(--se-space-3) 0;
+  padding: var(--se-space-3) var(--se-space-4);
 }
 .client-detail-address + .client-detail-address { border-top: 1px solid var(--client-border); }
+.client-detail-address--recent {
+  margin-bottom: var(--se-space-2);
+  padding: var(--se-space-4);
+  border-radius: var(--se-radius-md);
+  background: var(--client-muted-bg);
+}
+.client-detail-address--recent + .client-detail-address { border-top: 0; }
 .client-detail-address-icon {
   display: grid;
   place-items: center;
@@ -431,14 +514,31 @@ export default {
   font-size: var(--se-font-body);
   font-weight: var(--se-weight-semibold);
 }
+@media (min-width: 900px) {
+  .client-detail-shell {
+    display: grid;
+    grid-template-columns: minmax(258px, 28%) minmax(0, 1fr);
+    height: min(76vh, 680px);
+    overflow: hidden;
+  }
+  .client-detail-profile { overflow: auto; overscroll-behavior: contain; }
+  .client-detail-workspace { display: flex; flex-direction: column; min-height: 0; }
+  .client-detail-tabs { flex: 0 0 auto; padding: 0 68px 0 var(--client-pad); }
+  .client-detail-tabs ::v-deep .v-tabs-bar { height: 64px; }
+  .client-detail-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  .client-detail-panel { padding-top: var(--se-space-5); }
+}
+@media (max-width: 899px) {
+  .client-detail-close.v-btn--icon { color: var(--se-color-primary-soft); }
+  .client-detail-close:focus-visible { outline-color: var(--se-color-primary-soft); }
+  .client-detail-avatar { float: left; margin: 0 var(--se-space-3) var(--se-space-2) 0; }
+  .client-detail-identity { min-height: 52px; padding-right: var(--se-touch-target); }
+  .client-detail-contact { display: flex; flex-wrap: wrap; column-gap: var(--se-space-3); }
+  .client-detail-metrics { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
+}
 @media (max-width: 599px) {
   .client-detail { --client-pad: var(--se-space-4); }
-  .client-detail-header { padding-top: var(--se-space-4); }
-  .client-detail-contact { row-gap: 0; }
-  .client-detail-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .client-detail-metrics > div { padding-inline: var(--se-space-3); }
-  .client-detail-metrics > div:nth-child(odd) { border-inline-start: 0; }
-  .client-detail-metrics > div:nth-child(n+3) { border-top: 1px solid var(--client-border); }
+  .client-detail-shell { max-height: 100%; }
   .client-detail-tabs { padding-inline: 0; }
   .client-detail-tabs ::v-deep .v-tab { padding-inline: var(--se-space-2); min-width: 0; }
   .client-detail-orders ::v-deep table th,
@@ -446,5 +546,9 @@ export default {
 }
 @media (max-width: 359px) {
   .client-detail-tabs ::v-deep .v-tab .v-icon { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .client-section-enter-active { animation: none; }
+  .client-detail-tabs ::v-deep .v-tabs-slider-wrapper { transition: none; }
 }
 </style>
