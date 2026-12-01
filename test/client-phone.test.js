@@ -370,9 +370,11 @@ test('an in-flight QR loyalty enrollment survives only a refresh for its own tab
     assert.equal(store.state.loyalty.phoneSession?.memberId || null, otherTable ? null : 'member')
   }
 })
-test('main navigation keeps Clients et fidélité and hides legacy loyalty, stock and product internals', () => {
+test('main navigation keeps Clients and hides legacy loyalty, stock and product internals', () => {
   const list = load('helpers/listdashboard.js').default.computed.list.call({ shopId: 7, shop_name: 'Restaurant' })
   for (const routeName of ['fidelite', 'stocks', 'categories', 'customizations']) assert.equal(list.find(row => row.routeName === routeName).hiddenFromMainNavigation, true)
-  assert.equal(list.find(row => row.routeName === 'clients').hiddenFromMainNavigation, undefined)
+  const clients = list.find(row => row.routeName === 'clients')
+  assert.equal(clients.title, 'Clients')
+  assert.equal(clients.hiddenFromMainNavigation, undefined)
   assert.match(fs.readFileSync(path.join(root, 'pages/fidelite.vue'), 'utf8'), /\/clients\?tab=programme/)
 })

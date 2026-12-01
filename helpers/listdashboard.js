@@ -144,7 +144,7 @@ const listdashboard = {
         },
         {
           icon: 'mdi-account-multiple',
-          title: 'Clients et fidélité',
+          title: 'Clients',
           routeName: 'clients',
           to: '/clients',
           moduleKey: 'clients',
