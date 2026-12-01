@@ -58,9 +58,28 @@ test('the shared directory renders accounts, historical clients, purchases and o
   assert.match(html, /Sans carte/)
   assert.match(html, /Rechercher/)
   assert.match(html, /Créer un client/)
+  assert.match(html, /aria-keyshortcuts="\/"/)
+  assert.match(html, /aria-pressed="true"[^>]*>Tous les clients/)
   assert.doesNotMatch(html, /Actualiser/)
   assert.doesNotMatch(html, /Rapprocher l’historique/)
   app.$destroy()
+})
+test('Enter searches the new query before opening its only matching customer', () => {
+  const { store, vuetify } = fixture()
+  store.state.clients.items = [store.state.clients.items[0]]
+  store.state.clients.total = 1
+  const Directory = load('components/clients/ClientDirectory.vue').default
+  const directory = new Vue({ ...Directory, store, vuetify })
+  const searches = []
+  directory.firstPage = () => { searches.push(directory.search); return Promise.resolve() }
+  directory.search = 'Martin'
+  directory.submitSearch()
+  assert.deepEqual(searches, ['Martin'])
+  assert.equal(directory.selectedId, null)
+  store.state.clients.query.q = 'Martin'
+  directory.submitSearch()
+  assert.equal(directory.selectedId, '1')
+  directory.$destroy()
 })
 test('manual client creation sends one canonical phone and the selected address proof', async () => {
   const { store, vuetify } = fixture()
