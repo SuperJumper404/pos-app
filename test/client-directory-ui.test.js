@@ -135,8 +135,6 @@ test('merged clients retain Wallet design, campaign access and the selected memb
   const Program = load('components/loyalty/LoyaltyProgram.vue').default
   assert.ok(Program.components && Program.components.LoyaltyCardEditor, 'existing Wallet card editor stays reachable')
   assert.ok(Program.components.LoyaltyCampaigns, 'existing notification composer stays reachable')
-  const panel = new Vue({ ...Program, store, vuetify, propsData: { recipient: { id: 'member-1', name: 'Alice' } } })
-  assert.equal(panel.tab, 2, 'a selected card opens the notification tab')
   const Detail = load('components/clients/ClientDetail.vue').default
   store.state.clients.selected = { client: data(true).items[0], orders: [], candidates: [] }
   const detail = new Vue({ ...Detail, store, vuetify, propsData: { id: '1', value: false } })
@@ -148,8 +146,8 @@ test('merged clients retain Wallet design, campaign access and the selected memb
   const Page = load('pages/clients.vue').default
   const page = new Vue({ ...Page, store, vuetify })
   page.notifyMember(recipient)
-  assert.equal(page.tab, 1)
+  assert.equal(page.tab, 3, 'a selected card opens the top-level Notifications tab')
   assert.equal(page.campaignRecipient.id, 'member-1')
   assert.equal(page.campaignRecipient.name, 'Alice Martin')
-  page.$destroy(); detail.$destroy(); panel.$destroy()
+  page.$destroy(); detail.$destroy()
 })
