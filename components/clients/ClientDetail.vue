@@ -45,6 +45,10 @@
           </section>
           <section v-else-if="directory.capabilities.manageLoyalty" aria-label="Carte et mouvements de fidélité">
             <p v-if="!client.loyalty" class="py-4">Ce client n’a pas de carte de fidélité. Il peut rejoindre le programme depuis son parcours client.</p>
+            <div v-else-if="client.loyalty.cardPending" class="py-4">
+              <strong>{{ client.loyalty.available }} points cumulés</strong>
+              <p class="mb-0 text--secondary">Sans carte. Le client retrouvera ces points en créant sa carte avec son numéro vérifié.</p>
+            </div>
             <template v-else>
               <v-row class="mb-4"><v-col cols="4"><div class="text--secondary">Solde</div><strong>{{ client.loyalty.balance }} points</strong></v-col><v-col cols="4"><div class="text--secondary">Réservés</div><strong>{{ client.loyalty.reserved }} points</strong></v-col><v-col cols="4"><div class="text--secondary">Disponibles</div><strong>{{ client.loyalty.available }} points</strong></v-col></v-row>
               <p class="client-card-number text--secondary">Carte : {{ client.loyalty.cardNumber || client.loyalty.id }}</p>
@@ -104,13 +108,13 @@ export default {
     id() { if (this.value) { this.tab = 0; this.load() } },
     tab(value) {
       if (value === this.addressesTab) this.loadAddresses()
-      else if (value === 1 && this.client?.loyalty) this.loadMember()
+      else if (value === 1 && this.client?.loyalty && !this.client.loyalty.cardPending) this.loadMember()
     },
     targetSearch(value) { clearTimeout(this.searchTimer); if (this.value && value && value !== this.target) this.searchTimer = setTimeout(() => this.$store.dispatch('clients/searchCandidates', value), 300) },
   },
   beforeDestroy() { clearTimeout(this.searchTimer); if (this.value) { this.$store.dispatch('clients/clearDetail'); this.$store.dispatch('loyalty/reset') } },
   methods: {
-    notifyMember() { if (this.directory.capabilities.manageLoyalty && this.client?.loyalty) this.$emit('notify', { ...this.client.loyalty, name: this.client.name }) },
+    notifyMember() { if (this.directory.capabilities.manageLoyalty && this.client?.loyalty && !this.client.loyalty.cardPending) this.$emit('notify', { ...this.client.loyalty, name: this.client.name }) },
     required(value) { return typeof value === 'string' && !!value.trim() || 'Champ obligatoire' },
     integer(value) { return Number.isSafeInteger(value) && value !== 0 || 'Saisissez un entier non nul' },
     async load() { this.addresses = []; this.target = null; this.targetSearch = ''; this.adjustment = null; this.reason = ''; await this.$store.dispatch('clients/detail', this.id) },
@@ -123,7 +127,7 @@ export default {
     displayAddress(address) {
       return this.$store.dispatch('clients/displayAddress', { customerId: address.customerId, addressId: address.id })
     },
-    loadMember() { this.$store.dispatch('loyalty/reset'); if (this.client?.loyalty) return this.$store.dispatch('loyalty/memberHistory', this.client.loyalty.id) },
+    loadMember() { this.$store.dispatch('loyalty/reset'); if (this.client?.loyalty && !this.client.loyalty.cardPending) return this.$store.dispatch('loyalty/memberHistory', this.client.loyalty.id) },
     async adjust() {
       if (!this.member || !this.$refs.adjustForm.validate()) return
       const clientId = this.id

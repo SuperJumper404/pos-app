@@ -35,7 +35,7 @@
         <template #[`item.averageSpent`]="{ item }">{{ formatCurrency(item.averageSpent) }}</template>
         <template #[`item.lastOrderAt`]="{ item }">{{ item.lastVisitLabel }}</template>
         <template #[`item.loyalty`]="{ item }">
-          <div v-if="item.loyalty"><strong>{{ item.loyalty.available }} points</strong><div class="text-caption text--secondary">{{ item.loyalty.reserved }} réservés</div></div>
+          <div v-if="item.loyalty"><strong>{{ item.loyalty.available }} points</strong><div class="text-caption text--secondary">{{ item.loyalty.cardPending ? 'Sans carte' : item.loyalty.reserved + ' réservés' }}</div></div>
           <span v-else class="text--secondary">Sans carte</span>
         </template>
         <template #[`item.actions`]="{ item }"><v-btn text color="primary" class="text-none" @click.stop="openClient(item)">Consulter<v-icon right small>mdi-chevron-right</v-icon></v-btn></template>

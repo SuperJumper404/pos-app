@@ -56,6 +56,10 @@ test('invalid input clears old points without a request', async () => {
   const f = fixture(); await f.dispatch('resolve', { phone: '0612345678' }); await f.dispatch('resolve', { phone: '06' })
   assert.equal(f.calls.length, 1); assert.equal(f.state.result, null)
 })
+test('a balance awaiting verification is hidden from the QR phone lookup', () => {
+  const { availablePoints } = load('helpers/clientPhone.js')
+  assert.equal(availablePoints({ ...member, loyalty: null, pointsRequireVerification: true }), null)
+})
 test('ambiguity has no points, and invalid backend input cannot leave a previous result', async () => {
   const ambiguous = fixture(() => ({ status: 'ambiguous', phone: '+33612345678', customer: null, loyalty: null }))
   await ambiguous.dispatch('resolve', { phone: '0612345678' }); assert.equal(load('helpers/clientPhone.js').availablePoints(ambiguous.state.result), null)
@@ -236,7 +240,10 @@ test('QR loyalty explicitly enrolls the checkout number without another number f
   assert.equal(ctx.joined, true)
   const source = fs.readFileSync(path.join(root, 'components/loyalty/LoyaltyCheckout.vue'), 'utf8')
   assert.match(source, /LoyaltyPhoneAccess v-if="phone == null/)
-  assert.match(source, /v-if="!hidePoints"/)
+  assert.match(source, /{{ loyalty\.member\.available }} points disponibles/)
+  const { hasPhoneAccess } = options.computed
+  assert.ok(!hasPhoneAccess.call({ shopId: 7, loyalty: { phoneSession: { shopId: 6 }, member: { available: 37 } } }))
+  assert.ok(hasPhoneAccess.call({ shopId: 7, loyalty: { phoneSession: { shopId: 7 }, member: { available: 37 } } }))
 })
 test('QR metadata never adopts a previous member cookie and ignores a restaurant change', async () => {
   const options = load('components/loyalty/LoyaltyCheckout.vue').default

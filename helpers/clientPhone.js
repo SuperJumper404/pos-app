@@ -11,7 +11,7 @@ const completePhone = value => {
   if (phone.startsWith('+44')) return /^\+44[1-9]\d{9}$/.test(phone) ? phone : ''
   return /^\+[1-9]\d{6,14}$/.test(phone) ? phone : ''
 }
-const availablePoints = result => result && result.status === 'resolved' ? Number(result.loyalty && result.loyalty.available || 0) : null
+const availablePoints = result => result && result.status === 'resolved' && !result.pointsRequireVerification ? Number(result.loyalty && result.loyalty.available || 0) : null
 const tablePhoneOwner = (root) => {
   const table = tableSessionIdentity(root.users?.user)
   return table && JSON.stringify(['table_qr', table.shopId, table.servicePointId])

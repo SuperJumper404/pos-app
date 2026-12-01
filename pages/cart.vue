@@ -163,7 +163,7 @@
           <Loading />
         </v-card>
         <v-card v-else outlined class="pa-2 overflow-x-hidden overflow-y-auto">
-          <LoyaltyCheckout v-if="[2, 3].includes(access) && !isSiteCheckout && dataCart && !isOrderEditActive" ref="loyaltyCheckout" :shop-id="checkoutShopId" :phone="phoneLookupEnabled ? formuser.phone : null" :hide-points="phoneLookupEnabled" :disabled="loadingBtn || stripePreparing || deliveryAttemptLocked || qrOrderFormLocked" @reward="loyaltyReward = $event" />
+          <LoyaltyCheckout v-if="[2, 3].includes(access) && !isSiteCheckout && dataCart && !isOrderEditActive" ref="loyaltyCheckout" :shop-id="checkoutShopId" :phone="phoneLookupEnabled ? formuser.phone : null" :disabled="loadingBtn || stripePreparing || deliveryAttemptLocked || qrOrderFormLocked" @reward="loyaltyReward = $event" />
           <DeliveryCheckout
             v-if="deliveryContext && dataCart && !isOrderEditActive"
             ref="deliveryCheckout"
@@ -269,7 +269,10 @@
                   @authenticated="acceptSitePhoneVerification"
                 />
               </template>
-              <p v-if="clientPhoneResult && clientPhonePoints != null" class="mt-n4 mb-4 text-body-2" role="status"><strong>{{ clientPhoneResult.created && !clientPhoneResult.knownFromHistory ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</p>
+              <p v-if="clientPhoneResult && clientPhoneResult.status === 'resolved'" class="mt-n4 mb-4 text-body-2" role="status">
+                <strong>{{ clientPhoneResult.created && !clientPhoneResult.knownFromHistory ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong>
+                <template v-if="clientPhonePoints != null && !checkoutLoyaltyCard"> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</template>
+              </p>
               <p v-else-if="clientPhoneMessage" class="mt-n4 mb-4 text-body-2 text--secondary" role="status">{{ clientPhoneMessage }}</p>
               <v-checkbox
                 v-if="!deliveryContext"
@@ -825,6 +828,10 @@ export default {
     },
     isQrClient() {
       return isQrClientAccess(this.access)
+    },
+    checkoutLoyaltyCard() {
+      const loyalty = this.$store.state.loyalty
+      return this.isQrClient && loyalty?.phoneSession?.shopId === this.checkoutShopId && loyalty.member
     },
     customerPhoneRequired() {
       return this.isQrClient || this.isSiteCheckout

@@ -1,8 +1,8 @@
 import { buildDeliveryApi } from './delivery'
-const { tablePhoneOwner } = require('../helpers/clientPhone')
+const { completePhone, tablePhoneOwner } = require('../helpers/clientPhone')
 
 export const namespaced = true
-export const state = () => ({ member: null, program: null, canEnroll: false, phoneShopId: null, phoneShop: null, phoneSession: null, members: [], membersTotal: 0, membersBusy: false, membersError: '', assetsBusy: false, assetsError: '', campaigns: [], campaignsTotal: 0, selected: null, busy: false, error: '', epoch: 0 })
+export const state = () => ({ member: null, program: null, canEnroll: false, phoneShopId: null, phoneShop: null, phoneSession: null, phoneToVerify: '', members: [], membersTotal: 0, membersBusy: false, membersError: '', assetsBusy: false, assetsError: '', campaigns: [], campaignsTotal: 0, selected: null, busy: false, error: '', epoch: 0 })
 const initial = state
 const staffIdentity = root => JSON.stringify(root.users && root.users.user)
 const phoneIdentity = root => tablePhoneOwner(root) || staffIdentity(root)
@@ -18,6 +18,7 @@ const errors = {
   LOYALTY_RATE_LIMITED: 'Trop de recherches. Patientez une minute avant de réessayer.',
   LOYALTY_TABLE_REQUIRED: 'Scannez le QR de votre table pour rejoindre le programme.',
   LOYALTY_PHONE_REQUIRED: 'Actualisez la page et renseignez votre numéro de téléphone pour rejoindre la fidélité.',
+  LOYALTY_PHONE_VERIFICATION_REQUIRED: 'Vérifiez votre numéro pour accéder à votre carte.',
   LOYALTY_SESSION_INVALID: 'Retrouvez votre carte avec votre numéro de téléphone depuis le QR de votre table.',
   LOYALTY_CSRF_FORBIDDEN: 'Actualisez votre carte puis réessayez.',
   CUSTOMER_DESTINATION_INVALID: 'Saisissez un numéro de téléphone valide, avec son indicatif pour un numéro étranger.',
@@ -37,11 +38,11 @@ const errors = {
   LOYALTY_WALLET_UNAVAILABLE: 'Cette carte Wallet n’est pas configurée. Vos points restent disponibles.',
   LOYALTY_WALLET_NOT_CONFIGURED: 'Cette carte Wallet n’est pas configurée. Vos points restent disponibles.',
 }
-const errorMessage = failure => {
+const errorCode = failure => {
   const dto = failure.response && failure.response.data
-  const code = failure.code || (dto && dto.error)
-  return errors[code] || 'La fidélité est indisponible. Réessayez ; vous pouvez poursuivre votre commande.'
+  return failure.code || (dto && dto.error)
 }
+const errorMessage = failure => errors[errorCode(failure)] || 'La fidélité est indisponible. Réessayez ; vous pouvez poursuivre votre commande.'
 export const mutations = {
   RESET(current) { Object.assign(current, { ...initial(), epoch: current.epoch + 1 }) },
   BUSY(current, busy) { current.busy = busy },
@@ -53,6 +54,7 @@ export const mutations = {
   },
   PROGRAM(current, program) { current.program = program },
   PHONE_SHOP_ID(current, shopId) { current.phoneShopId = shopId },
+  PHONE_TO_VERIFY(current, phone) { current.phoneToVerify = phone },
   PHONE_SHOP(current, shop) { current.phoneShop = shop && shop.shop_name ? { shop_name: shop.shop_name, shop_profile_image: shop.shop_profile_image || '' } : null },
   PHONE_RESULT(current, result) {
     current.member = result && result.member || null
@@ -122,14 +124,17 @@ const tableCredential = (rootState, shopId) => {
   const user = rootState.users && rootState.users.user || {}
   return user.session_subject === 'service_point' && (user.source || user.order_source) === 'table_qr' && Number(user.shopid) === shopId ? user.token : undefined
 }
-async function phoneRequest(host, context, { shopId = context.state.phoneShopId, method = 'get', path = '/customer/loyalty/phone', body, membership = false } = {}) {
+async function phoneRequest(host, context, { shopId = context.state.phoneShopId, method = 'get', path = '/customer/loyalty/phone', body, membership = false, enrollment = false } = {}) {
   const { state, rootState, commit } = context
   if (!Number.isInteger(shopId) || shopId < 1 || state.busy) return null
   const epoch = state.epoch; const identity = phoneIdentity(rootState)
   const current = () => epoch === state.epoch && shopId === state.phoneShopId && identity === phoneIdentity(rootState)
   commit('PHONE_SHOP_ID', shopId); commit('BUSY', true); commit('ERROR', '')
+  if (enrollment) commit('PHONE_TO_VERIFY', '')
   try {
-    const result = await host.$customerApi.request({ method, path, body, shopId, csrfToken: state.phoneSession && state.phoneSession.csrfToken,
+    const customer = rootState.customer
+    const csrfToken = enrollment ? (customer?.shopId === shopId && customer.session?.csrfToken) || undefined : state.phoneSession?.csrfToken
+    const result = await host.$customerApi.request({ method, path, body, shopId, csrfToken,
       ...(tableCredential(rootState, shopId) ? { tableSessionToken: tableCredential(rootState, shopId) } : {}) })
     if (!current()) return null
     if (membership) {
@@ -140,7 +145,8 @@ async function phoneRequest(host, context, { shopId = context.state.phoneShopId,
   } catch (error) {
     if (current()) {
       if (error.status === 401) commit('PHONE_RESULT', { member: null, session: null, program: state.program })
-      commit('ERROR', errorMessage(error))
+      if (enrollment && errorCode(error) === 'LOYALTY_PHONE_VERIFICATION_REQUIRED') commit('PHONE_TO_VERIFY', completePhone(body.phone))
+      else commit('ERROR', errorMessage(error))
     }
     return null
   } finally { if (epoch === state.epoch) commit('BUSY', false) }
@@ -176,7 +182,7 @@ export const actions = {
   },
   async enrollPhone(context, { shopId = context.state.phoneShopId, phone, countryCode = 'FR', marketingConsent = false } = {}) {
     if (!tableCredential(context.rootState, shopId)) { context.commit('ERROR', errors.LOYALTY_TABLE_REQUIRED); return null }
-    const result = await phoneRequest(this, context, { shopId, method: 'post', body: { phone, countryCode, marketingConsent }, membership: true })
+    const result = await phoneRequest(this, context, { shopId, method: 'post', body: { phone, countryCode, marketingConsent }, membership: true, enrollment: true })
     return result && result.member
   },
   phoneWallet(context, provider) {
