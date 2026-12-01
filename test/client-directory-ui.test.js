@@ -58,6 +58,7 @@ test('the shared directory renders accounts, historical clients, purchases and o
   assert.match(html, /Sans carte/)
   assert.match(html, /Rechercher/)
   assert.match(html, /Créer un client/)
+  assert.doesNotMatch(html, /Actualiser/)
   assert.doesNotMatch(html, /Rapprocher l’historique/)
   app.$destroy()
 })

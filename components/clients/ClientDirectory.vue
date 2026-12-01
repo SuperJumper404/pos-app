@@ -16,7 +16,6 @@
         <v-select v-model="filter" :items="filters" outlined dense hide-details label="Afficher" class="client-directory-filter" />
         <div class="client-directory-actions">
           <v-btn color="primary" depressed class="text-none" @click="createDialog = true"><v-icon left small>mdi-account-plus-outline</v-icon>Créer un client</v-btn>
-          <v-btn outlined class="text-none" :loading="directory.loading.list" @click="load"><v-icon left small>mdi-refresh</v-icon>Actualiser</v-btn>
           <v-btn color="primary" depressed class="text-none" :disabled="!directory.total" :loading="directory.loading.export" @click="downloadCsv"><v-icon left small>mdi-download</v-icon>Télécharger CSV</v-btn>
         </div>
       </div>
