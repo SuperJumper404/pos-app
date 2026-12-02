@@ -115,10 +115,10 @@ export default {
         { text: 'Inactifs depuis 30 jours', value: 'inactive' }]
     },
     headers() {
-      return [{ text: 'Client', value: 'name' }, { text: 'Commandes', value: 'orderCount', align: 'end' }, { text: 'Total dépensé', value: 'totalSpent', align: 'end' },
-        { text: 'Panier moyen', value: 'averageSpent', align: 'end' }, { text: 'Dernière visite', value: 'lastOrderAt' },
+      return [{ text: 'Client', value: 'name' }, { text: 'Commandes', value: 'orderCount', align: 'right' }, { text: 'Total dépensé', value: 'totalSpent', align: 'right' },
+        { text: 'Panier moyen', value: 'averageSpent', align: 'right' }, { text: 'Dernière visite', value: 'lastOrderAt' },
         ...(this.directory.capabilities.manageLoyalty ? [{ text: 'Fidélité', value: 'loyalty', sortable: false }] : []),
-        { text: '', value: 'actions', align: 'end', sortable: false }]
+        { text: '', value: 'actions', align: 'right', sortable: false }]
     },
   },
   watch: {
@@ -204,11 +204,13 @@ export default {
   color: var(--se-color-text);
 }
 .client-metric {
+  --metric-icon-size: 36px;
   position: relative;
   min-width: 0;
-  padding: var(--se-space-3) var(--directory-padding) var(--se-space-3) 68px;
+  padding: var(--se-space-3) var(--directory-padding);
+  padding-left: calc(var(--directory-padding) + var(--metric-icon-size) + var(--se-space-3));
 }
-.client-metric + .client-metric { border-inline-start: 1px solid var(--se-color-border-soft); }
+.client-metric + .client-metric { border-left: 1px solid var(--se-color-border-soft); }
 .client-metric dt { color: var(--se-color-text-muted); font-size: var(--se-font-caption); line-height: var(--se-line-body); }
 .client-metric dd {
   margin-top: var(--se-space-1);
@@ -220,11 +222,11 @@ export default {
 }
 .client-metric .v-icon {
   position: absolute;
-  inset-inline-start: var(--directory-padding);
+  left: var(--directory-padding);
   top: 50%;
   transform: translateY(-50%);
-  width: 36px;
-  height: 36px;
+  width: var(--metric-icon-size);
+  height: var(--metric-icon-size);
   border-radius: var(--se-radius-md);
   background: var(--metric-bg);
   color: var(--metric-ink);
@@ -252,7 +254,7 @@ export default {
   place-items: center;
   min-width: 22px;
   height: 22px;
-  margin-inline: var(--se-space-1);
+  margin: 0 var(--se-space-1);
   border: 1px solid var(--se-color-border);
   border-radius: var(--se-radius-sm);
   background: var(--se-color-surface-muted);
@@ -261,7 +263,7 @@ export default {
   font: inherit;
   font-size: var(--se-font-caption);
 }
-.client-directory-actions { margin-inline-start: auto; }
+.client-directory-actions { margin-left: auto; }
 .client-directory-actions .v-btn, .client-row-action.v-btn { min-height: var(--se-touch-target); letter-spacing: normal; }
 .client-directory-filters {
   justify-content: space-between;
@@ -300,8 +302,8 @@ export default {
   align-items: center;
   gap: var(--se-space-3);
   max-width: 460px;
-  padding-block: var(--se-space-3);
-  text-align: start;
+  padding: var(--se-space-3) 0;
+  text-align: left;
 }
 .client-avatar {
   display: grid;
@@ -320,7 +322,7 @@ export default {
 .client-name {
   min-height: 26px;
   color: var(--se-color-text);
-  text-align: start;
+  text-align: left;
   font-weight: var(--se-weight-semibold);
   overflow-wrap: anywhere;
 }
@@ -349,12 +351,12 @@ export default {
 .client-directory-empty .v-btn { margin-top: var(--se-space-2); }
 @media (max-width: 1050px) {
   .client-directory .client-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .client-metric:nth-child(odd) { border-inline-start: 0; }
+  .client-metric:nth-child(odd) { border-left: 0; }
   .client-metric:nth-child(n+3) { border-top: 1px solid var(--se-color-border-soft); }
 }
 @media (max-width: 600px) {
   .client-directory { --directory-padding: var(--se-space-3); }
-  .client-metric { padding-inline-start: 54px; }
+  .client-metric { --metric-icon-size: 30px; }
   .client-directory-search { flex-basis: 100%; }
   .client-directory-search kbd.client-search-key { display: none; }
 }
