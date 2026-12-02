@@ -123,11 +123,11 @@
             Remise
           </v-btn>
           <v-btn
-            v-if="deliveryEditOrder"
+            v-if="deliveryEditOrder && canOpenDeliveryWorkspace"
             text
             class="se-modal-action se-modal-action--secondary text-none"
             :disabled="paymentControlsLocked"
-            :to="`/orders/detail/${deliveryEditOrder.id}?deliveryEdit=1`"
+            :to="{ path: '/livraison', query: { deliveryEdit: String(deliveryEditOrder.delivery_id) } }"
           >
             <v-icon left small>mdi-pencil</v-icon>Modifier la livraison
           </v-btn>
@@ -276,6 +276,7 @@ import { getPaymentMethodOptions, getPaymentMethodTone } from '@/helpers/payment
 import price from '@/helpers/price'
 import TerminalPaymentStatus from '@/components/cashregister/TerminalPaymentStatus.vue'
 import { calculateDiscount } from '@/helpers/discount'
+import { canOperateDelivery } from '@/helpers/staffRoles'
 import {
   buildCashierReceiptPayload,
 } from '@/helpers/cashierReceipt'
@@ -504,6 +505,9 @@ export default {
       return this.selectedOrders.find(order => order.delivery_id != null &&
         order.payment_status === 'unpaid' && !order.payment_provider &&
         ['unassigned', 'assigned'].includes(order.delivery_status))
+    },
+    canOpenDeliveryWorkspace() {
+      return canOperateDelivery(this.$store.get('users/user'))
     },
     receiptOrderNumbers() {
       if (!this.terminalReceiptOrders.length) return this.displayOrderNumbers

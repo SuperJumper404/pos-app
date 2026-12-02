@@ -24,10 +24,12 @@
       </v-tabs>
       <div class="delivery-panel" :class="{ 'delivery-panel--dispatch': tab === 0 }">
         <v-alert v-if="error" type="error" text role="alert" :class="{ 'ma-3': tab === 0 }">{{ error }}</v-alert>
-        <DeliveryDispatch v-show="tab === 0" :key="`dispatch:${actorKey}`" />
+        <DeliveryDispatch v-show="tab === 0" :key="`dispatch:${actorKey}`" @edit="startDeliveryEdit" />
         <DeliveryCashRemittances v-show="tab === 1" :key="`cash:${actorKey}`" />
         <DeliverySettings v-if="admin" v-show="tab === 2" :key="`settings:${actorKey}`" />
       </div>
+      <DeliveryOrderEdit v-if="deliveryToEdit" ref="deliveryOrderEdit" :key="deliveryToEdit.id"
+                         :delivery="deliveryToEdit" @close="closeDeliveryEdit" @saved="deliveryEditSaved" />
     </template>
     <v-skeleton-loader v-else-if="authorized" type="list-item, table-tbody" aria-label="Chargement des livraisons" />
   </v-container>
@@ -35,16 +37,19 @@
 
 <script>
 import DeliveryDispatch from '@/components/delivery/DeliveryDispatch.vue'
+import DeliveryOrderEdit from '@/components/delivery/DeliveryOrderEdit.vue'
 import DeliveryCashRemittances from '@/components/delivery/DeliveryCashRemittances.vue'
 import DeliverySettings from '@/components/delivery/DeliverySettings.vue'
 import { operatorIdentity } from '@/store/delivery'
-const { groupDeliveryMissions } = require('@/helpers/deliveryPresentation')
+const { canEditDeliveryOrder, groupDeliveryMissions } = require('@/helpers/deliveryPresentation')
 const { isDeliveryAdmin, canOperateDelivery } = require('@/helpers/staffRoles')
 
 export default {
-  components: { DeliveryDispatch, DeliveryCashRemittances, DeliverySettings },
+  components: { DeliveryDispatch, DeliveryOrderEdit, DeliveryCashRemittances, DeliverySettings },
+  beforeRouteLeave(to, from, next) { next(this.$refs.deliveryOrderEdit?.editLocked ? false : undefined) },
+  beforeRouteUpdate(to, from, next) { next(this.$refs.deliveryOrderEdit?.editLocked ? false : undefined) },
   middleware: ['auth', 'delivery'],
-  data: () => ({ tab: 0, tabs: [
+  data: () => ({ tab: 0, deliveryToEdit: null, deliveryEditLinkError: '', tabs: [
     { value: 'missions', text: 'Commandes à livrer', icon: 'mdi-bike-fast' },
     { value: 'cash', text: 'Remise d’espèces', icon: 'mdi-cash-multiple' },
     { value: 'settings', text: 'Réglages de livraison', icon: 'mdi-tune-variant' },
@@ -71,11 +76,43 @@ export default {
     actorKey() { return operatorIdentity(this.$store.state) },
     authorized() { return this.$store.state.authenticated !== false && canOperateDelivery(this.$store.state.users.user) },
     scopeReady() { return this.authorized && this.operator.identity === this.actorKey },
-    error() { return this.operator.error },
+    error() { return this.deliveryEditLinkError || this.operator.error },
   },
-  watch: { actorKey() { this.tab = 0; this.refresh() } },
+  watch: {
+    actorKey() { this.tab = 0; this.deliveryToEdit = null; this.refresh() },
+    '$route.query.deliveryEdit'() { this.openLinkedDeliveryEdit() },
+  },
   mounted() { this.refresh() },
   methods: {
+    startDeliveryEdit(delivery) {
+      if (!this.scopeReady || this.$refs.deliveryOrderEdit?.editLocked ||
+          !canEditDeliveryOrder(this.$store.state.users.user, delivery)) return false
+      this.tab = 0
+      this.deliveryEditLinkError = ''
+      this.deliveryToEdit = delivery
+      return true
+    },
+    async openLinkedDeliveryEdit() {
+      this.deliveryEditLinkError = ''
+      const id = this.$route.query?.deliveryEdit
+      if (!this.scopeReady || typeof id !== 'string' || !/^[1-9]\d*$/.test(id)) return
+      const identity = this.actorKey
+      const delivery = await this.$store.dispatch('delivery/operatorLoad', { resource: 'detail', deliveryId: id }).catch(() => null)
+      if (this._isDestroyed || identity !== this.actorKey || id !== this.$route.query?.deliveryEdit) return
+      if (!this.startDeliveryEdit(delivery)) this.deliveryEditLinkError = 'Cette livraison ne peut plus être modifiée.'
+    },
+    closeDeliveryEdit() {
+      this.deliveryToEdit = null
+      if (this.$route.query.deliveryEdit !== undefined) {
+        const query = { ...this.$route.query }
+        delete query.deliveryEdit
+        this.$router.replace({ query }).catch(() => {})
+      }
+    },
+    async deliveryEditSaved() {
+      this.closeDeliveryEdit()
+      await this.$store.dispatch('delivery/operatorLoad', { resource: 'missions' })
+    },
     async refresh() {
       const identity = this.actorKey
       await this.$store.dispatch('delivery/operatorInitialize')
@@ -85,6 +122,7 @@ export default {
         if (identity !== this.actorKey || this._isDestroyed) return
         await this.$store.dispatch('delivery/operatorLoad', { resource })
       }
+      if (identity === this.actorKey && !this._isDestroyed) await this.openLinkedDeliveryEdit()
     },
   },
 }

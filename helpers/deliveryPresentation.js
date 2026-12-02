@@ -1,3 +1,5 @@
+const { ACCESS, canOperateDelivery } = require('./staffRoles')
+
 const status = {
   unassigned: { label: 'À attribuer', tone: 'attention' },
   assigned: { label: 'Attribuée', tone: 'active' },
@@ -47,4 +49,10 @@ const deliveryMoney = cents => Number.isSafeInteger(cents)
   ? new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(cents / 100)
   : 'Indisponible'
 
-module.exports = { deliveryStatus, deliveryReferenceStatus, groupDeliveryMissions, deliveryAddressLabel, deliveryPhoneLink, deliveryMoney }
+const canEditDeliveryOrder = (user, delivery) => Boolean(delivery && canOperateDelivery(user) &&
+  [ACCESS.ADMIN, ACCESS.CASHIER].includes(Number(user.access)) &&
+  String(user.shopid) === String(delivery.shopId) && /^[1-9]\d*$/.test(String(delivery.activeOrderId)) &&
+  delivery.paymentStatus === 'unpaid' && !delivery.paymentProvider &&
+  [1, 2, 3].includes(Number(delivery.preparationStatus)) && ['unassigned', 'assigned'].includes(delivery.deliveryStatus))
+
+module.exports = { deliveryStatus, deliveryReferenceStatus, groupDeliveryMissions, deliveryAddressLabel, deliveryPhoneLink, deliveryMoney, canEditDeliveryOrder }

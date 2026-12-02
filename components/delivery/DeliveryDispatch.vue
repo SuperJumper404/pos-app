@@ -79,7 +79,8 @@
       </template>
     </v-data-table>
     <DeliveryDetailsDialog :value="detailsOpen" :delivery="detailsDelivery" :loading="detailsLoading" :error="detailsError"
-                           :courier-name="courierName(detailsDelivery && detailsDelivery.courierId)" :order-link="detailsOrderLink" @input="!$event && closeDetails()" />
+                           :courier-name="courierName(detailsDelivery && detailsDelivery.courierId)" :order-link="detailsOrderLink"
+                           :editable="detailsEditable" @input="!$event && closeDetails()" @edit="editDetails" />
     <v-dialog :value="cancelTargets.length > 0" max-width="520" persistent aria-labelledby="cancel-delivery-title">
       <v-card class="se-modal">
         <v-card-title id="cancel-delivery-title" class="se-modal-title">{{ cancelTargets.length === 1 ? 'Annuler la livraison ?' : `Annuler ${cancelTargets.length} livraisons ?` }}</v-card-title>
@@ -148,7 +149,7 @@ import OrderPreparationStatus from '@/components/orders/OrderPreparationStatus.v
 import price from '@/helpers/price'
 const { v4: refundReadKey } = require('uuid')
 const { canAccessModule, isDeliveryAdmin } = require('@/helpers/staffRoles')
-const { deliveryAddressLabel, deliveryStatus, groupDeliveryMissions } = require('@/helpers/deliveryPresentation')
+const { canEditDeliveryOrder, deliveryAddressLabel, deliveryStatus, groupDeliveryMissions } = require('@/helpers/deliveryPresentation')
 export default {
   components: { DeliveryDetailsDialog, DeliveryStatus, OrderPaymentStatus, OrderPreparationStatus },
   mixins: [price],
@@ -180,6 +181,9 @@ export default {
         .filter(attempt => attempt.operation !== 'correctTerminal' || isDeliveryAdmin(this.$store.state.users.user))
     },
     busy() { return this.operator.loading > 0 },
+    detailsEditable() {
+      return this.operator.identity === this.identity && canEditDeliveryOrder(this.$store.state.users.user, this.detailsDelivery)
+    },
     detailsOrderLink() {
       const { activeOrderId, archivedOrderId } = this.detailsDelivery || {}
       const user = this.$store.state.users.user
@@ -342,6 +346,12 @@ export default {
       this.detailsRequest = null
       this.detailsLoading = false
       this.detailsError = ''
+    },
+    editDetails() {
+      if (!this.detailsEditable) return
+      const delivery = this.detailsDelivery
+      this.closeDetails()
+      this.$emit('edit', delivery)
     },
     async openDetails(item) {
       const identity = this.identity

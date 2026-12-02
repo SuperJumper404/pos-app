@@ -66,8 +66,11 @@
         </dl>
         <div class="delivery-details__actions-group">
           <v-btn outlined class="se-modal-action se-modal-action--secondary text-none" @click="$emit('input', false)">Fermer</v-btn>
-          <v-btn v-if="detailReady && orderLink" color="primary" depressed class="se-modal-action text-none" :to="orderLink.path" @click="$emit('input', false)">
+          <v-btn v-if="detailReady && orderLink" color="primary" depressed :outlined="editable" class="se-modal-action text-none" :to="orderLink.path" @click="$emit('input', false)">
             {{ orderLink.label }}<v-icon right small>mdi-arrow-right</v-icon>
+          </v-btn>
+          <v-btn v-if="detailReady && editable" color="primary" depressed class="se-modal-action text-none" @click="$emit('edit')">
+            <v-icon left small>mdi-pencil-outline</v-icon>Modifier la livraison
           </v-btn>
         </div>
       </v-card-actions>
@@ -90,6 +93,7 @@ export default {
   props: {
     value: Boolean, delivery: { type: Object, default: null }, loading: Boolean, courier: Boolean,
     error: { type: String, default: '' }, courierName: { type: String, default: '' }, orderLink: { type: Object, default: null },
+    editable: { type: Boolean, default: false },
   },
   computed: {
     mobile() { return Boolean(this.$vuetify?.breakpoint.xsOnly) },
