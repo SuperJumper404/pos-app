@@ -1,35 +1,40 @@
 <template>
   <section class="client-directory" aria-label="Annuaire clients">
-    <dl class="client-summary" aria-label="Indicateurs clients">
+    <div class="client-summary" role="group" aria-label="Indicateurs clients">
       <div v-for="metric in metrics" :key="metric.label" class="client-metric" :class="'client-metric--' + metric.tone">
-        <dt><v-icon aria-hidden="true">{{ metric.icon }}</v-icon>{{ metric.label }}</dt>
-        <dd>{{ metric.value }}</dd>
+        <span class="client-metric-icon"><v-icon :small="metric.tone !== 'primary'" aria-hidden="true">{{ metric.icon }}</v-icon></span>
+        <dl class="client-metric-text">
+          <dt>{{ metric.label }}</dt>
+          <dd>{{ metric.value }}</dd>
+        </dl>
       </div>
-    </dl>
+    </div>
     <v-alert v-if="directory.errors.list" type="error" text role="alert">{{ directory.errors.list }}<v-btn text class="text-none" @click="load">Réessayer</v-btn></v-alert>
     <v-alert v-if="directory.errors.export" type="error" text>{{ directory.errors.export }}</v-alert>
     <v-card outlined light class="client-directory-card">
-      <div class="client-directory-toolbar">
-        <div class="client-directory-search">
-          <v-text-field ref="searchField" v-model="search" outlined dense hide-details clearable autocomplete="off" aria-label="Rechercher un client"
-                        aria-keyshortcuts="/" placeholder="Rechercher un nom, un numéro, un e-mail ou une carte" prepend-inner-icon="mdi-magnify"
-                        class="se-search-field" @keydown.enter="submitSearch">
-            <template #append><kbd aria-hidden="true" class="client-search-key" title="Raccourci de recherche">/</kbd></template>
-          </v-text-field>
+      <div class="se-order-toolbar">
+        <div class="client-directory-toolbar">
+          <div class="client-directory-actions">
+            <v-btn outlined color="primary" class="se-order-action text-none" :disabled="!directory.total" :loading="directory.loading.export" @click="downloadCsv"><v-icon left small>mdi-download</v-icon>Télécharger CSV</v-btn>
+            <v-btn color="primary" depressed class="se-order-action text-none" @click="createDialog = true"><v-icon left small>mdi-account-plus-outline</v-icon>Créer un client</v-btn>
+          </div>
+          <div class="client-directory-search">
+            <v-text-field ref="searchField" v-model="search" outlined dense hide-details clearable autocomplete="off" aria-label="Rechercher un client"
+                          aria-keyshortcuts="/" placeholder="Nom, téléphone, e-mail ou carte" prepend-inner-icon="mdi-magnify"
+                          class="se-search-field" @keydown.enter="submitSearch">
+              <template #append><kbd aria-hidden="true" class="client-search-key" title="Raccourci de recherche">/</kbd></template>
+            </v-text-field>
+          </div>
         </div>
-        <div class="client-directory-actions">
-          <v-btn outlined color="primary" class="text-none" :disabled="!directory.total" :loading="directory.loading.export" @click="downloadCsv"><v-icon left small>mdi-download</v-icon>Télécharger CSV</v-btn>
-          <v-btn color="primary" depressed class="text-none" @click="createDialog = true"><v-icon left small>mdi-account-plus-outline</v-icon>Créer un client</v-btn>
+        <div class="client-directory-filters">
+          <div class="client-filter-options" role="group" aria-label="Filtrer les clients">
+            <button v-for="option in filters" :key="option.value" class="client-filter" type="button" :aria-pressed="String(filter === option.value)" @click="filter = option.value">{{ option.text }}</button>
+          </div>
+          <span v-if="hasFilters && settledSearch" class="client-result-count" role="status">{{ directory.total }} {{ directory.total === 1 ? 'résultat' : 'résultats' }}</span>
         </div>
       </div>
-      <div class="client-directory-filters">
-        <div class="client-filter-options" role="group" aria-label="Filtrer les clients">
-          <button v-for="option in filters" :key="option.value" class="client-filter" type="button" :aria-pressed="String(filter === option.value)" @click="filter = option.value">{{ option.text }}</button>
-        </div>
-        <span v-if="hasFilters && settledSearch" class="client-result-count" role="status">{{ directory.total }} {{ directory.total === 1 ? 'résultat' : 'résultats' }}</span>
-      </div>
-      <v-data-table class="client-directory-table" :headers="headers" :items="directory.items" item-key="id" :server-items-length="directory.total" :options.sync="options" :header-props="{ sortByText: 'Trier par' }"
-        :loading="directory.loading.list" :footer-props="footer"
+      <v-data-table class="client-directory-table se-order-table se-order-table--comfortable" :headers="headers" :items="directory.items" item-key="id" :server-items-length="directory.total" :options.sync="options" :header-props="{ sortByText: 'Trier par' }"
+        :loading="directory.loading.list" :footer-props="footer" :mobile-breakpoint="959"
         loading-text="Chargement des clients…" @click:row="openClient">
         <template #no-data>
           <div class="client-directory-empty">
@@ -70,7 +75,7 @@
           <span v-else class="client-loyalty-note">Sans carte</span>
         </template>
         <template #[`item.actions`]="{ item }">
-          <v-btn text color="primary" class="client-row-action text-none" @click.stop="openClient(item)">Consulter<v-icon right small>mdi-chevron-right</v-icon></v-btn>
+          <v-btn outlined small class="client-row-action se-order-action se-order-action--details text-none" @click.stop="openClient(item)">Consulter<v-icon right small aria-hidden="true">mdi-information-outline</v-icon></v-btn>
         </template>
       </v-data-table>
     </v-card>
@@ -103,7 +108,7 @@ export default {
     metrics() {
       const data = this.directory.metrics
       return [
-        { icon: 'mdi-account-multiple-outline', tone: 'primary', label: 'Nombre de clients', value: data.clientCount ?? '—' },
+        { icon: 'mdi-account-multiple-outline', tone: 'primary', label: 'Annuaire clients', value: data.clientCount == null ? '—' : `${data.clientCount} ${data.clientCount === 1 ? 'client' : 'clients'}` },
         { icon: 'mdi-phone-check-outline', tone: 'success', label: 'Commandes avec / sans numéro', value: data.ordersWithPhone == null ? '—' : `${data.ordersWithPhone} / ${data.ordersWithoutPhone}` },
         { icon: 'mdi-account-clock-outline', tone: 'warning', label: 'Clients inactifs depuis 30 jours', value: data.inactiveOver30Days ?? '—' },
         { icon: 'mdi-repeat', tone: 'purple', label: 'Taux de retour', value: data.returnRate == null ? '—' : `${data.returnRate} %` },
@@ -191,54 +196,79 @@ export default {
 </script>
 <style scoped>
 .client-directory {
-  --directory-padding: var(--se-space-5);
   --directory-accent: var(--se-color-primary-hover);
 }
 .client-directory .client-summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin: 0 0 var(--se-space-4);
-  border: 1px solid var(--se-color-border);
-  border-radius: var(--se-radius-lg);
-  background: var(--se-color-surface);
-  color: var(--se-color-text);
+  grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr));
+  gap: var(--se-space-3);
+  margin-bottom: var(--se-space-5);
 }
 .client-metric {
-  --metric-icon-size: 36px;
-  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--se-space-3);
   min-width: 0;
-  padding: var(--se-space-3) var(--directory-padding);
-  padding-left: calc(var(--directory-padding) + var(--metric-icon-size) + var(--se-space-3));
+  min-height: 82px;
+  padding: var(--se-space-4);
+  border: 1px solid var(--se-color-border);
+  border-radius: var(--se-radius-md);
+  background: var(--se-color-surface);
 }
-.client-metric + .client-metric { border-left: 1px solid var(--se-color-border-soft); }
-.client-metric dt { color: var(--se-color-text-muted); font-size: var(--se-font-caption); line-height: var(--se-line-body); }
-.client-metric dd {
-  margin-top: var(--se-space-1);
+.client-metric-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-1);
+  min-width: 0;
+  margin: 0;
+}
+.client-metric-text dt {
+  color: var(--se-color-text-muted);
+  font-size: var(--se-font-caption);
+  font-weight: var(--se-weight-semibold);
+  line-height: var(--se-line-body);
+}
+.client-metric-text dd {
+  order: -1;
+  margin: 0;
   color: var(--se-color-text);
   font-size: var(--se-font-title);
-  font-weight: var(--se-weight-semibold);
+  font-weight: var(--se-weight-bold);
   font-variant-numeric: tabular-nums;
   line-height: var(--se-line-tight);
 }
-.client-metric .v-icon {
-  position: absolute;
-  left: var(--directory-padding);
-  top: 50%;
-  transform: translateY(-50%);
-  width: var(--metric-icon-size);
-  height: var(--metric-icon-size);
-  border-radius: var(--se-radius-md);
+.client-metric-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+  height: 36px;
+  border-radius: var(--se-radius-lg);
   background: var(--metric-bg);
+}
+.client-metric-icon .v-icon {
   color: var(--metric-ink);
-  font-size: var(--se-font-title);
 }
 .client-metric--primary { --metric-bg: var(--se-color-primary-soft); --metric-ink: var(--directory-accent); }
 .client-metric--success { --metric-bg: var(--se-color-success-soft); --metric-ink: var(--se-color-success-ink); }
 .client-metric--warning { --metric-bg: var(--se-color-warning-soft); --metric-ink: var(--se-color-warning-ink); }
 .client-metric--purple { --metric-bg: var(--se-color-brand-purple-soft); --metric-ink: var(--se-color-brand-purple); }
+.client-metric:first-child .client-metric-icon { flex-basis: 46px; height: 46px; }
+.client-metric:first-child dt {
+  color: var(--se-color-text);
+  font-size: var(--se-font-title-sm);
+  font-weight: var(--se-weight-bold);
+  line-height: var(--se-line-tight);
+}
+.client-metric:first-child dd {
+  order: 0;
+  color: var(--se-color-text-muted);
+  font-size: var(--se-font-small);
+  font-weight: var(--se-weight-medium);
+}
 .client-directory .client-directory-card {
   border-color: var(--se-color-border);
-  border-radius: var(--se-radius-lg);
+  border-radius: var(--se-radius-md);
+  overflow: hidden;
 }
 .client-directory-toolbar, .client-directory-actions, .client-directory-filters, .client-filter-options {
   display: flex;
@@ -246,8 +276,8 @@ export default {
   align-items: center;
   gap: var(--se-space-3);
 }
-.client-directory-toolbar { padding: var(--se-space-4) var(--directory-padding) var(--se-space-3); }
-.client-directory-search { flex: 1 1 300px; min-width: 0; max-width: 580px; }
+.client-directory-toolbar { min-height: 64px; padding: var(--se-space-2) var(--se-space-4); }
+.client-directory-search { flex: 1 1 320px; min-width: 0; max-width: 560px; margin-left: auto; }
 .client-directory-search > .se-search-field { width: 100%; max-width: none; min-width: 0; }
 .client-directory-search kbd.client-search-key {
   display: grid;
@@ -263,12 +293,11 @@ export default {
   font: inherit;
   font-size: var(--se-font-caption);
 }
-.client-directory-actions { margin-left: auto; }
-.client-directory-actions .v-btn, .client-row-action.v-btn { min-height: var(--se-touch-target); letter-spacing: normal; }
+.client-directory-actions .v-btn { min-height: 38px; }
+.client-row-action.v-btn { min-height: 32px; }
 .client-directory-filters {
   justify-content: space-between;
-  padding: 0 var(--directory-padding) var(--se-space-3);
-  border-bottom: 1px solid var(--se-color-border-soft);
+  padding: 0 var(--se-space-4) var(--se-space-3);
 }
 .client-filter-options { gap: var(--se-space-2); }
 .client-filter {
@@ -293,8 +322,7 @@ export default {
   outline-offset: 2px;
 }
 .client-result-count { color: var(--se-color-text-muted); font-size: var(--se-font-meta); font-variant-numeric: tabular-nums; }
-.client-directory-table ::v-deep .v-data-table-header { background: var(--se-color-surface-muted); }
-.client-directory-table ::v-deep .v-data-table-header th { color: var(--se-color-text-body) !important; }
+.client-directory-table ::v-deep tbody tr { cursor: pointer; }
 .client-directory-table ::v-deep tbody tr:hover { background: var(--se-color-surface-muted) !important; }
 .client-directory-table ::v-deep .v-data-footer { min-height: var(--se-touch-target); }
 .client-identity {
@@ -302,7 +330,7 @@ export default {
   align-items: center;
   gap: var(--se-space-3);
   max-width: 460px;
-  padding: var(--se-space-3) 0;
+  padding: var(--se-space-1) 0;
   text-align: left;
 }
 .client-avatar {
@@ -345,19 +373,18 @@ export default {
 .client-number, .client-points { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .client-points { color: var(--se-color-brand-purple); }
 .client-loyalty-note { color: var(--se-color-text-muted); font-size: var(--se-font-caption); }
-.client-directory-empty { padding: var(--se-space-6) var(--directory-padding); color: var(--se-color-text-muted); }
+.client-directory-empty { padding: var(--se-space-6) var(--se-space-4); color: var(--se-color-text-muted); }
 .client-directory-empty > .v-icon { color: var(--directory-accent); }
 .client-directory-empty p { margin: var(--se-space-2) 0 0; }
 .client-directory-empty .v-btn { margin-top: var(--se-space-2); }
 @media (max-width: 1050px) {
   .client-directory .client-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .client-metric:nth-child(odd) { border-left: 0; }
-  .client-metric:nth-child(n+3) { border-top: 1px solid var(--se-color-border-soft); }
+  .client-directory-table.se-order-table ::v-deep .v-data-table-header th { white-space: normal; }
 }
 @media (max-width: 600px) {
-  .client-directory { --directory-padding: var(--se-space-3); }
-  .client-metric { --metric-icon-size: 30px; }
-  .client-directory-search { flex-basis: 100%; }
+  .client-directory .client-summary { grid-template-columns: 1fr; }
+  .client-metric { min-height: 64px; }
+  .client-directory-search { flex-basis: 100%; max-width: none; }
   .client-directory-search kbd.client-search-key { display: none; }
 }
 </style>
