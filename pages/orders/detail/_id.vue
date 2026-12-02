@@ -669,7 +669,7 @@ export default {
       return !this.isQrClientOrderDetail
     },
     canOpenOrderEditModal() {
-      return !this.isDeliveryOrder && canUseOrderEditModal(this.userAccess, this.orderSummary || {})
+      return canUseOrderEditModal(this.userAccess, this.orderSummary || {})
     },
     isDeliveryOrder() {
       return this.orderSummary && (this.orderSummary.fulfillment_type === 'delivery' || this.orderSummary.delivery_id != null)

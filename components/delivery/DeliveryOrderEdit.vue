@@ -1,17 +1,18 @@
 <template>
   <v-dialog :value="true" :persistent="editLocked" scrollable aria-labelledby="delivery-order-edit-title" max-width="640" @input="!$event && close()">
     <v-card class="se-modal">
-      <v-card-title id="delivery-order-edit-title" class="se-modal-title">Modifier le prix de la livraison</v-card-title>
+      <v-card-title id="delivery-order-edit-title" class="se-modal-title">Modifier l’adresse de livraison</v-card-title>
       <v-card-text>
         <v-progress-linear v-if="deliveryEditBusy && !deliveryEdit" indeterminate aria-label="Chargement de la commande" />
         <v-alert v-if="deliveryEditError" type="error" text>{{ deliveryEditError }}</v-alert>
         <template v-if="deliveryEdit">
-          <v-select v-model="deliveryEditDiscountType" :items="[{ text: 'Aucune remise', value: 'none' }, { text: 'Pourcentage', value: 'percent' }, { text: 'Montant', value: 'amount' }]" label="Remise produits" outlined :disabled="editLocked" />
-          <v-text-field v-if="deliveryEditDiscountType !== 'none'" v-model.number="deliveryEditDiscountValue" label="Valeur" type="number" min="0" step="0.01" outlined :disabled="editLocked" />
+          <p v-if="currentAddress"><strong>Adresse actuelle</strong><br>{{ currentAddress }}</p>
+          <p v-if="hasAccessDetails" class="text-body-2">Si la destination change, les consignes de l’ancienne adresse seront retirées.</p>
           <DeliveryCheckout
             value="delivery"
             :shop-id="Number(delivery.shopId)"
             hide-mode
+            address-only
             :cart="deliveryEditCart"
             :discount="deliveryEditDiscount"
             :disabled="editLocked"
@@ -35,7 +36,7 @@
 
 <script>
 import DeliveryCheckout from '@/components/delivery/DeliveryCheckout.vue'
-const { canEditDeliveryOrder } = require('@/helpers/deliveryPresentation')
+const { canEditDeliveryOrder, deliveryAddressLabel } = require('@/helpers/deliveryPresentation')
 
 export default {
   components: { DeliveryCheckout },
@@ -49,18 +50,22 @@ export default {
     deliveryEditBasis: '',
     deliveryEditAttempt: null,
     deliveryEditError: '',
-    deliveryEditDiscountType: 'none',
-    deliveryEditDiscountValue: 0,
   }),
   computed: {
     canEditDelivery() { return canEditDeliveryOrder(this.$store.state.users.user, this.delivery) },
+    currentAddress() { return deliveryAddressLabel(this.delivery.addressSnapshot || undefined) },
+    hasAccessDetails() {
+      const address = this.delivery.addressSnapshot
+      return address && ['complement', 'building', 'floor', 'intercom', 'instructions'].some(key => address[key])
+    },
     editLocked() { return this.deliveryEditBusy || Boolean(this.deliveryEditAttempt) },
     deliveryEditCart() {
       return (this.deliveryEdit?.items || []).map(item => ({ product_id: item.product_id, quantity: item.quantity,
         selected_product_step_choice_ids: item.selections.map(selection => selection.product_customization_step_choice_id) }))
     },
     deliveryEditDiscount() {
-      return { type: this.deliveryEditDiscountType, value: this.deliveryEditDiscountType === 'none' ? 0 : Number(this.deliveryEditDiscountValue) }
+      const order = this.deliveryEdit?.order
+      return { type: order?.discount_type || 'none', value: Number(order?.discount_value || 0) }
     },
   },
   mounted() { this.openDeliveryEdit() },
@@ -95,8 +100,6 @@ export default {
         })
         if (this._isDestroyed || !this.canEditDelivery) return
         this.deliveryEdit = response.data.data
-        this.deliveryEditDiscountType = this.deliveryEdit.order.discount_type || 'none'
-        this.deliveryEditDiscountValue = Number(this.deliveryEdit.order.discount_value || 0)
       } catch (_) {
         this.deliveryEditError = 'Impossible de charger la commande à modifier. Fermez le formulaire et réessayez.'
       } finally { this.deliveryEditBusy = false }
@@ -105,7 +108,7 @@ export default {
       if (this.deliveryEditBusy || !this.deliveryEdit) return
       if (!this.deliveryEditAttempt) {
         if (!this.canEditDelivery || !this.deliveryEditReady || !this.deliveryEditQuote || !this.deliveryEditResolution ||
-          Date.parse(this.deliveryEditQuote.expiresAt) <= Date.now() || this.deliveryEditBasis !== JSON.stringify({
+          !(Date.parse(this.deliveryEditQuote.expiresAt) > Date.now()) || this.deliveryEditBasis !== JSON.stringify({
             quote: this.deliveryEditQuote, resolution: this.deliveryEditResolution, discount: this.deliveryEditDiscount,
           })) return
         const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('')
@@ -117,8 +120,7 @@ export default {
           address_resolution_token: this.deliveryEditResolution.addressResolutionToken,
           delivery_expected_version: this.deliveryEdit.order.delivery_version,
           delivery_idempotency_key: key,
-          discount_type: this.deliveryEditDiscount.type,
-          discount_value: this.deliveryEditDiscount.value,
+          delivery_edit_scope: 'address',
         }
       }
       this.deliveryEditBusy = true
@@ -133,9 +135,9 @@ export default {
         if (error.response && error.response.status >= 400 && error.response.status < 500) {
           this.deliveryEditAttempt = null
           this.deliveryEditReady = false
-          this.deliveryEditError = error.response.data?.data?.code === 'DELIVERY_ADDRESS_CHANGE_NOT_ALLOWED'
-            ? "Conservez l'adresse deja validee pour garder les complements et consignes enregistres."
-            : 'La commande ou les frais ont change. Rechargez puis confirmez un nouveau devis.'
+          this.deliveryEditError = error.response.data?.data?.code === 'DELIVERY_EDIT_CONTENT_CHANGED'
+            ? error.response.data.message || 'Rechargez le détail de la livraison. Les articles se modifient dans Commandes.'
+            : 'La commande ou les frais ont changé. Rouvrez le détail puis confirmez un nouveau devis.'
         } else {
           this.deliveryEditError = 'Réponse indisponible. Reprenez la même tentative pour vérifier la modification.'
         }

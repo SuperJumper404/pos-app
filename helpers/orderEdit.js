@@ -3,6 +3,7 @@ const {
   buildConfigurationSignature,
 } = require('./customizations')
 const { roundPrice } = require('./price-functions')
+const { calculateDiscount } = require('./discount')
 
 const canEditOrder = (order = {}) =>
   Number(order.status) === 1 &&
@@ -12,7 +13,16 @@ const canStartComplementaryOrder = (order = {}) =>
   order.payment_provider === 'stripe' && order.payment_status === 'paid'
 
 const canUseOrderEditModal = (access, order = {}) =>
-  Number(access) === 0 && canEditOrder(order)
+  order.delivery_id != null || order.fulfillment_type === 'delivery'
+    ? order.delivery_id != null && [0, 1].includes(Number(access)) &&
+      [1, 2, 3].includes(Number(order.status)) && order.payment_status === 'unpaid' &&
+      !order.payment_provider && ['unassigned', 'assigned'].includes(order.delivery_status)
+    : Number(access) === 0 && canEditOrder(order)
+
+const deliveryOrderEditTotal = (subtotal, delivery) => {
+  const discount = calculateDiscount({ subtotal, type: delivery.discountType, value: delivery.discountValue })
+  return roundPrice(discount.total + delivery.feeCents / 100)
+}
 
 const selectedObjects = (product, selectedIds) => {
   const selected = new Set((selectedIds || []).map(Number))
@@ -93,7 +103,7 @@ const editableOrderToCart = (editable = {}, products = []) =>
       ),
       qty: Number(item.quantity),
       price: roundPrice(item.unit_price),
-      subtotal: roundPrice(item.total),
+      subtotal: editable.order?.delivery_id == null ? roundPrice(item.total) : roundPrice(item.unit_price * item.quantity),
       requiresReconfiguration: item.requires_reconfiguration === true,
     }
   })
@@ -118,6 +128,7 @@ module.exports = {
   canEditOrder,
   canStartComplementaryOrder,
   canUseOrderEditModal,
+  deliveryOrderEditTotal,
   editableOrderToCart,
   cartToOrderEditPayload,
   isOrderEditDirty,

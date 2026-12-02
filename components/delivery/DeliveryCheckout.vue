@@ -4,7 +4,7 @@
     <template v-if="value === 'delivery'">
       <v-alert v-if="!available && !locked" type="warning" text role="alert">La livraison est indisponible. Votre panier est conserve.</v-alert>
       <template v-if="!locked">
-        <template v-if="!site && !orderDialog">
+        <template v-if="!site && !orderDialog && !addressOnly">
           <v-text-field v-model="customerQuery" label="Client : nom ou contact" outlined :disabled="disabled" @keydown.enter.prevent="searchCustomers">
             <template #append><v-btn icon :disabled="disabled || searching" aria-label="Trouver un client" title="Trouver un client" @click="searchCustomers"><v-icon>mdi-magnify</v-icon></v-btn></template>
           </v-text-field>
@@ -19,11 +19,11 @@
             </v-expansion-panel-content></v-expansion-panel>
           </v-expansion-panels>
         </template>
-        <v-select v-if="!orderDialog || addresses.length" :value="selectedAddressId" :items="addressOptions" item-text="label" item-value="id" :label="orderDialog ? 'Carnet d’adresses' : 'Adresse de livraison'" outlined :dense="orderDialog" :disabled="disabled" :class="{ 'delivery-saved-book': orderDialog && selectedAddress }" @change="selectAddress">
+        <v-select v-if="!addressOnly && (!orderDialog || addresses.length)" :value="selectedAddressId" :items="addressOptions" item-text="label" item-value="id" :label="orderDialog ? 'Carnet d’adresses' : 'Adresse de livraison'" outlined :dense="orderDialog" :disabled="disabled" :class="{ 'delivery-saved-book': orderDialog && selectedAddress }" @change="selectAddress">
           <template #selection="{ item }"><span class="delivery-saved-selection">{{ savedAddressText(item) }}</span></template>
           <template #item="{ item }"><div><strong>{{ item.id && item.id === lastUsedAddressId ? 'Dernière adresse utilisée' : item.label }}</strong><CustomerAddressSummary v-if="item.id" :value="item" :loader="displayAddress" :context-key="bookContext" /></div></template>
         </v-select>
-        <DeliveryAddressInput :key="addressContext" ref="addressInput" :value="selectedAddress" :context-key="addressContext" :resolver="resolveAddress" :suggester="suggestAddresses" :disabled="disabled || !available" :compact="orderDialog" @resolved="onResolved" />
+        <DeliveryAddressInput :key="addressContext" ref="addressInput" :value="selectedAddress" :context-key="addressContext" :resolver="resolveAddress" :suggester="suggestAddresses" :disabled="disabled || !available" :compact="orderDialog || addressOnly" :show-instructions="!addressOnly" @resolved="onResolved" />
         <div v-if="distanceLabel || (orderDialog && canEditFee)" class="delivery-address-meta">
           <div v-if="distanceLabel" aria-live="polite">
             <v-chip small outlined color="primary" title="Distance à vol d’oiseau">{{ distanceLabel }}</v-chip>
@@ -74,6 +74,7 @@ export default {
     disabled: { type: Boolean, default: false },
     locked: { type: Boolean, default: false },
     hideMode: { type: Boolean, default: false },
+    addressOnly: { type: Boolean, default: false },
     orderDialog: { type: Boolean, default: false },
     cashier: { type: Boolean, default: false },
     customerDraft: { type: Object, default: null },

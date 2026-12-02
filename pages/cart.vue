@@ -77,7 +77,7 @@
                     </div>
                     <v-btn
                       v-if="(itm.customization_steps || []).length > 0"
-                      :disabled="deliveryAttemptLocked"
+                      :disabled="deliveryAttemptLocked || orderEditDeliveryLocked"
                       text
                       x-small
                       color="primary"
@@ -100,7 +100,7 @@
                     small
                     color="warning"
                     aria-label="Retirer une unité"
-                    :disabled="deliveryAttemptLocked"
+                    :disabled="deliveryAttemptLocked || orderEditDeliveryLocked"
                     @click="changeQuantity(itemIndex, -1)"
                   >
                     <v-icon>mdi-minus</v-icon>
@@ -120,7 +120,7 @@
                     small
                     color="success"
                     aria-label="Ajouter une unité"
-                    :disabled="deliveryAttemptLocked"
+                    :disabled="deliveryAttemptLocked || orderEditDeliveryLocked"
                     @click="changeQuantity(itemIndex, 1)"
                   >
                     <v-icon>mdi-plus</v-icon>
@@ -304,7 +304,7 @@
               </template>
             </template>
             <v-checkbox
-              v-if="isOrderEditActive"
+              v-if="isOrderEditActive && !orderEditDelivery"
               :input-value="orderEditTakeaway"
               label="À emporter"
               color="primary"
@@ -416,7 +416,7 @@
             <v-card-title>
               <h5>Total</h5>
               <v-spacer></v-spacer>
-              <h5>{{ formatCurrency(total) }}</h5>
+              <h5>{{ formatCurrency(orderEditDelivery ? orderEditDeliveryTotal : total) }}</h5>
             </v-card-title>
             <v-card-text> </v-card-text>
             <v-card-actions
@@ -433,6 +433,7 @@
                 type="button"
                 color="primary"
                 class="cart-checkout-btn cart-checkout-btn--menu text-none"
+                :disabled="orderEditDeliveryLocked"
                 @click="showOrderEditMenu"
               >
                 Retour au menu
@@ -510,7 +511,7 @@
         <v-card-title class="se-modal-title">Le prix de la commande a changé</v-card-title>
         <v-card-text>
           Le nouveau total est de
-          <strong>{{ formatCurrency(total) }}</strong
+          <strong>{{ formatCurrency(orderEditDelivery ? orderEditDeliveryTotal : total) }}</strong
           >. Voulez-vous continuer ?
         </v-card-text>
         <v-card-actions>
@@ -570,6 +571,7 @@ import CustomizationSummary from '@/components/products/CustomizationSummary'
 import price from '@/helpers/price'
 import { buildCheckoutIntentSignature as buildCheckoutPayloadSignature, buildCounterPayBeforePayment, getCounterPayBeforeMethod } from '@/helpers/counterCheckout'
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
+import { deliveryOrderEditTotal } from '@/helpers/orderEdit'
 import { validateCustomerPhone } from '@/helpers/customerPhone'
 import terminalCheckout from '@/mixins/terminalCheckout'
 import { completePhone, phoneLookupMixin, matchingFrozenPhoneSession } from '@/helpers/clientPhone'
@@ -905,6 +907,15 @@ export default {
     orderEditTakeaway() {
       return this.$store.get('orderEdit/takeaway') === true
     },
+    orderEditDelivery() {
+      return this.$store.get('orderEdit/delivery')
+    },
+    orderEditDeliveryLocked() {
+      return Boolean(this.$store.get('orderEdit/deliveryAttempt'))
+    },
+    orderEditDeliveryTotal() {
+      return deliveryOrderEditTotal(this.totalCart, this.orderEditDelivery)
+    },
     orderEditPaymentRefresh() {
       return this.$store.get('orderEdit/paymentRefresh')
     },
@@ -928,7 +939,7 @@ export default {
     },
     primaryActionDisabled() {
       if (this.isOrderEditActive) {
-        return this.loadingBtn || this.hasReconfigurationRequired
+        return this.loadingBtn || this.hasReconfigurationRequired || Boolean(this.orderEditDelivery && !this.dataCart?.length)
       }
       return !this.isValue || this.loadingBtn || this.qrCheckoutAwaitingReceipt || !this.checkoutPayloadCanStart || !this.deliveryCanPay
     },
@@ -965,7 +976,7 @@ export default {
       )
     },
     checkoutButtonLabel() {
-      if (this.isOrderEditActive) return 'Enregistrer les modifications'
+      if (this.isOrderEditActive) return this.orderEditDeliveryLocked ? 'Reprendre la modification' : 'Enregistrer les modifications'
       if (this.isStripeCheckout && this.stripePaymentReady) {
         return 'Confirmer le paiement'
       }
@@ -1414,7 +1425,7 @@ export default {
       }
     },
     async changeQuantity(lineIndex, delta) {
-      if (this.deliveryAttemptLocked) return
+      if (this.deliveryAttemptLocked || this.orderEditDeliveryLocked) return
       const cart = Array.isArray(this.dataCart) ? this.dataCart : []
       const line = cart[lineIndex]
       if (!line) return
@@ -1436,7 +1447,7 @@ export default {
       this.syncCartState(nextCart)
     },
     editCartLine(lineIndex, productStepId = null, message = '') {
-      if (this.deliveryAttemptLocked) return
+      if (this.deliveryAttemptLocked || this.orderEditDeliveryLocked) return
       const line = Array.isArray(this.dataCart)
         ? this.dataCart[lineIndex]
         : null
@@ -1861,6 +1872,10 @@ export default {
     },
     async saveOrderEdit() {
       const orderId = this.orderEditId
+      if (this.orderEditDelivery && !this.dataCart?.length) {
+        this.checkoutErrorMessage = 'La commande en livraison doit contenir au moins un article.'
+        return
+      }
       if (
         (!Array.isArray(this.dataCart) || this.dataCart.length === 0) &&
         !window.confirm(
@@ -1901,7 +1916,7 @@ export default {
 
         if (
           error &&
-          ['ORDER_NOT_EDITABLE', 'ORDER_EDIT_CONFLICT'].includes(error.code)
+          ['ORDER_NOT_EDITABLE', 'ORDER_EDIT_CONFLICT', 'DELIVERY_VERSION_CONFLICT', 'DELIVERY_EDIT_NOT_ALLOWED'].includes(error.code)
         ) {
           this.$store.dispatch(
             'notifications/error',

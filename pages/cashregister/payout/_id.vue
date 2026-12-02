@@ -129,7 +129,7 @@
             :disabled="paymentControlsLocked"
             :to="{ path: '/livraison', query: { deliveryEdit: String(deliveryEditOrder.delivery_id) } }"
           >
-            <v-icon left small>mdi-pencil</v-icon>Modifier la livraison
+            <v-icon left small>mdi-map-marker-outline</v-icon>Modifier l’adresse de livraison
           </v-btn>
           <v-spacer></v-spacer>
 

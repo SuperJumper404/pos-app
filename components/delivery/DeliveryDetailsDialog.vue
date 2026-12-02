@@ -70,7 +70,7 @@
             {{ orderLink.label }}<v-icon right small>mdi-arrow-right</v-icon>
           </v-btn>
           <v-btn v-if="detailReady && editable" color="primary" depressed class="se-modal-action text-none" @click="$emit('edit')">
-            <v-icon left small>mdi-pencil-outline</v-icon>Modifier la livraison
+            <v-icon left small>mdi-map-marker-outline</v-icon>Modifier l’adresse
           </v-btn>
         </div>
       </v-card-actions>
