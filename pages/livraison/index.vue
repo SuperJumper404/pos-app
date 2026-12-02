@@ -94,16 +94,16 @@ export default {
     },
     async openLinkedDeliveryEdit() {
       this.deliveryEditLinkError = ''
-      const id = this.$route.query?.deliveryEdit
+      const id = this.$route?.query?.deliveryEdit
       if (!this.scopeReady || typeof id !== 'string' || !/^[1-9]\d*$/.test(id)) return
       const identity = this.actorKey
       const delivery = await this.$store.dispatch('delivery/operatorLoad', { resource: 'detail', deliveryId: id }).catch(() => null)
-      if (this._isDestroyed || identity !== this.actorKey || id !== this.$route.query?.deliveryEdit) return
+      if (this._isDestroyed || identity !== this.actorKey || id !== this.$route?.query?.deliveryEdit) return
       if (!this.startDeliveryEdit(delivery)) this.deliveryEditLinkError = 'Cette livraison ne peut plus être modifiée.'
     },
     closeDeliveryEdit() {
       this.deliveryToEdit = null
-      if (this.$route.query.deliveryEdit !== undefined) {
+      if (this.$route?.query?.deliveryEdit !== undefined) {
         const query = { ...this.$route.query }
         delete query.deliveryEdit
         this.$router.replace({ query }).catch(() => {})
