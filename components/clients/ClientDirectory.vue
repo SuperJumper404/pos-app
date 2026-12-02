@@ -45,20 +45,14 @@
         </template>
         <template #[`item.name`]="{ item }">
           <div class="client-identity">
-            <span class="client-avatar" aria-hidden="true">
-              <span v-if="item.name">{{ initials(item.name) }}</span>
-              <v-icon v-else small>mdi-account-outline</v-icon>
-            </span>
-            <div class="client-identity-text">
-              <div class="client-name-row">
-                <button type="button" class="client-name" @click.stop="openClient(item)">{{ item.name || 'Client sans nom' }}</button>
-                <span v-if="item.verified" class="client-source client-source--verified">Compte vérifié</span>
-                <span v-else-if="item.source === 'historical'" class="client-source">Historique</span>
-              </div>
-              <div v-if="item.phone || item.email" class="client-contact">
-                <a v-if="item.phone" :href="`tel:${item.phone}`" @click.stop>{{ item.phone }}</a>
-                <span v-if="item.email">{{ item.email }}</span>
-              </div>
+            <div class="client-name-row">
+              <button type="button" class="client-name" @click.stop="openClient(item)">{{ item.name || 'Client sans nom' }}</button>
+              <span v-if="item.verified" class="client-source client-source--verified">Compte vérifié</span>
+              <span v-else-if="item.source === 'historical'" class="client-source">Historique</span>
+            </div>
+            <div v-if="item.phone || item.email" class="client-contact">
+              <a v-if="item.phone" :href="`tel:${item.phone}`" @click.stop>{{ item.phone }}</a>
+              <span v-if="item.email">{{ item.email }}</span>
             </div>
           </div>
         </template>
@@ -176,11 +170,6 @@ export default {
       this.firstPage()
       await this.$nextTick()
       this.$refs.searchField?.focus()
-    },
-    initials(name) {
-      const words = name.trim().split(/\s+/)
-      return (words.length > 1 ? [words[0], words[words.length - 1]] : words)
-        .map(word => Array.from(word)[0] || '').join('').toLocaleUpperCase('fr-FR')
     },
     openClient(item) { this.selectedId = item.id },
     openCreatedClient(client) { this.createDialog = false; this.openClient(client); this.load() },
@@ -326,26 +315,10 @@ export default {
 .client-directory-table ::v-deep tbody tr:hover { background: var(--se-color-surface-muted) !important; }
 .client-directory-table ::v-deep .v-data-footer { min-height: var(--se-touch-target); }
 .client-identity {
-  display: flex;
-  align-items: center;
-  gap: var(--se-space-3);
   max-width: 460px;
   padding: var(--se-space-1) 0;
   text-align: left;
 }
-.client-avatar {
-  display: grid;
-  place-items: center;
-  flex: 0 0 38px;
-  height: 38px;
-  border-radius: var(--se-radius-md);
-  background: var(--se-color-primary-soft);
-  color: var(--directory-accent);
-  font-size: var(--se-font-meta);
-  font-weight: var(--se-weight-semibold);
-}
-.client-avatar .v-icon { color: inherit; }
-.client-identity-text { min-width: 0; }
 .client-name-row, .client-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--se-space-2); }
 .client-name {
   min-height: 26px;
