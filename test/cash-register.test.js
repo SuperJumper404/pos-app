@@ -390,14 +390,18 @@ const runAsyncAssertions = async () => {
   assert.ok(!cashRegisterTemplate.includes('Encaisser toute la table'))
   assert.ok(!cashRegisterTemplate.includes('@click="goToTablePayout(table)"'))
   assert.ok(cashRegisterTemplate.includes('@click="goToPayout(table)"'))
+  assert.ok(cashRegisterTemplate.includes('Autres actions'))
 
   pageInstance.setOrderSelection(7, [
-    { ids: [31], hasAmountDue: true }, { ids: [35], hasAmountDue: true },
+    { ids: [31], hasAmountDue: true }, { ids: [33], hasAmountDue: true },
   ])
-  pageInstance.goToGroupedPayout({ tableId: 7, tableName: 'Terrasse' })
+  const counter = { tableId: 7, tableName: 'Comptoir #1', pointType: 'counter', finished: refreshedOrders }
+  pageInstance.goToGroupedPayout(counter)
   const groupedRoute = navigationCalls[1]
+  assert.strictEqual(groupedRoute.path, '/cashregister/payout/Comptoir%20%231')
   assert.strictEqual(groupedRoute.query.mode, 'selection')
-  assert.deepStrictEqual(Array.from(groupedRoute.query.orders), [31, 35])
+  assert.deepStrictEqual(Array.from(groupedRoute.query.orders), [31, 33])
+  pageInstance.goToGroupedPayout({ ...counter, finished: refreshedOrders.map(order => order.id === 33 ? { ...order, delivery_id: '13' } : order) })
   pageInstance.goToGroupedPayout({ tableId: 8, tableName: 'Salle' })
   assert.strictEqual(navigationCalls.length, 2)
 
@@ -573,7 +577,7 @@ const runAsyncAssertions = async () => {
     path.join(__dirname, '../store/orders.js'),
     'utf8'
   )
-  assert.match(ordersStoreSource, /servicePointId=\$\{params\.servicePointId\}/)
+  assert.match(ordersStoreSource, /servicePointId=\$\{encodeURIComponent\(expected\?\.servicePointId \|\| params\.servicePointId\)\}/)
   assert.ok(
     !cashRegisterSource.includes(
       'x.access === 2 || x.access === 0 || x.access === 3'

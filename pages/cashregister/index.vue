@@ -177,13 +177,6 @@
 
         <v-card-actions class="cashregister-actions">
           <v-btn
-            v-if="canGroupOrders(table)"
-            outlined color="primary" class="text-none"
-            @click="goToGroupedPayout(table)"
-          >
-            Regrouper sur un seul ticket
-          </v-btn>
-          <v-btn
             color="primary"
             class="cashregister-action-main text-none"
             depressed
@@ -199,6 +192,19 @@
             </v-icon>
             {{ currentSelectedTable === table.tableId && selectedOrders.length > 1 && selectedRowsHaveAmountDue() ? 'Encaisser · tickets séparés' : selectedRowsHaveAmountDue() ? 'Encaisser' : 'Clôturer' }}
           </v-btn>
+          <v-menu v-if="canGroupOrders(table)" offset-y>
+            <template #activator="{ on, attrs }">
+              <v-btn outlined color="primary" class="cashregister-action-secondary text-none" v-bind="attrs" v-on="on">
+                Autres actions <v-icon small right>mdi-chevron-down</v-icon>
+              </v-btn>
+            </template>
+            <v-list dense>
+              <v-list-item @click="goToGroupedPayout(table)">
+                <v-list-item-icon><v-icon small>mdi-receipt-text-outline</v-icon></v-list-item-icon>
+                <v-list-item-title>Regrouper sur un seul ticket</v-list-item-title>
+              </v-list-item>
+            </v-list>
+          </v-menu>
           <v-btn
             outlined
             color="primary"
@@ -406,13 +412,17 @@ export default {
       this.selectedOrders = rows
     },
     canGroupOrders(table) {
-      return (!table.pointType || table.pointType === 'table') && this.canCheckoutTable(table) &&
-        this.selectedOrders.length > 1 && this.selectedOrders.every(row => row.hasAmountDue)
+      if (!this.canCheckoutTable(table) || this.selectedOrders.length < 2) return false
+      const selectedIds = new Set(this.selectedOrders.flatMap(row => row.ids).map(Number))
+      const groupedOrders = table.finished.filter(order => selectedIds.has(Number(order.id)) &&
+        order.delivery_id == null && order.fulfillment_type !== 'delivery' && Number(order.subtotal) > 0)
+      return groupedOrders.length === selectedIds.size && groupedOrders.length >= 2 &&
+        buildTableSettlementCandidate(groupedOrders).orderIds.length === selectedIds.size
     },
     goToGroupedPayout(table) {
       if (!this.canGroupOrders(table)) return
       this.$router.push({
-        path: `/cashregister/payout/${table.tableName}`,
+        path: `/cashregister/payout/${encodeURIComponent(table.tableName)}`,
         query: { modals: 'true', mode: 'selection', tableId: table.tableId,
           orders: this.OrderIdsToArchives(), settlementKey: uuidv4() },
       })
