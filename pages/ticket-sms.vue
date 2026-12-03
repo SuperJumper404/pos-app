@@ -5,7 +5,7 @@
       <v-card-text v-if="loading"><v-progress-linear indeterminate /></v-card-text>
       <v-card-text v-else-if="error" role="alert">{{ error }}</v-card-text>
       <template v-else>
-        <v-card-subtitle>{{ shopName }} · Ticket #{{ orderNumber }}</v-card-subtitle>
+        <v-card-subtitle>{{ shopName }} · {{ reference }}</v-card-subtitle>
         <v-card-actions class="px-4 pb-4">
           <v-btn :href="pdfUrl" :download="filename" color="primary" depressed class="text-none">
             <v-icon small left>mdi-download</v-icon>
@@ -21,20 +21,18 @@
 
 <script>
 import { buildCashierReceiptPayload } from '@/helpers/cashierReceipt'
-import { buildCashierTicketPdf } from '@/helpers/cashierTicketPdf'
+import { buildCashierSettlementReceiptPayload } from '@/helpers/cashierSettlementReceipt'
+import { buildCashierSettlementPdf, buildCashierTicketPdf } from '@/helpers/cashierTicketPdf'
 
 export default {
   layout: 'empty',
+  data: () => ({ loading: true, error: '', pdfUrl: '', shopName: '', reference: '', filename: '' }),
   head: {
     title: 'Ticket de caisse',
     meta: [
       { hid: 'robots', name: 'robots', content: 'noindex, nofollow' },
       { hid: 'referrer', name: 'referrer', content: 'no-referrer' },
     ],
-  },
-  data: () => ({ loading: true, error: '', pdfUrl: '', shopName: '', orderNumber: '' }),
-  computed: {
-    filename() { return `ticket-${String(this.orderNumber).replace(/[^a-zA-Z0-9_-]/g, '')}.pdf` },
   },
   async mounted() {
     try {
@@ -43,11 +41,21 @@ export default {
       const { data } = await this.$axios.post('/baseurl/api/v1/receipt-sms/open', { token }, {
         skipGlobalErrorNotification: true, withCredentials: false,
       })
-      const payload = buildCashierReceiptPayload(data.data)
       if (this._isDestroyed) return
-      this.shopName = payload.shopInfo.shop_name
-      this.orderNumber = payload.orderNumber
-      this.pdfUrl = URL.createObjectURL(buildCashierTicketPdf(payload))
+      const { settlement, shopInfo } = data.data
+      if (settlement) {
+        const payload = buildCashierSettlementReceiptPayload(settlement, shopInfo)
+        this.shopName = payload.shopInfo.shop_name
+        this.reference = 'Ticket d’encaissement'
+        this.filename = `encaissement-${payload.settlementId}.pdf`
+        this.pdfUrl = URL.createObjectURL(buildCashierSettlementPdf(payload))
+      } else {
+        const payload = buildCashierReceiptPayload(data.data)
+        this.shopName = payload.shopInfo.shop_name
+        this.reference = `Ticket #${payload.orderNumber}`
+        this.filename = `ticket-${String(payload.orderNumber).replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`
+        this.pdfUrl = URL.createObjectURL(buildCashierTicketPdf(payload))
+      }
     } catch (error) {
       this.error = error.response?.status === 404 ? 'Ce ticket est introuvable ou son lien a expiré.'
         : 'Le ticket est momentanément indisponible. Réessayez dans quelques instants.'

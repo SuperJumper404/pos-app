@@ -43,7 +43,8 @@ import { validateCustomerPhone } from '@/helpers/customerPhone'
 
 export default {
   props: {
-    archiveId: { type: [Number, String], required: true },
+    archiveId: { type: [Number, String], default: null },
+    settlementId: { type: [Number, String], default: null },
     initialPhone: { type: String, default: '' },
   },
   data() {
@@ -89,6 +90,9 @@ export default {
       }
     },
     base() {
+      if (this.settlementId !== null) {
+        return `/baseurl/api/v1/cash-register/settlements/${this.settlementId}/sms`
+      }
       return `/baseurl/api/v1/receipts/${this.archiveId}/sms`
     },
     async send() {

@@ -206,4 +206,66 @@ const buildCashierTicketPdf = (payload, tickets = []) => {
   return renderReceipt(payload, tickets, height).output('blob')
 }
 
-module.exports = { buildCashierTicketPdf }
+const renderSettlement = (payload, size) => {
+  const doc = new JSPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [58, size > 0 ? size + 10 : 1000],
+  })
+  const left = 3
+  const right = 55
+  const center = 29
+  let y = 5
+  const write = (value, options = {}) => {
+    const text = String(value == null ? '' : value)
+    if (!text) return
+    const align = options.align || 'left'
+    const x = options.x == null ? left : options.x
+    doc.setFont('courier', options.style || 'normal')
+    doc.setFontSize(options.fontSize || 7.5)
+    y += options.gap || 3
+    doc.text(text, x, y, { align })
+  }
+  const line = () => write('--------------------------------', { fontSize: 7 })
+
+  write(payload.shopInfo.shop_name, { align: 'center', x: center, fontSize: 10, style: 'bold' })
+  receiptHeaderLines(payload).forEach((text) => write(text, { align: 'center', x: center }))
+  write(payload.table, { style: 'bold' })
+  write(`Date : ${payload.currentDate}`)
+  payload.orders.forEach((order) => {
+    line()
+    write(`Commande n° ${order.orderNumber}`, { style: 'bold' })
+    write(formatReceiptProductHeader(payload.isTvaActive))
+    order.details.forEach((item) => {
+      write(`${formatReceiptProductLine(item, payload.isTvaActive)} EUR`)
+    })
+  })
+  line()
+  if (payload.discountAmount > 0) {
+    write(`SOUS-TOTAL : ${payload.subtotalBeforeDiscount} EUR`, { align: 'right', x: right })
+    write(`REMISE : -${payload.discountAmount} EUR`, { align: 'right', x: right })
+  }
+  if (payload.isTvaActive) {
+    payload.vatBreakdown.forEach((item) => {
+      write(`HT (${item.vatRate} %) : ${item.totalHt} EUR`, { align: 'right', x: right })
+      write(`TVA (${item.vatRate} %) : ${item.totalVat} EUR`, { align: 'right', x: right })
+    })
+  }
+  write(`TOTAL${payload.isTvaActive ? ' TTC' : ''} : ${payload.totalAmount} EUR`, {
+    align: 'right', x: right, fontSize: 10, style: 'bold', gap: 4,
+  })
+  write(`Paiement : ${payload.paymentMethod}`, { align: 'right', x: right })
+  payload.paymentParts.forEach(part => {
+    write(`${part.paymentMethod} : ${part.amountCents / 100} EUR`, { align: 'right', x: right })
+  })
+
+  if (size === 0) return y
+  return doc
+}
+
+const buildCashierSettlementPdf = (payload) => {
+  const height = renderSettlement(payload, 0)
+  return renderSettlement(payload, height).output('blob')
+}
+
+module.exports = { buildCashierTicketPdf, buildCashierSettlementPdf }

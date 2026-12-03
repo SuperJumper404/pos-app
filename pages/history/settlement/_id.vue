@@ -72,19 +72,27 @@
             <v-icon left small>mdi-download</v-icon>
             Telecharger PDF
           </v-btn>
-          <v-btn
-            color="primary"
-            depressed
-            class="text-none"
-            :loading="printLoading"
-            :disabled="printLoading"
-            @click="printSettlementReceipt"
-          >
-            <v-icon left small>{{ printModeIcon }}</v-icon>
-            Reimprimer {{ printModeLabel }}
-          </v-btn>
+          <div class="settlement-history-header__receipt-actions">
+            <v-btn
+              color="primary"
+              depressed
+              class="text-none"
+              :loading="printLoading"
+              :disabled="printLoading"
+              @click="printSettlementReceipt"
+            >
+              <v-icon left small>{{ printModeIcon }}</v-icon>
+              Réimprimer {{ printModeLabel }}
+            </v-btn>
+            <v-btn outlined color="primary" class="text-none" :disabled="!urlPDF" @click="receiptSmsOpen = true">
+              <v-icon left small>mdi-message-text-outline</v-icon>
+              Envoyer la facture
+            </v-btn>
+          </div>
         </div>
       </header>
+
+      <ReceiptSmsDialog v-if="receiptSmsOpen" :settlement-id="settlement.id" @close="receiptSmsOpen = false" />
 
       <section class="settlement-history-kpis" aria-label="Resume de l'encaissement">
         <article class="settlement-history-kpi">
@@ -184,26 +192,24 @@
 
 <script>
 import moment from 'moment'
-import { jsPDF as JSPDF } from 'jspdf'
+import ReceiptSmsDialog from '@/components/receipt/ReceiptSmsDialog.vue'
 import price from '@/helpers/price'
 import {
   buildCashierSettlementReceiptPayload,
   sendCashierSettlementReceipt,
 } from '@/helpers/cashierSettlementReceipt'
-import {
-  formatReceiptProductHeader,
-  formatReceiptProductLine,
-  receiptHeaderLines,
-} from '@/helpers/cashierReceipt'
+import { buildCashierSettlementPdf } from '@/helpers/cashierTicketPdf'
 const { attemptStorageKey } = require('@/helpers/standaloneTerminal')
 
 export default {
+  components: { ReceiptSmsDialog },
   mixins: [price],
   middleware: 'auth',
   data() {
     return {
       loadPage: true,
       printLoading: false,
+      receiptSmsOpen: false,
       urlPDF: '',
       requestVersion: 0,
       settlementScope: null,
@@ -277,6 +283,7 @@ export default {
       this.settlementScope = null
       this.loadPage = false
       this.printLoading = false
+      this.receiptSmsOpen = false
       this.clearPdf()
       this.$store.dispatch('history/clearCashRegisterSettlement')
     },
@@ -312,6 +319,7 @@ export default {
       this.settlementScope = scope
       this.loadPage = true
       this.printLoading = false
+      this.receiptSmsOpen = false
       this.clearPdf()
       try {
         const loaded = await this.$store.dispatch(
@@ -354,67 +362,8 @@ export default {
     },
     generateSettlementPdf() {
       if (!this.settlement || !this.receiptPayload.orders.length) return
-      const size = this.createSettlementPdf(0)
-      this.createSettlementPdf(size)
-    },
-    createSettlementPdf(size) {
-      const payload = this.receiptPayload
-      const doc = new JSPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: [58, size > 0 ? size + 10 : 1000],
-      })
-      const left = 3
-      const right = 55
-      const center = 29
-      let y = 5
-      const write = (value, options = {}) => {
-        const text = String(value == null ? '' : value)
-        if (!text) return
-        const align = options.align || 'left'
-        const x = options.x == null ? left : options.x
-        doc.setFont('courier', options.style || 'normal')
-        doc.setFontSize(options.fontSize || 7.5)
-        y += options.gap || 3
-        doc.text(text, x, y, { align })
-      }
-      const line = () => write('--------------------------------', { fontSize: 7 })
-
-      write(this.shopInfo.shop_name, { align: 'center', x: center, fontSize: 10, style: 'bold' })
-      receiptHeaderLines(payload).forEach((text) => write(text, { align: 'center', x: center }))
-      write(payload.table, { style: 'bold' })
-      write(`Date : ${payload.currentDate}`)
-      payload.orders.forEach((order) => {
-        line()
-        write(`Commande n° ${order.orderNumber}`, { style: 'bold' })
-        write(formatReceiptProductHeader(payload.isTvaActive))
-        order.details.forEach((item) => {
-          write(`${formatReceiptProductLine(item, payload.isTvaActive)} EUR`)
-        })
-      })
-      line()
-      if (payload.discountAmount > 0) {
-        write(`SOUS-TOTAL : ${payload.subtotalBeforeDiscount} EUR`, { align: 'right', x: right })
-        write(`REMISE : -${payload.discountAmount} EUR`, { align: 'right', x: right })
-      }
-      if (payload.isTvaActive) {
-        payload.vatBreakdown.forEach((item) => {
-          write(`HT (${item.vatRate} %) : ${item.totalHt} EUR`, { align: 'right', x: right })
-          write(`TVA (${item.vatRate} %) : ${item.totalVat} EUR`, { align: 'right', x: right })
-        })
-      }
-      write(`TOTAL${payload.isTvaActive ? ' TTC' : ''} : ${payload.totalAmount} EUR`, {
-        align: 'right', x: right, fontSize: 10, style: 'bold', gap: 4,
-      })
-      write(`Paiement : ${payload.paymentMethod}`, { align: 'right', x: right })
-      payload.paymentParts.forEach(part => {
-        write(`${part.paymentMethod} : ${part.amountCents / 100} EUR`, { align: 'right', x: right })
-      })
-
-      if (size === 0) return y
-      const blob = doc.output('blob')
-      if (this.urlPDF && typeof URL !== 'undefined') URL.revokeObjectURL(this.urlPDF)
-      this.urlPDF = URL.createObjectURL(blob)
+      this.clearPdf()
+      this.urlPDF = URL.createObjectURL(buildCashierSettlementPdf(this.receiptPayload))
     },
     downloadSettlementPdf() {
       if (!this.settlement || !this.urlPDF || typeof document === 'undefined') return
@@ -437,6 +386,7 @@ export default {
 .settlement-orders-panel { background: #fff; border: 1px solid #dfe5ee; border-radius: 8px; }
 .settlement-history-header { align-items: flex-start; display: flex; gap: 20px; justify-content: space-between; padding: 20px; }
 .settlement-history-header__main,
+.settlement-history-header__receipt-actions,
 .settlement-history-header__actions { align-items: flex-start; display: flex; gap: 12px; }
 .settlement-history-header__actions { flex-wrap: wrap; justify-content: flex-end; }
 .settlement-history-header__icon { align-items: center; background: #e8f2ff; border-radius: 8px; display: inline-flex; height: 44px; justify-content: center; width: 44px; }
@@ -464,6 +414,7 @@ export default {
 @media (max-width: 760px) {
   .settlement-history-header,
   .settlement-history-header__actions,
+  .settlement-history-header__receipt-actions,
   .settlement-orders-panel__header,
   .settlement-order__header { align-items: stretch; flex-direction: column; }
   .settlement-history-kpis { grid-template-columns: 1fr; }

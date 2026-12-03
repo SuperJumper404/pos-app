@@ -165,6 +165,11 @@ const listdashboard = {
           routeName: 'history-ticket-id',
         },
         {
+          icon: 'mdi-receipt-text-check-outline',
+          title: 'Ticket d’encaissement',
+          routeName: 'history-settlement-id',
+        },
+        {
           icon: 'mdi-apps',
           title: 'Stocks',
           routeName: 'stocks',
