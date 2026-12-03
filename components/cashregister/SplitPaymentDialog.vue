@@ -13,6 +13,7 @@
       <v-divider />
       <v-card-text class="pt-4">
         <v-alert v-if="error" dense outlined type="error" role="alert">{{ error }}</v-alert>
+        <v-alert v-if="terminalNotice" dense outlined type="warning">{{ terminalNotice }}</v-alert>
         <v-progress-linear v-if="!snapshot && !error" indeterminate color="primary" />
         <template v-if="snapshot && !snapshot.receiptId">
           <dl class="split-totals" aria-live="polite">
@@ -55,8 +56,14 @@
               Enregistrez cette part après avoir reçu le paiement.
             </p>
             <p v-else-if="method === stripeMethod" class="text-caption mb-0 split-help">
-              Le montant sera envoyé au TPE Stripe de cette caisse.
+              Présentez la carte sur {{ readerLabel }} après l’envoi.
             </p>
+            <div v-if="!stripeReady && !readerLoading" class="split-help">
+              <p class="text-caption mb-0">{{ readerNotice }}</p>
+              <v-btn v-if="stripeSelected" text small color="primary" class="px-0 text-none" @click="loadReader">
+                Revérifier le TPE
+              </v-btn>
+            </div>
           </div>
         </template>
       </v-card-text>
@@ -93,6 +100,7 @@ import { v4 as uuid } from 'uuid'
 import price from '@/helpers/price'
 import { parseDeclarationCents } from '@/helpers/cashReconciliation'
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
+import { terminalErrorMessage, terminalProvider, terminalReaderLabel } from '@/helpers/stripeTerminal'
 
 const stripeMethod = 'TPE Stripe'
 const manualMethods = ['Carte bancaire', 'Espèces', 'Ticket restaurant', 'Chèque']
@@ -109,7 +117,8 @@ export default {
   props: { order: { type: Object, required: true } },
   data() {
     return {
-      snapshot: null, error: '', busy: false, timer: null, reader: null,
+      snapshot: null, error: '', terminalNotice: '', busy: false, timer: null, reader: null,
+      readerLoading: false, readerLookupFailed: false,
       method: '', amount: '', retry: null, stripeMethod, closed: false,
     }
   },
@@ -118,11 +127,29 @@ export default {
       const user = this.$store.get('users/user')
       return `cashregister:split:${user?.shopid}:${user?.id}:${this.order.id}`
     },
+    stripeSelected() {
+      return terminalProvider(this.$store.get('shop/active_payment_provider')) === 'stripe'
+    },
+    stripeReady() {
+      const user = this.$store.get('users/user')
+      return Boolean(this.stripeSelected && this.reader?.isActive && this.reader.status === 'online' &&
+        terminalProvider(this.reader) === 'stripe' && Number(this.reader.assignedUserId) === Number(user?.id))
+    },
+    readerLabel() {
+      return this.reader ? terminalReaderLabel(this.reader) : stripeMethod
+    },
+    readerNotice() {
+      if (!this.stripeSelected) return 'Les paiements sur TPE Stripe sont disponibles quand Stripe est actif pour les TPE.'
+      if (this.readerLookupFailed) return 'La vérification du TPE Stripe a échoué.'
+      if (!this.reader?.isActive) return 'Aucun TPE Stripe actif n’est affecté à cette caisse. Vérifiez l’affectation dans les réglages.'
+      return `${this.readerLabel} est hors ligne. Vérifiez sa connexion puis actualisez.`
+    },
     methods() {
       const configured = this.$store.get('shop/shop_payment_methods')
       const manual = getPaymentMethodOptions(configured)
         .filter(option => manualMethods.includes(option.value))
-      return this.reader?.isActive ? [...manual, { text: stripeMethod, value: stripeMethod }] : manual
+        .map(option => option.value === 'Carte bancaire' ? { ...option, text: 'Carte bancaire · TPE externe' } : option)
+      return this.stripeReady ? [{ text: stripeMethod, value: stripeMethod }, ...manual] : manual
     },
     pending() {
       return this.snapshot?.parts?.find(part => ['creating', 'processing'].includes(part.status)) || null
@@ -137,19 +164,30 @@ export default {
   mounted() {
     try { this.retry = JSON.parse(sessionStorage.getItem(this.retryKey)) } catch (_) { this.retry = null }
     this.refresh()
-    const provider = this.$store.get('shop/active_payment_provider')
-    if (provider === 'mollie') return
-    this.$store.dispatch('stripeTerminal/getCurrentReader').then(reader => {
-      if (!this.closed && reader?.isActive && reader.assignedUserId === Number(this.$store.get('users/user')?.id)) {
-        this.reader = reader
-      }
-    }).catch(() => {})
+    this.loadReader()
   },
   beforeDestroy() {
     this.closed = true
     clearTimeout(this.timer)
   },
   methods: {
+    async loadReader() {
+      if (!this.stripeSelected || this.readerLoading) return
+      this.readerLoading = true
+      try {
+        const reader = await this.$store.dispatch('stripeTerminal/getCurrentReader', 'stripe')
+        if (this.closed) return
+        this.reader = reader || null
+        this.readerLookupFailed = reader === false
+      } catch (_) {
+        this.reader = null
+        this.readerLookupFailed = true
+      } finally {
+        this.readerLoading = false
+      }
+      if (this.stripeReady && !this.method) this.method = stripeMethod
+      if (!this.stripeReady && this.method === stripeMethod) this.method = ''
+    },
     money(cents) {
       return this.formatCurrency(cents / 100)
     },
@@ -206,7 +244,10 @@ export default {
         if (this.snapshot.receiptId || this.snapshot.parts.some(part => part.requestId === this.retry?.requestId)) {
           this.rememberRetry(null)
         }
-        if (wasPending && !this.pending) this.amount = ''
+        if (wasPending && !this.pending) {
+          this.amount = ''
+          this.terminalNotice = ''
+        }
       }, 'Impossible de vérifier le paiement. Réessayez.')
     },
     submit() {
@@ -216,6 +257,7 @@ export default {
     },
     addPart(part) {
       return this.run(async () => {
+        this.terminalNotice = ''
         this.rememberRetry(part)
         try {
           this.snapshot = await this.request('/parts', part)
@@ -224,6 +266,7 @@ export default {
           throw error
         }
         this.rememberRetry(null)
+        this.terminalNotice = terminalErrorMessage(this.snapshot.terminalError) || ''
         if (!this.pending) this.amount = ''
       }, 'La réponse de la caisse est indisponible. Réessayez cette même part.')
     },
@@ -234,6 +277,7 @@ export default {
     cancelPart() {
       return this.run(async () => {
         this.snapshot = await this.request(`/parts/${this.pending.requestId}/cancel`, {})
+        this.terminalNotice = terminalErrorMessage(this.snapshot.terminalError) || ''
       }, 'Impossible de vérifier l’annulation de la part.')
     },
     finish() {

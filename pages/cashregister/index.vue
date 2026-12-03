@@ -235,6 +235,8 @@ const {
   buildCashRegisterCustomerRows,
   buildTableSettlementCandidate,
   getCashRegisterPaymentSummary,
+  isCashRegisterOrderArchivable,
+  isCashRegisterOrderPaid,
 } = require('@/helpers/cashRegister')
 const { sendCashDrawerOpen } = require('@/helpers/cashDrawer')
 
@@ -441,9 +443,12 @@ export default {
       const [row] = this.selectedOrders
       if (row.ids.length !== 1 || !row.hasAmountDue) return null
       return table.finished.find(order => Number(order.id) === Number(row.ids[0]) &&
-        order.payment_status === 'unpaid' && order.payment_provider == null &&
+        ['unpaid', 'requires_payment', 'paid'].includes(order.payment_status) &&
+        (order.payment_provider == null || order.payment_provider === 'counter') &&
+        isCashRegisterOrderArchivable(order) && !isCashRegisterOrderPaid(order) &&
         order.delivery_id == null && order.fulfillment_type !== 'delivery' &&
-        order.stripe_terminal_payment_id == null && Number(order.subtotal) > 0) || null
+        order.stripe_payment_intent_id == null && order.stripe_terminal_payment_id == null &&
+        Number(order.subtotal) > 0) || null
     },
     canStartSplit(table) {
       const order = this.splitOrderFor(table)
