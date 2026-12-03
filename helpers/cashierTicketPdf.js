@@ -1,0 +1,209 @@
+const { jsPDF: JSPDF } = require('jspdf')
+const { formatPrice } = require('./price-functions')
+const { formatReceiptProductHeader, formatReceiptProductLine, receiptHeaderLines, receiptOrderLines, receiptDeliveryLines } = require('./cashierReceipt')
+const { CARD_TICKET_TITLE, cardTicketLines } = require('./cardTicket')
+
+const safePdfText = value => value == null ? '' : String(value)
+const formatVatRate = value => String(value).replace('.', ',') + ' %'
+const renderReceipt = (payload, tickets, size) => {
+  const doc = new JSPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [58, size > 0 ? size + 10 : 500], // Format ticket thermique
+  })
+
+  const center = 29
+  const left = 3
+  const right = 55
+  let y = 5
+  const write = (value, { align = 'left', x = left, fontSize = 8, style = 'normal', gap = 3 } = {}) => {
+    const text = safePdfText(value)
+    if (!text) return
+    doc.setFont('courier', style)
+    doc.setFontSize(fontSize)
+    doc.splitTextToSize(text, doc.internal.pageSize.getWidth() - left - 2).forEach(line => {
+      y += gap
+      doc.text(line, x, y, { align })
+    })
+  }
+  const drawLine = () => {
+    drawDashLine(doc, (y += 3), 52, '-', 8, 58)
+  }
+
+  write(payload.shopInfo.shop_name, {
+    align: 'center',
+    x: center,
+    fontSize: 10,
+    style: 'bold',
+  })
+  write(payload.ticketTitle || 'Ticket de caisse', {
+    align: 'center',
+    x: center,
+    fontSize: 8,
+    style: 'bold',
+  })
+
+  receiptHeaderLines(payload).forEach((lineText) => {
+    write(lineText, { align: 'center', x: center, fontSize: 7.5 })
+  })
+  write(payload.table, { style: 'bold' })
+  write(`Commande n° ${payload.orderNumber}`)
+  write(`Date : ${payload.currentDate}`)
+  receiptOrderLines(payload).forEach((lineText) => write(lineText))
+
+  write(formatReceiptProductHeader(payload.isTvaActive), { fontSize: 7.5 })
+  drawLine()
+  payload.details.forEach((item) => {
+    write(`${formatReceiptProductLine(item, payload.isTvaActive)} €`, {
+      fontSize: 7.5,
+      gap: 3,
+    })
+  })
+  receiptDeliveryLines(payload).forEach(lineText => write(lineText, { fontSize: 7.5 }))
+  drawLine()
+
+  if (payload.discountAmount > 0) {
+    write(
+      `SOUS-TOTAL : ${formatPrice(payload.subtotalBeforeDiscount)} €`,
+      { align: 'right', x: right }
+    )
+    write(
+      `REMISE : -${formatPrice(payload.discountAmount)} €`,
+      { align: 'right', x: right }
+    )
+  }
+
+  if (payload.isTvaActive) {
+    payload.vatBreakdown.forEach((item) => {
+      write(
+        `HT (${formatVatRate(item.vatRate)}) : ${formatPrice(item.totalHt)} €`,
+        { align: 'right', x: right }
+      )
+      write(
+        `TVA (${formatVatRate(item.vatRate)}) : ${formatPrice(item.totalVat)} €`,
+        { align: 'right', x: right }
+      )
+    })
+  }
+
+  write(
+    `TOTAL${payload.isTvaActive ? ' TTC' : '*'} : ${formatPrice(payload.totalAmount)} €`,
+    { align: 'right', x: right, fontSize: 10, style: 'bold', gap: 4 }
+  )
+  write(`Paiement : ${payload.paymentMethod}`, {
+    align: 'right',
+    x: right,
+    gap: 4,
+  })
+  drawLine()
+
+  const qrUrl = safePdfText(payload.shopInfo.receipt_review_qr_url).trim()
+  if (qrUrl) {
+    write(payload.shopInfo.receipt_review_qr_label || 'Votre avis nous intéresse', {
+      align: 'center',
+      x: center,
+      fontSize: 7.5,
+      gap: 4,
+    })
+    y = addReviewQrCode(doc, qrUrl, center, y + 1)
+  }
+
+  write('À très bientôt !', { align: 'center', x: center, gap: 4 })
+  write(payload.shopInfo.shop_name, { align: 'center', x: center })
+  write('Made with smarteat.fr', { align: 'center', x: center })
+
+  if (!payload.isTvaActive) {
+    write('* TVA non applicable, art. 293 B du CGI', {
+      align: 'center',
+      x: center,
+      fontSize: 6,
+      gap: 4,
+    })
+  }
+
+  tickets
+    .filter((ticket) => ticket.kind === 'card_ticket')
+    .forEach((ticket) => {
+      y += 6
+      drawLine()
+      write(CARD_TICKET_TITLE, {
+        align: 'center', x: center, fontSize: 8, style: 'bold', gap: 4,
+      })
+      cardTicketLines(ticket.payload)
+        .filter((line) => safePdfText(line[1]).trim())
+        .forEach(([label, value]) => write(`${label} : ${value}`, { fontSize: 7.5 }))
+      drawLine()
+      write('Paiement accepté', {
+        align: 'center',
+        x: center,
+        fontSize: 8,
+        style: 'bold',
+        gap: 4,
+      })
+    })
+
+  return size ? doc : y
+}
+
+const addReviewQrCode = (doc, value, center, topY) => {
+  if (typeof document === 'undefined') return topY
+
+  const container = document.createElement('div')
+  container.style.position = 'fixed'
+  container.style.left = '-10000px'
+  container.style.top = '0'
+  document.body.appendChild(container)
+
+  try {
+    const QRCode = require('qrcode-js-package/qrcode.js')
+    const qrCode = new QRCode(container, {
+      text: value,
+      width: 160,
+      height: 160,
+      colorDark: '#000000',
+      colorLight: '#ffffff',
+      correctLevel: QRCode.CorrectLevel.H,
+    })
+    const canvas = container.querySelector('canvas')
+    const image = container.querySelector('img')
+    const imageData = canvas
+      ? canvas.toDataURL('image/png')
+      : image && image.src
+    if (!qrCode || !imageData) return topY
+
+    const size = 22
+    doc.addImage(imageData, 'PNG', center - size / 2, topY, size, size)
+    return topY + size + 3
+  } catch (error) {
+    return topY
+  } finally {
+    container.remove()
+  }
+}
+
+const drawDashLine = (
+  doc,
+  y,
+  lineWidth = 50,
+  char = '-',
+  fontSize = 8,
+  pageWidth = 58
+) => {
+  doc.setFont('courier', 'normal')
+  doc.setFontSize(fontSize)
+
+  const charWidth = doc.getTextWidth(char)
+  const count = Math.floor(lineWidth / charWidth)
+  const dashLine = char.repeat(count)
+
+  const centerX = pageWidth / 2
+
+  doc.text(dashLine, centerX, y, { align: 'center' })
+}
+
+const buildCashierTicketPdf = (payload, tickets = []) => {
+  const height = renderReceipt(payload, tickets, 0)
+  return renderReceipt(payload, tickets, height).output('blob')
+}
+
+module.exports = { buildCashierTicketPdf }

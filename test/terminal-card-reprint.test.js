@@ -66,8 +66,8 @@ const checkArchivedCardReprint = async provider => {
     .replace(/import\s+[\s\S]*?from\s+['"][^'"]+['"]/g, '').replace('export default', 'return')
   const priceFile = path.join(__dirname, '../helpers/price.js')
   const price = vm.compileFunction(fs.readFileSync(priceFile, 'utf8').replace(/^export.*$/gm, '') + '\nreturn price', ['require'])(require('module').createRequire(priceFile))
-  const bindings = { TakeawayChip: {}, DeliveryStatus: {}, price, moment: require('moment'),
-    JSPDF: require('jspdf').jsPDF, QRCode: null,
+  const bindings = { TakeawayChip: {}, DeliveryStatus: {}, ReceiptSmsDialog: {}, price, moment: require('moment'),
+    ...require('../helpers/cashierTicketPdf'),
     ...require('../helpers/stripeTerminal'),
     ...require('../helpers/cashierReceipt'), ...require('../helpers/cardTicket'), ...require('../helpers/receiptBundle') }
   const component = vm.compileFunction(script, Object.keys(bindings))(...Object.values(bindings))
