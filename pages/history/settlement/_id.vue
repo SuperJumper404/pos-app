@@ -53,8 +53,8 @@
           </span>
           <div>
             <div class="settlement-history-header__meta">{{ currentDate }}</div>
-            <h1>Encaissement table {{ settlement.tableReference }}</h1>
-            <p>{{ receiptPayload.orders.length }} commandes · {{ paymentLabel }}</p>
+            <h1>{{ receiptPayload.paymentParts.length ? 'Paiement en plusieurs parts' : 'Encaissement table ' + settlement.tableReference }}</h1>
+            <p>{{ receiptPayload.orders.length === 1 ? '1 commande' : receiptPayload.orders.length + ' commandes' }} · {{ paymentLabel }}</p>
           </div>
         </div>
         <div class="settlement-history-header__actions">
@@ -90,18 +90,32 @@
         <article class="settlement-history-kpi">
           <span>Total encaisse</span>
           <strong>{{ formatCurrency(receiptPayload.totalAmount) }}</strong>
-          <small>Montant d'origine du regroupement</small>
+          <small v-if="!receiptPayload.paymentParts.length">Montant d'origine du regroupement</small>
         </article>
-        <article class="settlement-history-kpi">
+        <article v-if="!receiptPayload.paymentParts.length" class="settlement-history-kpi">
           <span>Sous-total</span>
           <strong>{{ formatCurrency(receiptPayload.subtotalBeforeDiscount) }}</strong>
           <small>Avant remise globale</small>
         </article>
-        <article class="settlement-history-kpi">
+        <article v-if="!receiptPayload.paymentParts.length" class="settlement-history-kpi">
           <span>Remise</span>
           <strong>{{ formatCurrency(receiptPayload.discountAmount) }}</strong>
           <small>Appliquee lors de l'encaissement</small>
         </article>
+      </section>
+
+      <section v-if="receiptPayload.paymentParts.length" class="settlement-orders-panel">
+        <div class="settlement-orders-panel__header">
+          <h2>Paiements reçus</h2>
+        </div>
+        <v-simple-table dense>
+          <tbody>
+            <tr v-for="(part, index) in receiptPayload.paymentParts" :key="index">
+              <td>{{ part.paymentMethod }}</td>
+              <td class="text-right font-weight-bold">{{ formatCurrency(part.amountCents / 100) }}</td>
+            </tr>
+          </tbody>
+        </v-simple-table>
       </section>
 
       <section class="settlement-orders-panel">
@@ -393,6 +407,9 @@ export default {
         align: 'right', x: right, fontSize: 10, style: 'bold', gap: 4,
       })
       write(`Paiement : ${payload.paymentMethod}`, { align: 'right', x: right })
+      payload.paymentParts.forEach(part => {
+        write(`${part.paymentMethod} : ${part.amountCents / 100} EUR`, { align: 'right', x: right })
+      })
 
       if (size === 0) return y
       const blob = doc.output('blob')

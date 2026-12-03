@@ -63,6 +63,7 @@ const normalizePaymentMethod = (method, provider) => {
   if (normalizeText(provider).includes('stripe')) return 'Stripe'
   if (normalizeText(candidate).includes('stripe')) return 'Stripe'
   if (normalizeText(candidate) === 'autre') return 'Carte bancaire'
+  if (normalizeText(candidate) === 'mixte') return 'Mixte'
   const option = findPaymentMethodOption(candidate)
   return option ? option.value : (String(candidate || '').trim() ? 'Carte bancaire' : '')
 }

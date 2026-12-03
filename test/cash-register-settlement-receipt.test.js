@@ -88,6 +88,13 @@ const shopInfo = {
 }
 
 const payload = buildCashierSettlementReceiptPayload(settlement, shopInfo)
+const splitPayload = buildCashierSettlementReceiptPayload({
+  ...settlement,
+  paymentMethod: 'Mixte',
+  paymentParts: [{ paymentMethod: 'Espèces', amountCents: 500 }, { paymentMethod: 'TPE Stripe', amountCents: 2200 }],
+}, shopInfo)
+assert.match(buildCashierSettlementEscPos(splitPayload), /Espèces : 5,00\s+\x80/)
+assert.match(buildCashierSettlementCloudXml(splitPayload), /TPE Stripe : 22,00 €/u)
 const { buildCardTicketPayload } = require('../helpers/cardTicket')
 const bankPayload = buildCardTicketPayload({ payment: {
   id: 91, status: 'succeeded', amountCents: 1200,
