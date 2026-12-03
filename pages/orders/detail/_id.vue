@@ -151,12 +151,16 @@
       >
         <v-card-text class="order-detail-discount__content">
           <div class="order-detail-discount__row">
-            <span>Sous-total</span>
+            <span>{{ deliveryCharge ? 'Sous-total articles' : 'Sous-total' }}</span>
             <strong>{{ formatCurrency(subtotalBeforeDiscount) }}</strong>
           </div>
           <div v-if="discountAmount > 0" class="order-detail-discount__row order-detail-discount__row--discount">
             <span>{{ discountLabel }}</span>
             <strong>-{{ formatCurrency(discountAmount) }}</strong>
+          </div>
+          <div v-if="deliveryCharge" class="order-detail-discount__row order-detail-discount__row--delivery">
+            <span><v-icon small aria-hidden="true">mdi-truck-delivery-outline</v-icon>Frais de livraison</span>
+            <strong>{{ formatCurrency(deliveryFee) }}</strong>
           </div>
           <div class="order-detail-discount__row order-detail-discount__row--total">
             <span>Total</span>
@@ -171,15 +175,6 @@
         :delivery-charge="deliveryCharge"
         class="mt-3"
       />
-      <div v-if="deliveryCharge" class="text-body-2 my-3">
-        Livraison : {{ formatCurrency(deliveryCharge.feeCents / 100) }}
-      </div>
-      <section v-if="canRenewDeliveryTracking" class="my-4">
-        <v-btn outlined :loading="trackingBusy" @click="renewTracking"><v-icon left>mdi-link-variant</v-icon>Renouveler le lien de suivi</v-btn>
-        <a v-if="trackingUrl" :href="trackingUrl" rel="noreferrer" class="ml-3">Suivre la livraison</a>
-        <v-btn v-if="trackingUrl" icon title="Copier le lien de suivi" aria-label="Copier le lien de suivi" @click="copyTracking"><v-icon>mdi-content-copy</v-icon></v-btn>
-        <v-alert v-if="trackingError" text type="error" role="alert" class="mt-3">{{ trackingError }}</v-alert>
-      </section>
 
       <v-card v-if="orderSummary" outlined class="order-detail-attribution mt-3">
         <v-card-text class="order-detail-attribution__grid">
@@ -542,7 +537,6 @@ import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import TakeawayChip from '@/components/orders/TakeawayChip'
 import VatBreakdown from '@/components/orders/VatBreakdown'
 import { deliveryChargeFor } from '@/helpers/vat'
-import { buildTrackingApi } from '@/helpers/deliveryTracking.js'
 import CustomizationSummary from '@/components/products/CustomizationSummary'
 import price from '@/helpers/price'
 import { calculateDiscount } from '@/helpers/discount'
@@ -597,10 +591,6 @@ export default {
       actionRequestId: 0,
       startLoading: false,
       orderEditDialog: false,
-      trackingBusy: false,
-      trackingUrl: null,
-      trackingKey: null,
-      trackingError: '',
       replaceCartDialog: false,
       pendingStart: null,
       paymentDialog: false,
@@ -630,16 +620,6 @@ export default {
       if (this.$store.state.authenticated === false || user.session_subject !== 'staff' || user.access == null || ![0, 1, 4, 5].includes(Number(user.access)) || !order || Number(user.shopid) !== Number(order.shopid)) return null
       const profile = order.clientProfile
       return profile && profile.customer && Number(profile.customer.shopId) === Number(user.shopid) ? profile : null
-    },
-    trackingScope() {
-      const user = this.$store.state.users?.user || {}
-      return JSON.stringify([user.shopid, user.id, user.access, user.session_subject, this.orderSummary?.delivery_id])
-    },
-    canRenewDeliveryTracking() {
-      const { canOperateDelivery } = require('@/helpers/staffRoles')
-      const user = this.$store.state.users?.user
-      return Boolean(this.$store.state.authenticated !== false && this.isDeliveryOrder && canOperateDelivery(user) &&
-        String(user.shopid) === String(this.orderSummary.shopid))
     },
     staticURL() {
       return this.$store.get('staticURL').replace(/\/+$/, '')
@@ -676,6 +656,9 @@ export default {
     },
     deliveryCharge() {
       return deliveryChargeFor(this.orderSummary || {})
+    },
+    deliveryFee() {
+      return (this.deliveryCharge?.feeCents ?? 0) / 100
     },
     canStartComplementaryOrder() {
       return (
@@ -845,14 +828,14 @@ export default {
     },
     subtotalBeforeDiscount() {
       const subtotal = this.orderSummary && this.orderSummary.subtotal_before_discount
-      return this.roundPrice(subtotal != null ? Number(subtotal) + (this.deliveryCharge ? this.deliveryCharge.feeCents / 100 : 0) : this.orderTotal)
+      return this.roundPrice(subtotal ?? (this.orderTotal - this.deliveryFee))
     },
     discountAmount() {
       const savedAmount = this.orderSummary && this.orderSummary.discount_amount
       if (savedAmount != null) {
         return Math.max(0, this.roundPrice(savedAmount))
       }
-      return Math.max(0, this.roundPrice(this.subtotalBeforeDiscount - this.orderTotal))
+      return Math.max(0, this.roundPrice(this.subtotalBeforeDiscount + this.deliveryFee - this.orderTotal))
     },
     discountLabel() {
       const order = this.orderSummary || {}
@@ -930,7 +913,6 @@ export default {
     },
   },
   watch: {
-    trackingScope() { this.trackingUrl = null; this.trackingKey = null; this.trackingError = ''; this.trackingBusy = false },
     '$route.params.id'(id) {
       this.loadOrderDetail(id)
     },
@@ -942,36 +924,10 @@ export default {
     this.loadOrderDetail(this.id)
   },
   methods: {
-    async renewTracking() {
-      if (!this.canRenewDeliveryTracking || this.trackingBusy) return
-      this.trackingBusy = true
-      this.trackingError = ''
-      if (!this.trackingKey) this.trackingKey = require('uuid').v4()
-      const requestId = this.detailRequestId
-      const scope = this.trackingScope
-      try {
-        const result = await buildTrackingApi({ baseURL: process.env.privateURL }).rotate({ deliveryId: String(this.orderSummary.delivery_id),
-          idempotencyKey: this.trackingKey, bearer: localStorage.getItem('token') })
-        if (this._isDestroyed || requestId !== this.detailRequestId || scope !== this.trackingScope || !this.canRenewDeliveryTracking) return
-        this.trackingKey = null
-        this.trackingUrl = result.trackingUrl
-        if (!this.trackingUrl) this.trackingError = 'Ce renouvellement a deja ete traite. Demandez un nouveau lien.'
-      } catch (_) {
-        if (requestId === this.detailRequestId && scope === this.trackingScope) this.trackingError = 'Suivi indisponible. Reprenez le renouvellement pour verifier son resultat.'
-      } finally { if (requestId === this.detailRequestId && scope === this.trackingScope) this.trackingBusy = false }
-    },
-    async copyTracking() {
-      try { await navigator.clipboard.writeText(new URL(this.trackingUrl, window.location.origin).href) }
-      catch (_) { this.trackingError = 'Le lien ne peut pas etre copie. Ouvrez le suivi pour le partager.' }
-    },
     async loadOrderDetail(id) {
       const requestedId = String(id)
       const requestId = this.detailRequestId + 1
       this.detailRequestId = requestId
-      this.trackingUrl = null
-      this.trackingKey = null
-      this.trackingError = ''
-      this.trackingBusy = false
       this.actionRequestId += 1
       this.startLoading = false
       this.$store.dispatch('orderEdit/invalidateBegin')
@@ -1454,6 +1410,25 @@ export default {
 
 .order-detail-discount__row--discount strong {
   color: #00e676;
+}
+
+.order-detail-discount__row--delivery {
+  padding: var(--se-space-2) var(--se-space-3);
+  border-radius: var(--se-radius-sm);
+  background: var(--se-color-primary-soft);
+  color: var(--se-color-primary-hover);
+  font-weight: var(--se-weight-semibold);
+}
+
+.order-detail-discount__row--delivery span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--se-space-2);
+}
+
+.order-detail-discount__row--delivery strong,
+.order-detail-discount__row--delivery .v-icon {
+  color: inherit;
 }
 
 .order-detail-discount__row--total {

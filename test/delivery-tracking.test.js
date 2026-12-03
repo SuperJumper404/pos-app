@@ -674,31 +674,8 @@ test('cart keeps private confirmation in memory, ordinary replay never rotates, 
   assert.equal(calls[0].options.headers.Authorization, undefined)
   assert.equal(calls[0].options.credentials, 'omit')
 })
-test('actual detail Vue discards a late tracking link after navigating to another order', async () => {
-  const imports = Object.fromEntries(['@/components/orders/OrderEditModal', '@/components/orders/TakeawayChip', '@/components/orders/VatBreakdown',
-    '@/components/delivery/DeliveryCheckout.vue', '@/components/products/CustomizationSummary'].map(name => [name, {}]))
-  const options = load('pages/orders/detail/_id.vue', { imports }).default
-  let rows = [{ id: 31, shopid: 7, delivery_id: '41', fulfillment_type: 'delivery' }]
-  const state = Vue.observable({ users: { user: { id: 10, shopid: 7, access: 0, session_subject: 'staff' } } })
-  let complete
-  const response = new Promise(resolve => { complete = resolve })
-  global.window.fetch = () => response
-  global.localStorage = { getItem: () => 'fixture-staff-bearer' }
-  const page = new Vue({ ...options, beforeCreate() {
-    this.$route = { params: { id: '31' }, query: {} }
-    this.$store = { state, get: key => key === 'orders/detailOrder' ? rows : '', dispatch: () => Promise.resolve(true) }
-  }, mounted() {}, render: h => h('div') }).$mount()
-  page.loadedOrderId = '31'
-  assert.equal(page.canRenewDeliveryTracking, true)
-  const pending = page.renewTracking()
-  rows = [{ id: 33, shopid: 7, delivery_id: '42', fulfillment_type: 'delivery' }]
-  await page.loadOrderDetail('33')
-  complete({ ok: true, json: () => Promise.resolve({ data: { trackingUrl: '/livraison/suivi#' + token } }) })
-  await pending
-  assert.equal(page.trackingUrl === null, true, 'A previous order link must never appear on the new order')
-  state.users.user.shopid = 8
-  await Vue.nextTick()
-  assert.equal(page.canRenewDeliveryTracking, false)
-  page.$destroy()
-  delete global.localStorage
+test('order details do not offer tracking link renewal', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../pages/orders/detail/_id.vue'), 'utf8')
+  const template = compiler.parseComponent(source).template.content
+  assert.doesNotMatch(template, /Renouveler le lien de suivi/)
 })

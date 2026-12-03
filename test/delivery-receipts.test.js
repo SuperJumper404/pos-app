@@ -88,13 +88,21 @@ test('history delivery header does not mislabel a delivery as takeaway', async (
   assert.doesNotMatch(html, /emporter/)
 })
 
-test('delivery detail shows fee-inclusive total even without a product discount', async () => {
+test('delivery detail shows the fees above VAT and totals them once', async () => {
+  const file = 'pages/orders/detail/_id.vue'
+  const options = load(file).default
+  const detail = instance(options, { orderSummary: { ...order, discount_amount: null }, orderTotal: 24 })
+  assert.equal(detail.subtotalBeforeDiscount, 20)
+  assert.equal(detail.deliveryFee, 4)
+  assert.equal(detail.discountAmount, 0)
   const html = await renderPageFragment('pages/orders/detail/_id.vue', node => node.attrsMap &&
     node.attrsMap.class === 'order-detail-discount mt-3', { discountAmount: 0, deliveryCharge: charge,
-    subtotalBeforeDiscount: 24, orderTotal: 24, discountLabel: 'Remise', formatCurrency: value => `${value.toFixed(2)} EUR` })
-  assert.match(html, /Total/)
-  assert.match(html, /24\.00 EUR/)
+    subtotalBeforeDiscount: detail.subtotalBeforeDiscount, deliveryFee: detail.deliveryFee,
+    orderTotal: 24, discountLabel: 'Remise', formatCurrency: value => `${value.toFixed(2)} EUR` })
+  assert.match(html, /Sous-total articles[\s\S]*20\.00 EUR[\s\S]*Frais de livraison[\s\S]*4\.00 EUR[\s\S]*Total[\s\S]*24\.00 EUR/)
   assert.doesNotMatch(html, /-0\.00/)
+  const source = compiler.parseComponent(fs.readFileSync(path.join(root, file), 'utf8')).template.content
+  assert.ok(source.indexOf('Frais de livraison') < source.indexOf('<VatBreakdown'))
 })
 test('literal immutable server charge, VAT and three cashier renderers', () => {
   const payload = build()
