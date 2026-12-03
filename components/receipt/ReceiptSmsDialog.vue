@@ -11,11 +11,22 @@
             :disabled="busy || Boolean(result)"
           />
           <v-alert v-if="error" dense outlined type="error" class="mb-0 mt-4" role="alert">{{ error }}</v-alert>
-          <v-alert v-if="result" dense outlined :type="tone" class="mb-0 mt-4" role="status">{{ statusText }}</v-alert>
+          <v-alert
+            v-if="isSending || result" dense outlined :type="tone"
+            :icon="isSending ? false : undefined" class="mb-0 mt-4" role="status"
+          >
+            <div class="d-flex align-center">
+              <v-progress-circular
+                v-if="isSending" aria-hidden="true" indeterminate
+                :size="18" :width="2" color="info" class="mr-2"
+              />
+              {{ statusText }}
+            </div>
+          </v-alert>
         </v-card-text>
         <v-card-actions class="justify-end px-6 pb-4">
           <v-btn class="text-none" text :disabled="busy" @click="$emit('close')">Fermer</v-btn>
-          <v-btn v-if="!result" class="text-none" color="primary" depressed type="submit" :loading="busy" :disabled="!phone.trim()">
+          <v-btn v-if="!result" class="text-none" color="primary" depressed type="submit" :disabled="busy || !phone.trim()">
             <v-icon small left>mdi-message-text-outline</v-icon>
             Envoyer le SMS
           </v-btn>
@@ -40,22 +51,23 @@ export default {
       requestId: uuid(), timer: null, closed: false }
   },
   computed: {
+    isSending() {
+      return this.busy || ['queued', 'sending', 'pending'].includes(this.result?.status)
+    },
     tone() {
-      if (['sent', 'delivered'].includes(this.result.status)) return 'success'
-      if (this.result.status === 'failed') return 'error'
-      return this.result.status === 'uncertain' ? 'warning' : 'info'
+      const status = this.result?.status
+      if (['sent', 'delivered'].includes(status)) return 'success'
+      if (status === 'failed') return 'error'
+      return status === 'uncertain' ? 'warning' : 'info'
     },
     statusText() {
-      const provider = this.result.provider === 'twilio' ? 'Twilio' : 'TextBee'
+      if (this.isSending) return 'Envoi en cours'
       return {
-        queued: 'SMS en attente d’envoi.',
-        sending: 'Envoi en cours.',
-        pending: `SMS pris en charge par ${provider}.`,
-        sent: `SMS envoyé via ${provider}.`,
-        delivered: `SMS livré via ${provider}.`,
+        sent: 'Envoi réussi',
+        delivered: 'Envoi réussi',
         failed: 'Le SMS n’a pas pu être envoyé.',
         uncertain: 'Envoi en attente de confirmation.',
-      }[this.result.status]
+      }[this.result?.status]
     },
   },
   watch: {
