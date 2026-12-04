@@ -52,5 +52,6 @@ function sendCashDrawerOpen({
 module.exports = {
   buildCashDrawerRequest,
   isCashPaymentMethod,
+  smartPrintEnabled,
   sendCashDrawerOpen,
 }

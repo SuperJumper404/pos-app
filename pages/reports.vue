@@ -441,9 +441,21 @@
         </v-card-text>
 
         <v-card-actions class="reports-detail__actions">
+          <v-btn
+            v-if="canPrintClosureWithSmartPrint"
+            color="primary"
+            depressed
+            class="text-none"
+            :loading="printingClosure"
+            :disabled="printingClosure"
+            @click="printClosureWithSmartPrint"
+          >
+            <v-icon small left>mdi-printer-pos</v-icon>
+            Imprimer SmartPrint
+          </v-btn>
           <v-btn text class="text-none" @click="printClosureDetail">
             <v-icon small left>mdi-printer</v-icon>
-            Imprimer
+            {{ canPrintClosureWithSmartPrint ? 'Imprimer via le navigateur' : 'Imprimer' }}
           </v-btn>
           <v-spacer></v-spacer>
           <v-btn text class="text-none" @click="closureDetailDialog = false">
@@ -461,6 +473,8 @@ import price from '@/helpers/price'
 import { normalizePaymentSummary } from '@/helpers/paymentMethods'
 import { cashClosureCanClose, cashClosureRows } from '@/store/cashClosures'
 import { parseDeclarationCents, reconciliationRows } from '@/helpers/cashReconciliation'
+import { smartPrintEnabled } from '@/helpers/cashDrawer'
+import { buildClosurePrintJob, sendClosureToSmartPrint } from '@/helpers/cashClosureTicket'
 
 export default {
   mixins: [formatdate, price],
@@ -474,6 +488,7 @@ export default {
       loadingClosureDetail: null,
       selectedClosureDetail: {},
       detailTicketType: 'Z',
+      printingClosure: false,
       declarationCash: '',
       declarationCard: '',
       declarationSubmitted: false,
@@ -515,6 +530,10 @@ export default {
     },
     canCloseClosure() {
       return !this.loadPage && !this.reportsError && cashClosureCanClose(this.currentClosure)
+    },
+    canPrintClosureWithSmartPrint() {
+      return this.detailTicketType === 'Z' && Number(this.selectedClosureDetail.closure_number) > 0 &&
+        smartPrintEnabled(this.$store.get('shop/smart_print_app'))
     },
     cashDeclarationCents() {
       return parseDeclarationCents(this.declarationCash)
@@ -653,6 +672,36 @@ export default {
         root.remove()
       }
     },
+    async printClosureWithSmartPrint() {
+      if (!this.canPrintClosureWithSmartPrint || this.printingClosure) return
+      const { get, dispatch } = this.$store
+      const printerIp = get('shop/shop_printer_ip')
+      if (!String(printerIp || '').trim()) {
+        dispatch('notifications/error', 'Renseignez l’adresse SmartPrint dans les réglages.')
+        return
+      }
+      this.printingClosure = true
+      try {
+        const job = buildClosurePrintJob({
+          closure: this.selectedClosureDetail,
+          cashRows: this.closureCashRows(this.selectedClosureDetail),
+          shop: {
+            name: get('shop/shop_name'), address: get('shop/shop_adress'), phone: get('shop/shop_phone'),
+            siret: get('shop/shop_siret'), naf: get('shop/shop_naf'), vatNumber: get('shop/shop_vat_number'),
+          },
+        })
+        const result = await sendClosureToSmartPrint({ printerIp, job })
+        if (result.partial) {
+          dispatch('notifications/warning', 'Impression partielle. Vérifiez le journal SmartPrint.')
+        } else {
+          dispatch('notifications/success', 'Ticket Z transmis à SmartPrint.')
+        }
+      } catch (_) {
+        dispatch('notifications/error', 'Impression du Ticket Z non confirmée. Vérifiez SmartPrint et son journal.')
+      } finally {
+        this.printingClosure = false
+      }
+    },
     formatCountAmount(value) {
       return value === null || value === undefined ? '—' : this.formatCurrency(value / 100)
     },
@@ -694,6 +743,11 @@ export default {
         })
         if (ok) {
           this.closeClosureDialog = false
+          if (this.closureDetail?.closure_number) {
+            this.detailTicketType = 'Z'
+            this.selectedClosureDetail = this.closureDetail
+            this.closureDetailDialog = true
+          }
           await this.refreshReports()
         } else {
           this.closingError = this.$store.get('cashClosures/message') || 'Impossible de clôturer. Réessayez.'
@@ -983,6 +1037,11 @@ export default {
 .reports-detail__actions {
   border-top: 1px solid var(--se-color-border-soft);
   padding: 12px 20px;
+}
+
+.reports-detail__actions {
+  flex-wrap: wrap;
+  gap: var(--se-space-2);
 }
 
 .reports-detail__header {

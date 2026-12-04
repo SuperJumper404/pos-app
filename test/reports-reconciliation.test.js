@@ -58,13 +58,17 @@ test('X preview opens the current snapshot without closing or modifying the regi
 test('closing sends manual declarations and the displayed period identity', async () => {
   const calls = []
   const context = { closingClosure: false, canCloseClosure: true, declarationCash: '0', declarationCard: '12,34',
-    currentClosure: { last_closure_id: 8 }, refreshReports: async () => {},
+    currentClosure: { last_closure_id: 8 }, closureDetail: { closure_number: 9 }, refreshReports: async () => {},
     $store: { dispatch: (...args) => { calls.push(args); return Promise.resolve(true) } } }
   await component.methods.confirmCloseClosure.call(context)
   assert.equal(calls[0][0], 'cashClosures/closeCurrent')
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0][1])), { declared_cash_cents: 0, declared_card_cents: 1234, expected_last_closure_id: 8 })
   assert.equal(context.closingClosure, false)
   assert.equal(context.closeClosureDialog, false)
+  assert.equal(context.detailTicketType, 'Z')
+  assert.equal(context.selectedClosureDetail, context.closureDetail)
+  assert.equal(context.closureDetailDialog, true)
+  assert.equal(calls.length, 1)
 })
 
 test('blank declarations prevent closing and failed submissions preserve counts for correction', async () => {
