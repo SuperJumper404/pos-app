@@ -1,7 +1,7 @@
 <template>
   <v-dialog :value="true" max-width="440" :persistent="busy" @input="!$event && $emit('close')">
     <v-card>
-      <v-card-title>Envoyer la facture</v-card-title>
+      <v-card-title>{{ terminalPaymentId === null ? 'Envoyer la facture' : 'Envoyer le ticket de paiement' }}</v-card-title>
       <v-form @submit.prevent="send">
         <v-card-text>
           <p>Le client recevra un lien pour télécharger son ticket PDF. Le lien est valable 30 jours.</p>
@@ -45,6 +45,7 @@ export default {
   props: {
     archiveId: { type: [Number, String], default: null },
     settlementId: { type: [Number, String], default: null },
+    terminalPaymentId: { type: [Number, String], default: null },
     initialPhone: { type: String, default: '' },
   },
   data() {
@@ -90,6 +91,9 @@ export default {
       }
     },
     base() {
+      if (this.terminalPaymentId !== null) {
+        return `/baseurl/api/v1/terminal-payments/${this.terminalPaymentId}/sms`
+      }
       if (this.settlementId !== null) {
         return `/baseurl/api/v1/cash-register/settlements/${this.settlementId}/sms`
       }

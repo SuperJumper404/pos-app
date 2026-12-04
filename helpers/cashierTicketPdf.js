@@ -268,4 +268,24 @@ const buildCashierSettlementPdf = (payload) => {
   return renderSettlement(payload, height).output('blob')
 }
 
-module.exports = { buildCashierTicketPdf, buildCashierSettlementPdf }
+const buildCardTicketPdf = (payload) => {
+  const lines = [[CARD_TICKET_TITLE, true],
+    ...cardTicketLines(payload).map(([label, value]) => [`${label} : ${value}`, false]),
+    ['Paiement accepté', true]]
+  const measure = new JSPDF({ unit: 'mm', format: [58, 100] })
+  measure.setFont('courier', 'normal')
+  measure.setFontSize(8)
+  const wrapped = lines.map(([line, bold]) => [measure.splitTextToSize(line, 50), bold])
+  const height = Math.max(60, 12 + wrapped.reduce((sum, [line]) => sum + line.length * 4 + 2, 0))
+  const doc = new JSPDF({ unit: 'mm', format: [58, height] })
+  doc.setFontSize(8)
+  let y = 7
+  for (const [line, bold] of wrapped) {
+    doc.setFont('courier', bold ? 'bold' : 'normal')
+    doc.text(line, bold ? 29 : 4, y, { align: bold ? 'center' : 'left' })
+    y += line.length * 4 + 2
+  }
+  return doc.output('blob')
+}
+
+module.exports = { buildCashierTicketPdf, buildCashierSettlementPdf, buildCardTicketPdf }

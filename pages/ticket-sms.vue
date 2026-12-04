@@ -1,11 +1,11 @@
 <template>
   <v-container class="sms-ticket py-6">
     <v-card outlined>
-      <v-card-title>Ticket de caisse</v-card-title>
+      <v-card-title>{{ ticketTitle }}</v-card-title>
       <v-card-text v-if="loading"><v-progress-linear indeterminate /></v-card-text>
       <v-card-text v-else-if="error" role="alert">{{ error }}</v-card-text>
       <template v-else>
-        <v-card-subtitle>{{ shopName }} · {{ reference }}</v-card-subtitle>
+        <v-card-subtitle><template v-if="shopName">{{ shopName }} · </template>{{ reference }}</v-card-subtitle>
         <v-card-actions class="px-4 pb-4">
           <v-btn :href="pdfUrl" :download="filename" color="primary" depressed class="text-none">
             <v-icon small left>mdi-download</v-icon>
@@ -22,17 +22,20 @@
 <script>
 import { buildCashierReceiptPayload } from '@/helpers/cashierReceipt'
 import { buildCashierSettlementReceiptPayload } from '@/helpers/cashierSettlementReceipt'
-import { buildCashierSettlementPdf, buildCashierTicketPdf } from '@/helpers/cashierTicketPdf'
+import { CARD_TICKET_TITLE, buildCardTicketPayload } from '@/helpers/cardTicket'
+import { buildCardTicketPdf, buildCashierSettlementPdf, buildCashierTicketPdf } from '@/helpers/cashierTicketPdf'
 
 export default {
   layout: 'empty',
-  data: () => ({ loading: true, error: '', pdfUrl: '', shopName: '', reference: '', filename: '' }),
-  head: {
-    title: 'Ticket de caisse',
-    meta: [
-      { hid: 'robots', name: 'robots', content: 'noindex, nofollow' },
-      { hid: 'referrer', name: 'referrer', content: 'no-referrer' },
-    ],
+  data: () => ({ loading: true, error: '', pdfUrl: '', shopName: '', reference: '', filename: '', ticketTitle: 'Ticket de caisse' }),
+  head() {
+    return {
+      title: this.ticketTitle,
+      meta: [
+        { hid: 'robots', name: 'robots', content: 'noindex, nofollow' },
+        { hid: 'referrer', name: 'referrer', content: 'no-referrer' },
+      ],
+    }
   },
   async mounted() {
     try {
@@ -42,8 +45,14 @@ export default {
         skipGlobalErrorNotification: true, withCredentials: false,
       })
       if (this._isDestroyed) return
-      const { settlement, shopInfo } = data.data
-      if (settlement) {
+      const { settlement, shopInfo, terminalPayment } = data.data
+      if (terminalPayment) {
+        this.ticketTitle = CARD_TICKET_TITLE
+        this.shopName = shopInfo.shop_name
+        this.reference = `#${terminalPayment.id}`
+        this.filename = `ticket-paiement-${terminalPayment.id}.pdf`
+        this.pdfUrl = URL.createObjectURL(buildCardTicketPdf(buildCardTicketPayload({ payment: terminalPayment, shopInfo })))
+      } else if (settlement) {
         const payload = buildCashierSettlementReceiptPayload(settlement, shopInfo)
         this.shopName = payload.shopInfo.shop_name
         this.reference = 'Ticket d’encaissement'

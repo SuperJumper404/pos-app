@@ -4,7 +4,9 @@ const path = require('path')
 const Vue = require('vue')
 const file = 'pages/history/terminal-ticket/_id.vue'
 assert.ok(fs.existsSync(path.join(__dirname, '..', file)), 'Standalone payments need their own ticket page')
-const { component, template } = require('./helpers/vue-component')(file)
+const { component, template } = require('./helpers/vue-component')(file, {
+  ReceiptSmsDialog: { props: ['terminalPaymentId'], render(h) { return h('div') } },
+})
 const payment = { id: 21, paymentKind: 'standalone', readerId: 7, readerLabel: 'Comptoir', status: 'succeeded', amountCents: 5000,
   currency: 'eur', createdAt: '2026-10-28T12:00:00Z', confirmedAt: '2026-10-28T12:01:00Z',
   failureCode: null, failureMessage: null, cardTicket: { brand: 'visa', last4: '4242' }, attachmentsCount: 0 }
@@ -39,6 +41,11 @@ const run = async () => {
   assert.strictEqual(ready.instance.ticketPayload.orderId, undefined, 'A payment ticket must not fabricate an order')
   assert.ok(find(ready.instance._render(), node => node.tag === 'iframe'))
   assert.ok(text(ready.instance._render()).includes('50,00'))
+  const smsButton = find(ready.instance._render(), node => node.tag === 'v-btn' && text(node).includes('Envoyer par SMS'))
+  assert.ok(smsButton, 'A successful history payment exposes SMS sharing')
+  smsButton.data.on.click()
+  const dialog = find(ready.instance._render(), node => node.componentOptions?.tag === 'ReceiptSmsDialog')
+  assert.strictEqual(dialog.componentOptions.propsData.terminalPaymentId, 21)
   await ready.instance.printTicket()
   const print = ready.calls.find(call => call.name === 'printing/postPrintingJobChecked')
   assert.ok(print, 'Use the existing cloud printer transport')
