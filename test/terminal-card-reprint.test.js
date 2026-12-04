@@ -14,7 +14,7 @@ const pdfLines = async url => {
 
 test('standalone PDF preserves its payment heading, seven fields and acceptance', async () => {
   const Vue = require('vue')
-  const { component } = require('./helpers/vue-component')('pages/history/terminal-ticket/_id.vue')
+  const { component } = require('./helpers/vue-component')('pages/history/terminal-ticket/_id.vue', { ReceiptSmsDialog: {} })
   const values = { 'shop/shop_name': 'Le Comptoir' }
   const instance = new Vue({ ...component, beforeCreate() { this.$store = { get: key => values[key] } } })
   try {
