@@ -17,7 +17,7 @@
     },
     "production": {
       "name": "environments production",
-      "frontEndPoint": "https://app.smarteat.fr",
+      "frontEndPoint": "https://caisse.smarteat.fr",
       "backEndPoint": "https://api.smarteat.fr"
     }
   }
