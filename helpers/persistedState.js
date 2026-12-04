@@ -30,6 +30,11 @@ const sanitizePersistedState = (state) => {
   delete nextState.staticURL
   delete nextState.stripeTerminal
   delete nextState.terminalPayments
+  if (nextState.shop) {
+    nextState.shop = { ...nextState.shop }
+    delete nextState.shop.kitchen_printer_mode
+    delete nextState.shop.kitchen_printer_ip
+  }
   if (nextState.history) {
     nextState.history = { ...nextState.history }
     delete nextState.history.entries

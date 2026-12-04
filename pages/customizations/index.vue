@@ -285,12 +285,48 @@
             @save="saveStepUpdate"
             @cancel="closeStepUpdate"
           >
+            <h3 class="text-subtitle-1 font-weight-bold">Limites de choix</h3>
+            <p class="text-body-2 mb-1">
+              Les limites modifiées ici s’appliquent aux produits qui utilisent
+              cette étape. Un minimum de 0 rend la sélection facultative.
+            </p>
+            <v-row>
+              <v-col cols="12" sm="6">
+                <v-text-field
+                  ref="stepMinimum"
+                  v-model="stepChoiceLimits.minimum"
+                  label="Nombre de choix minimum"
+                  type="number"
+                  min="0"
+                  step="1"
+                  :disabled="savingStep"
+                  :rules="[validateStepMinimum]"
+                  @input="onStepLimitsInput"
+                ></v-text-field>
+              </v-col>
+              <v-col cols="12" sm="6">
+                <v-text-field
+                  ref="stepMaximum"
+                  v-model="stepChoiceLimits.maximum"
+                  label="Nombre de choix maximum"
+                  type="number"
+                  min="1"
+                  step="1"
+                  :disabled="savingStep"
+                  :rules="[validateStepMaximum]"
+                  @input="onStepLimitsInput"
+                ></v-text-field>
+              </v-col>
+            </v-row>
+            <v-alert v-if="stepUpdateError" dense text type="error">
+              {{ stepUpdateError }}
+            </v-alert>
             <template v-if="stepToUpdate.choices.length">
               <h3 class="text-subtitle-1 font-weight-bold">
                 Ordre et tarifs des choix
               </h3>
               <p class="text-body-2">
-                L’ordre affiché et les tarifs modifiés s’appliqueront à tous
+                Les modifications d’ordre et de tarifs s’appliqueront à tous
                 les produits qui utilisent cette étape.
               </p>
               <div
@@ -651,6 +687,9 @@ const reorderChoices = (choices, index, direction) => {
   return reordered
 }
 
+const isStepChoiceLimit = (value, minimum) =>
+  /^\d+$/.test(value) && Number(value) >= minimum && Number(value) <= 2147483647
+
 export default {
   components: {
     ChoiceEditor,
@@ -684,6 +723,9 @@ export default {
       stepToUpdate: null,
       stepChoicePrices: {},
       stepUpdateChoices: [],
+      stepChoiceLimits: { minimum: 0, maximum: 1 },
+      stepLimitsEdited: false,
+      stepUpdateError: '',
       stepToDeactivateId: null,
       stepToDeleteId: null,
       newStepEditorKey: 0,
@@ -895,6 +937,14 @@ export default {
       if (!this.selectedStep) return
       this.stepToUpdate = { ...this.selectedStep, choices: this.sortedChoices }
       this.stepUpdateChoices = this.sortedChoices
+      this.stepChoiceLimits = {
+        minimum: this.selectedStep.default_minimum_choices ?? 0,
+        maximum:
+          this.selectedStep.default_maximum_choices ??
+          Math.max(1, this.stepUpdateChoices.length),
+      }
+      this.stepLimitsEdited = false
+      this.stepUpdateError = ''
       this.stepChoicePrices = {}
       for (const choice of this.stepToUpdate.choices) {
         this.stepChoicePrices[choice.id] = this.choiceDefaultPrice(choice)
@@ -918,9 +968,51 @@ export default {
         'Saisissez un prix valide avec deux décimales au maximum.'
       )
     },
+    validateStepMinimum(value) {
+      if (!isStepChoiceLimit(value, 0)) {
+        return 'Saisissez un nombre entier positif ou nul.'
+      }
+      if (!this.stepLimitsEdited) return true
+      const availableChoices = this.stepUpdateChoices.filter(
+        (choice) =>
+          choice.active !== false &&
+          (!this.stepToUpdate.active || choice.available !== false)
+      ).length
+      return (
+        Number(value) <= availableChoices ||
+        'Ce minimum dépasse le nombre de choix disponibles.'
+      )
+    },
+    validateStepMaximum(value) {
+      if (!isStepChoiceLimit(value, 1)) {
+        return 'Saisissez un nombre entier supérieur ou égal à 1.'
+      }
+      return (
+        Number(value) >= Number(this.stepChoiceLimits.minimum) ||
+        'Le maximum doit être au moins égal au minimum.'
+      )
+    },
+    onStepLimitsInput() {
+      this.stepLimitsEdited = true
+      this.$nextTick(() => {
+        this.$refs.stepMinimum?.validate()
+        this.$refs.stepMaximum?.validate()
+      })
+    },
     async saveStepUpdate(payload) {
       if (!this.stepToUpdate || this.savingStep) return
       const step = this.stepToUpdate
+      const choiceLimits = this.stepLimitsEdited
+        ? {
+            minimum_choices: Number(this.stepChoiceLimits.minimum),
+            maximum_choices: Number(this.stepChoiceLimits.maximum),
+          }
+        : {}
+      const choiceOrder = this.stepUpdateChoices.some(
+        (choice, index) => choice.id !== step.choices[index]?.id
+      )
+        ? { choice_order: this.stepUpdateChoices.map(({ id }) => id) }
+        : {}
       const choicePrices = step.choices
         .filter(
           (choice) =>
@@ -932,16 +1024,19 @@ export default {
           default_extra_price: this.stepChoicePrices[choice.id],
         }))
       this.savingStep = true
+      this.stepUpdateError = ''
       try {
         const saved = await this.$store.dispatch('customizations/updateStep', {
           id: step.id,
           data: {
             ...payload,
             choice_prices: choicePrices,
-            choice_order: this.stepUpdateChoices.map(({ id }) => id),
+            ...choiceOrder,
+            ...choiceLimits,
           },
         })
         if (saved) this.closeStepUpdate()
+        else this.stepUpdateError = this.$store.get('customizations/message')
       } finally {
         this.savingStep = false
       }

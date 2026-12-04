@@ -51,7 +51,7 @@ assert.match(payoutSource, /terminalReaderLabel\(this\.currentReader/)
 assert.match(payoutSource, /stripeTerminal\/startPayment/)
 assert.match(payoutSource, /stripeTerminal\/refreshPayment/)
 assert.match(payoutSource, /stripeTerminal\/cancelPayment/)
-assert.match(payoutSource, /return this\.terminalAvailable \? \[\.\.\.manual, 'stripe_terminal'\] : manual/)
+assert.match(payoutSource, /return this\.terminalAvailable \? \[\.\.\.manual, method\] : manual/)
 assert.match(payoutSource, /!this\.terminalAvailable\) return/)
 
 for (const code of [

@@ -33,29 +33,40 @@
           <iframe v-if="urlPDF" ref="preview" :src="urlPDF" title="Aperçu du ticket de paiement TPE" @load="previewReady = true"></iframe>
         </section>
         <aside class="terminal-ticket-print">
-          <h2>Impression</h2>
-          <p>Imprimez le justificatif du paiement par carte.</p>
+          <h2 class="mb-3">Actions du ticket</h2>
           <v-alert v-if="printMessage" :type="printError ? 'error' : 'info'" text dense role="status">{{ printMessage }}</v-alert>
           <v-btn block depressed color="primary" class="text-none" :disabled="!urlPDF || printLoading" :loading="printLoading" @click="printTicket"><v-icon small left>mdi-printer</v-icon>Imprimer {{ smartPrint ? 'SmartPrint' : 'Cloud' }}</v-btn>
           <p class="text-caption mt-2">{{ smartPrint ? (shopInfo.shop_printer_ip ? `Imprimante ${shopInfo.shop_printer_ip}` : 'Adresse imprimante à renseigner dans les paramètres') : 'Service cloud d’impression configuré' }}</p>
+          <v-btn v-if="canViewHistory" block outlined color="primary" class="text-none" :disabled="!urlPDF" @click="receiptSmsOpen = true">
+            <v-icon small left>mdi-message-text-outline</v-icon>
+            Envoyer par SMS
+          </v-btn>
           <v-btn block outlined color="primary" class="text-none mt-4" :disabled="!urlPDF || !previewReady" @click="printBrowser"><v-icon small left>mdi-printer-outline</v-icon>Imprimer via le navigateur</v-btn>
           <v-btn block text color="primary" class="text-none mt-2" :disabled="!urlPDF" @click="downloadPdf"><v-icon small left>mdi-download</v-icon>Télécharger PDF</v-btn>
         </aside>
       </div>
+      <ReceiptSmsDialog
+        v-if="receiptSmsOpen && canViewHistory"
+        :terminal-payment-id="payment.id"
+        @close="receiptSmsOpen = false"
+      />
     </v-card>
   </v-container>
 </template>
 
 <script>
-const { jsPDF: JSPDF } = require('jspdf')
+import ReceiptSmsDialog from '@/components/receipt/ReceiptSmsDialog.vue'
 const { canAccessModule } = require('@/helpers/staffRoles')
 const { attemptStorageKey, positiveId, formatTerminalAmount } = require('@/helpers/standaloneTerminal')
-const { CARD_TICKET_TITLE, buildCardTicketPayload, cardTicketLines, sendCardTicket } = require('@/helpers/cardTicket')
+const { terminalPaymentReference } = require('@/helpers/stripeTerminal')
+const { buildCardTicketPayload, sendCardTicket } = require('@/helpers/cardTicket')
+const { buildCardTicketPdf } = require('@/helpers/cashierTicketPdf')
 
 export default {
+  components: { ReceiptSmsDialog },
   middleware: 'auth',
   data: () => ({ payment: null, loadPage: true, errorMessage: '', urlPDF: '', previewReady: false,
-    printLoading: false, printMessage: '', printError: false, requestVersion: 0 }),
+    printLoading: false, printMessage: '', printError: false, receiptSmsOpen: false, requestVersion: 0 }),
   computed: {
     user() { return this.$store.get('users/user') },
     userScope() { return `${attemptStorageKey(this.user) || ''}:${this.user && this.user.token || ''}` },
@@ -81,6 +92,7 @@ export default {
   },
   watch: {
     '$route.params.id'() { this.loadPayment() },
+    '$route.query.provider'() { this.loadPayment() },
     userScope() { this.requestVersion += 1; this.payment = null; this.clearPdf(); this.printLoading = false; this.printMessage = ''; this.loadPage = false; this.errorMessage = 'La session a changé. Rechargez le ticket.' },
   },
   mounted() { this.loadPayment() },
@@ -90,6 +102,7 @@ export default {
       if (this.urlPDF) URL.revokeObjectURL(this.urlPDF)
       this.urlPDF = ''
       this.previewReady = false
+      this.receiptSmsOpen = false
     },
     async loadPayment() {
       const generation = ++this.requestVersion
@@ -105,7 +118,9 @@ export default {
         const id = Number(value)
         if (!/^[1-9]\d*$/.test(value) || !positiveId(id)) throw new Error('INVALID_PAYMENT')
         const historyAccess = this.canViewHistory
-        const result = await this.$store.dispatch(historyAccess ? 'terminalPayments/getAttachments' : 'terminalPayments/getPayment', id)
+        const result = historyAccess
+          ? await this.$store.dispatch('terminalPayments/getAttachments', id)
+          : await this.$store.dispatch('terminalPayments/getPayment', terminalPaymentReference(id, this.$route.query?.provider))
         if (generation !== this.requestVersion || scope !== this.userScope) return
         let payment = historyAccess ? result && result.payment : result
         if (!payment || payment.id !== id || payment.paymentKind !== 'standalone') throw new Error('MISSING_PAYMENT')
@@ -126,23 +141,7 @@ export default {
     generatePdf() {
       const payload = this.ticketPayload
       if (!payload) return
-      const lines = [[CARD_TICKET_TITLE, true],
-        ...cardTicketLines(payload).map(([label, value]) => [`${label} : ${value}`, false]),
-        ['Paiement accepté', true]]
-      const measure = new JSPDF({ unit: 'mm', format: [58, 100] })
-      measure.setFont('courier', 'normal')
-      measure.setFontSize(8)
-      const wrapped = lines.map(([line, bold]) => [measure.splitTextToSize(line, 50), bold])
-      const height = Math.max(60, 12 + wrapped.reduce((sum, [line]) => sum + line.length * 4 + 2, 0))
-      const doc = new JSPDF({ unit: 'mm', format: [58, height] })
-      doc.setFontSize(8)
-      let y = 7
-      wrapped.forEach(([line, bold]) => {
-        doc.setFont('courier', bold ? 'bold' : 'normal')
-        doc.text(line, bold ? 29 : 4, y, { align: bold ? 'center' : 'left' })
-        y += line.length * 4 + 2
-      })
-      this.urlPDF = URL.createObjectURL(doc.output('blob'))
+      this.urlPDF = URL.createObjectURL(buildCardTicketPdf(payload))
     },
     async printTicket() {
       if (!this.ticketPayload || !this.urlPDF || this.printLoading) return

@@ -88,13 +88,21 @@ test('history delivery header does not mislabel a delivery as takeaway', async (
   assert.doesNotMatch(html, /emporter/)
 })
 
-test('delivery detail shows fee-inclusive total even without a product discount', async () => {
+test('delivery detail shows the fees above VAT and totals them once', async () => {
+  const file = 'pages/orders/detail/_id.vue'
+  const options = load(file).default
+  const detail = instance(options, { orderSummary: { ...order, discount_amount: null }, orderTotal: 24 })
+  assert.equal(detail.subtotalBeforeDiscount, 20)
+  assert.equal(detail.deliveryFee, 4)
+  assert.equal(detail.discountAmount, 0)
   const html = await renderPageFragment('pages/orders/detail/_id.vue', node => node.attrsMap &&
     node.attrsMap.class === 'order-detail-discount mt-3', { discountAmount: 0, deliveryCharge: charge,
-    subtotalBeforeDiscount: 24, orderTotal: 24, discountLabel: 'Remise', formatCurrency: value => `${value.toFixed(2)} EUR` })
-  assert.match(html, /Total/)
-  assert.match(html, /24\.00 EUR/)
+    subtotalBeforeDiscount: detail.subtotalBeforeDiscount, deliveryFee: detail.deliveryFee,
+    orderTotal: 24, discountLabel: 'Remise', formatCurrency: value => `${value.toFixed(2)} EUR` })
+  assert.match(html, /Sous-total articles[\s\S]*20\.00 EUR[\s\S]*Frais de livraison[\s\S]*4\.00 EUR[\s\S]*Total[\s\S]*24\.00 EUR/)
   assert.doesNotMatch(html, /-0\.00/)
+  const source = compiler.parseComponent(fs.readFileSync(path.join(root, file), 'utf8')).template.content
+  assert.ok(source.indexOf('Frais de livraison') < source.indexOf('<VatBreakdown'))
 })
 test('literal immutable server charge, VAT and three cashier renderers', () => {
   const payload = build()
@@ -215,27 +223,28 @@ test('actual history jsPDF generator includes original fee VAT and refund state'
     fs.writeFileSync(path.join(process.env.TASK15_PDF_OUTPUT, 'delivery-paid.pdf'), Buffer.from(await blobs[blobs.length - 1].arrayBuffer()))
   }
 })
-test('delivery price change uses unpaid pre-pickup edit with explicit server quote confirmation', async () => {
+const deliveryOperator = { id: 8, access: 0, shopid: 3, session_subject: 'staff' }
+const editableDelivery = { id: order.delivery_id, shopId: 3, activeOrderId: 31, preparationStatus: 1,
+  paymentStatus: 'unpaid', deliveryStatus: 'assigned', paymentProvider: null }
+
+test('delivery address change uses the stored items and discount with an explicit server quote', async () => {
   const calls = []
-  const page = load('pages/orders/detail/_id.vue', { localStorage: { getItem: () => 'fixture-only' },
+  const editor = load('components/delivery/DeliveryOrderEdit.vue', { localStorage: { getItem: () => 'fixture-only' },
     crypto: require('crypto').webcrypto }).default
-  const editable = { order: { ...order, payment_status: 'unpaid', delivery_version: 2 }, content_revision: 'revision',
+  const editable = { order: { ...order, payment_status: 'unpaid', delivery_version: 2, discount_type: 'amount', discount_value: 2 }, content_revision: 'revision',
     items: [{ product_id: 21, quantity: 1, selections: [] }] }
-  const i = instance(page, { orderSummary: { ...order, payment_status: 'unpaid', payment_provider: null, delivery_status: 'assigned' },
-    userAccess: 0, id: 31, deliveryEditBusy: false, deliveryEdit: null, deliveryEditQuote: null,
-    deliveryEditResolution: null, deliveryEditReady: false, deliveryEditDiscountType: 'amount', deliveryEditDiscountValue: 2,
-    $store: { dispatch: () => Promise.resolve(true) }, $axios: {
+  const i = instance(editor, { ...editor.data(), delivery: { ...editableDelivery },
+    $store: { state: { users: { user: deliveryOperator } } }, $axios: {
       get: () => Promise.resolve({ data: { data: editable } }),
       patch: (url, body) => { calls.push({ url, body }); return Promise.resolve({ data: { data: {} } }) },
-    }, loadOrderDetail: () => Promise.resolve() })
+    }, $emit: event => { assert.equal(event, 'saved') } })
   assert.equal(i.canEditDelivery, true)
   await i.openDeliveryEdit()
   await i.confirmDeliveryEdit()
   assert.equal(calls.length, 0)
   i.deliveryEditQuote = { quoteToken: 'server-quote', grandTotalCents: 2200, expiresAt: '2099-01-01T00:00:00Z' }
   i.deliveryEditResolution = { addressResolutionToken: 'server-proof' }
-  i.deliveryEditDiscountType = 'amount'
-  i.deliveryEditDiscountValue = 2
+  assert.deepStrictEqual(plain(i.deliveryEditDiscount), { type: 'amount', value: 2 })
   i.deliveryEditConfirmed(true)
   await i.confirmDeliveryEdit()
   assert.equal(calls.length, 1)
@@ -243,66 +252,111 @@ test('delivery price change uses unpaid pre-pickup edit with explicit server quo
   assert.equal(calls[0].body.expected_total, 22)
   assert.equal(calls[0].body.delivery_quote_token, 'server-quote')
   assert.equal(calls[0].body.delivery_expected_version, 2)
-  assert.equal(calls[0].body.discount_type, 'amount')
-  assert.equal(calls[0].body.discount_value, 2)
+  assert.equal(calls[0].body.delivery_edit_scope, 'address')
+  assert.equal(calls[0].body.discount_type, undefined)
+  assert.equal(calls[0].body.discount_value, undefined)
   i.acceptDeliveryEditAddress({ addressResolutionToken: 'proof', instructions: 'PRIVATE_INTERPHONE_SENTINEL' })
   assert.equal(i.deliveryEditResolution, null)
   assert.equal(i.deliveryEditReady, false)
   assert.match(i.deliveryEditError, /consignes/i)
-  i.orderSummary.payment_status = 'paid'
+  i.delivery.paymentStatus = 'paid'
   assert.equal(i.canEditDelivery, false)
-  i.orderSummary.payment_status = 'unpaid'
-  i.orderSummary.delivery_status = 'in_transit'
+  i.delivery.paymentStatus = 'unpaid'
+  i.delivery.deliveryStatus = 'in_transit'
   assert.equal(i.canEditDelivery, false)
 })
 
 test('delivery edit uncertain response retries the same body and blocks route departure', async () => {
-  const page = load('pages/orders/detail/_id.vue', { localStorage: { getItem: () => 'fixture-only' }, crypto: require('crypto').webcrypto }).default
+  const editor = load('components/delivery/DeliveryOrderEdit.vue', { localStorage: { getItem: () => 'fixture-only' }, crypto: require('crypto').webcrypto }).default
+  const page = load('pages/livraison/index.vue').default
   const calls = []
-  const i = instance(page, { canEditDelivery: true, deliveryEditBusy: false,
+  const i = instance(editor, { canEditDelivery: true, deliveryEditBusy: false,
     deliveryEdit: { order: { id: 31, delivery_version: 2 }, content_revision: 'revision', items: [] },
     deliveryEditQuote: { quoteToken: 'accepted-quote', grandTotalCents: 2400, expiresAt: '2099-01-01T00:00:00Z' },
-    deliveryEditResolution: { addressResolutionToken: 'accepted-proof' }, deliveryEditDiscountType: 'none', deliveryEditDiscountValue: 0,
+    deliveryEditResolution: { addressResolutionToken: 'accepted-proof' },
     deliveryEditAttempt: null, $axios: { patch: (url, body) => { calls.push(plain(body)); return calls.length === 1 ? Promise.reject(new Error('Fictional lost response')) : Promise.resolve() } },
-    loadOrderDetail: () => Promise.resolve() })
+    $emit: event => { assert.equal(event, 'saved') } })
   i.deliveryEditConfirmed(true)
   await i.confirmDeliveryEdit()
   assert.equal(calls.length, 1)
   assert.ok(i.deliveryEditAttempt)
   let routeResult
-  page.beforeRouteLeave.call(i, {}, {}, result => { routeResult = result })
+  page.beforeRouteLeave.call({ $refs: { deliveryOrderEdit: i } }, {}, {}, result => { routeResult = result })
   assert.equal(routeResult, false)
-  i.deliveryEditDiscountValue = 99
+  i.deliveryEditQuote = null
   await i.confirmDeliveryEdit()
   assert.deepStrictEqual(calls[1], calls[0])
   assert.equal(i.deliveryEditAttempt, null)
+  page.beforeRouteLeave.call({ $refs: { deliveryOrderEdit: i } }, {}, {}, result => { routeResult = result })
+  assert.equal(routeResult, undefined)
 })
-test('Round1 price editor reports a changed destination without expanding the frozen request body', async () => {
-  const page = load('pages/orders/detail/_id.vue', { localStorage: { getItem: () => 'fixture-only' } }).default
+test('address editor reports a changed order without expanding the frozen request body', async () => {
+  const editor = load('components/delivery/DeliveryOrderEdit.vue', { localStorage: { getItem: () => 'fixture-only' } }).default
   const body = { delivery_idempotency_key: 'existing-frozen-key', address_resolution_token: 'verified-postal-proof' }
-  const i = instance(page, { deliveryEditBusy: false, deliveryEdit: { order: { id: 31 } },
+  const i = instance(editor, { deliveryEditBusy: false, deliveryEdit: { order: { id: 31 } },
     deliveryEditAttempt: body, deliveryEditReady: true, $axios: { patch: (url, submitted) => {
       assert.strictEqual(submitted, body)
       assert.deepStrictEqual(Object.keys(submitted), ['delivery_idempotency_key', 'address_resolution_token'])
       return Promise.reject(Object.assign(new Error('Fictional destination refusal'), {
-        response: { status: 409, data: { data: { code: 'DELIVERY_ADDRESS_CHANGE_NOT_ALLOWED' } } },
+        response: { status: 409, data: { data: { code: 'DELIVERY_EDIT_CONTENT_CHANGED' } } },
       }))
     } } })
   await i.confirmDeliveryEdit()
   assert.equal(i.deliveryEditAttempt, null)
   assert.equal(i.deliveryEditReady, false)
-  assert.match(i.deliveryEditError, /adresse.*conserve|conserve.*adresse/i)
+  assert.match(i.deliveryEditError, /articles se modifient dans Commandes/i)
 })
-test('payout edit link opens the eligible delivery after the actual detail loading state clears', async () => {
+test('order details offer item editing for a delivery and ignore legacy address edit links', async () => {
   const page = load('pages/orders/detail/_id.vue').default
   const route = { params: { id: '31' }, query: { deliveryEdit: '1' } }
-  let opened = 0
+  const opened = []
   const i = instance(page, { ...page.data.call({ $route: route }), $route: route, userAccess: 0,
-    openDeliveryEdit: () => { opened++ },
+    openDeliveryEdit: () => { opened.push('address') }, requestOrderStart: type => { opened.push(type) },
     $store: { dispatch: () => Promise.resolve(true), get: () => [{ ...order, payment_status: 'unpaid', payment_provider: null, delivery_status: 'assigned' }] } })
   await i.loadOrderDetail('31')
   assert.equal(i.loadPage, false)
-  assert.equal(opened, 1)
+  assert.equal(i.canOpenOrderEditModal, true)
+  assert.deepStrictEqual(opened, [])
+  i.requestOrderEdit()
+  assert.deepStrictEqual(opened, ['edit'])
+})
+test('delivery workspace opens the edit link by its delivery id and reloads the list when saved', async () => {
+  const page = load('pages/livraison/index.vue').default
+  const requests = []
+  const i = instance(page, { ...page.data(), actorKey: 'fixture-operator', scopeReady: true,
+    $route: { query: { deliveryEdit: order.delivery_id } }, $router: { replace: () => Promise.resolve() }, $refs: {},
+    $store: { state: { users: { user: deliveryOperator } }, dispatch: (action, input) => {
+      requests.push({ action, ...input })
+      return Promise.resolve(editableDelivery)
+    } },
+  })
+  await i.openLinkedDeliveryEdit()
+  assert.strictEqual(i.deliveryToEdit, editableDelivery)
+  assert.equal(i.startDeliveryEdit({ ...editableDelivery, shopId: 42 }), false)
+  await i.deliveryEditSaved()
+  assert.equal(i.deliveryToEdit, null)
+  assert.deepStrictEqual(requests, [
+    { action: 'delivery/operatorLoad', resource: 'detail', deliveryId: order.delivery_id },
+    { action: 'delivery/operatorLoad', resource: 'missions' },
+  ])
+})
+test('editing delivery articles keeps the accepted fee and retries the same submission', async () => {
+  const store = load('store/orderEdit.js', { localStorage: { getItem: () => 'fixture-only' } })
+  const state = { ...store.state(), orderId: 31, contentRevision: 'revision',
+    delivery: { version: 2, feeCents: 400, discountType: 'percent', discountValue: 10 } }
+  const rootState = { cart: { dataCart: [{ id: 21, qty: 2 }], totalCart: 20 } }
+  const dispatch = (name, value) => { if (name.startsWith('set/')) state[name.slice(4)] = value }
+  const submissions = []
+  const context = { $axios: { patch: (url, body) => {
+    submissions.push(plain(body))
+    return submissions.length === 1 ? Promise.reject(new Error('Fictional lost response')) : Promise.resolve({ data: { data: {} } })
+  } } }
+  assert.equal((await store.actions.save.call(context, { state, rootState, dispatch })).ok, false)
+  assert.equal((await store.actions.save.call(context, { state, rootState, dispatch })).ok, true)
+  assert.equal(submissions[0].delivery_edit_scope, 'items')
+  assert.equal(submissions[0].expected_total, 22)
+  assert.equal(submissions[0].address_resolution_token, undefined)
+  assert.deepStrictEqual(submissions[1], submissions[0])
 })
 
 ;(async () => {

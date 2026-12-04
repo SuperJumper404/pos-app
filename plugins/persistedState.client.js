@@ -4,10 +4,15 @@ const {
   sanitizePersistedState,
   serializePersistedState,
 } = require('../helpers/persistedState')
+const { saveTableCheckoutDraft, restoreTableCheckoutDraft } = require('../helpers/tableCheckoutDraft')
 
 export default ({ store }) => {
   createPersistedState({
     filter: ({ type }) => !/^(customer|loyalty|delivery|courier)\//.test(type),
+    subscriber: store => handler => store.subscribe((mutation, state) => {
+      saveTableCheckoutDraft(window.localStorage, mutation, state)
+      handler(mutation, state)
+    }),
     getState(key, storage) {
       const rawState = storage.getItem(key)
       const state = parsePersistedState(rawState)
@@ -16,7 +21,7 @@ export default ({ store }) => {
         storage.removeItem(key)
       }
 
-      return sanitizePersistedState(state)
+      return restoreTableCheckoutDraft(storage, sanitizePersistedState(state))
     },
     setState(key, state, storage) {
       storage.setItem(key, serializePersistedState(sanitizePersistedState(state)))

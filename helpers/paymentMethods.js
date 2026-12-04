@@ -45,7 +45,7 @@ const findPaymentMethodOption = (method) => {
 }
 
 const getPaymentMethodTone = (method) => {
-  if (method === 'stripe_terminal') return 'terminal'
+  if (['stripe_terminal', 'mollie_terminal'].includes(method)) return 'terminal'
   const option = findPaymentMethodOption(method)
   return option ? option.tone : 'card'
 }
@@ -54,11 +54,16 @@ const normalizePaymentMethod = (method, provider) => {
   const candidate = method && typeof method === 'object'
     ? method.value || method.text || method.name
     : method
+  if (['mollie_terminal', 'mollie terminal'].includes(normalizeText(provider)) ||
+    ['mollie_terminal', 'mollie terminal'].includes(normalizeText(candidate)) ||
+    normalizeText(candidate).includes('tpe mollie')) return 'TPE Mollie'
+  if (normalizeText(provider) === 'mollie' || normalizeText(candidate) === 'mollie') return 'Mollie'
   if (['stripe_terminal', 'stripe terminal'].includes(normalizeText(provider)) ||
     normalizeText(candidate).includes('tpe stripe') || normalizeText(candidate).includes('stripe terminal')) return 'TPE Stripe'
   if (normalizeText(provider).includes('stripe')) return 'Stripe'
   if (normalizeText(candidate).includes('stripe')) return 'Stripe'
   if (normalizeText(candidate) === 'autre') return 'Carte bancaire'
+  if (normalizeText(candidate) === 'mixte') return 'Mixte'
   const option = findPaymentMethodOption(candidate)
   return option ? option.value : (String(candidate || '').trim() ? 'Carte bancaire' : '')
 }
@@ -123,7 +128,7 @@ const getPaymentMethodOptions = (methods, reader = null) => {
     .filter(Boolean)
   if (reader && reader.isActive) options.push({
     text: require('./stripeTerminal').terminalReaderLabel(reader),
-    value: 'stripe_terminal', icon: 'mdi-contactless-payment', tone: 'terminal',
+    value: require('./stripeTerminal').terminalPaymentMethod(reader), icon: 'mdi-contactless-payment', tone: 'terminal',
   })
   return options
 }

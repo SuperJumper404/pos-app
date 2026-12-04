@@ -358,11 +358,10 @@
                 v-model="formShop.shop_printer_ip"
                 class="settings-field"
                 prepend-inner-icon="mdi-ip-network-outline"
-                label="Adresse IP de l'imprimante"
+                label="Adresse IP de SmartPrint principal"
                 type="text"
                 :disabled="!formShop.smart_print_app"
-                :rules="[(v) => !!v || 'Adresse IP requise']"
-                placeholder="Insérez l'adresse IP de l'imprimante"
+                :rules="[(v) => !formShop.smart_print_app || !!v || 'Adresse IP requise']"
                 required
                 dense
                 outlined
@@ -374,9 +373,32 @@
                 color="success"
               ></v-switch>
             </div>
+            <v-select
+              v-model="formShop.kitchen_printer_mode"
+              :items="kitchenPrinterModes"
+              label="Destination des tickets cuisine"
+              dense
+              outlined
+            ></v-select>
+            <v-text-field
+              v-if="formShop.kitchen_printer_mode === 'smartprint'"
+              v-model.trim="formShop.kitchen_printer_ip"
+              prepend-inner-icon="mdi-ip-network-outline"
+              label="Adresse IP du PC SmartPrint cuisine"
+              placeholder="192.168.1.20"
+              hint="Un seul PC garde SmartPrint actif. Les caisses du même réseau lui envoient les tickets cuisine."
+              :rules="[(value) => isKitchenPrinterIp(value) || 'Saisissez une adresse IPv4 locale.']"
+              persistent-hint
+              dense
+              outlined
+            ></v-text-field>
+            <div v-if="formShop.kitchen_printer_mode === 'cloud'" class="text-caption mb-3">
+              Dans Server Direct Print sur l’imprimante Epson, activez l’encodage URL et renseignez ces valeurs.
+              <div>URL <code>{{ staticURL }}/baseurl/api/v1/pullprintingjob?mode=epson-kitchen</code></div>
+              <div>ID <code>{{ kitchenPrinterShopId }}</code></div>
+            </div>
             <v-switch
               v-model="formShop.auto_print_order_tickets"
-              :disabled="!formShop.smart_print_app"
               class="mt-0"
               label="Imprimer automatiquement les tickets de commande validés"
               color="success"
@@ -399,7 +421,7 @@
               label="Encaissement obligatoire avant la commande"
             ></v-switch>
             <v-alert
-              v-if="paymentBeforeOrder && !stripeReady"
+              v-if="paymentBeforeOrder && activePaymentProvider === 'stripe' && !stripeReady"
               dense
               text
               type="warning"
@@ -420,7 +442,7 @@
                 </p>
               </div>
               <v-chip :color="stripeReady ? 'success' : 'warning'" dark small>
-                {{ stripeReady ? 'Actif' : 'A configurer' }}
+                {{ stripeReady ? 'Prêt' : 'À configurer' }}
               </v-chip>
             </div>
             <v-btn
@@ -432,8 +454,30 @@
               Connecter Stripe
               <v-icon small right>mdi-credit-card-check</v-icon>
             </v-btn>
-            <StripeTerminalReaders v-if="isAdmin" :stripe-ready="stripeReady" :is-admin="isAdmin" />
-            <MollieConnection v-if="isAdmin" />
+            <MollieConnection v-if="isAdmin" @connection-changed="refreshPaymentProviders" />
+            <PaymentProviderSettings
+              v-if="isAdmin"
+              ref="paymentProviderSettings"
+              @settings="applyPaymentProviderSettings"
+            />
+            <v-select
+              v-if="isAdmin && paymentProviderSettings && paymentProviderSettings.mollie.connected"
+              :value="terminalProvider || activePaymentProvider"
+              :items="[{ text: 'Stripe', value: 'stripe' }, { text: 'Mollie', value: 'mollie' }]"
+              class="mt-5"
+              label="Terminaux à afficher"
+              outlined
+              dense
+              @input="terminalProvider = $event"
+            />
+            <StripeTerminalReaders
+              v-if="isAdmin"
+              :key="terminalProvider || activePaymentProvider"
+              :provider="terminalProvider || activePaymentProvider"
+              :stripe-ready="stripeReady"
+              :mollie-ready="Boolean(paymentProviderSettings && paymentProviderSettings.mollie.profileId)"
+              :is-admin="isAdmin"
+            />
           </v-card>
         </v-col>
         <v-col cols="12" md="6">
@@ -628,7 +672,7 @@
         </div>
         <div class="settings-actionbar__actions">
           <v-btn
-            :disabled="!isValue || !isDirty"
+            :disabled="!isValue || !isDirty || !hasValidKitchenPrinter"
             :loading="loadingBtn"
             class="text-none"
             type="submit"
@@ -657,6 +701,7 @@
 import Loading from '@/components/loading'
 import StripeTerminalReaders from '@/components/settings/StripeTerminalReaders'
 import MollieConnection from '@/components/settings/MollieConnection'
+import PaymentProviderSettings from '@/components/settings/PaymentProviderSettings'
 import formatdate from '@/helpers/formatdate'
 import {
   PAYMENT_METHOD_OPTIONS,
@@ -669,11 +714,13 @@ import {
 } from '@/helpers/discount'
 import { SHOP_THEME_PRESETS, normalizeShopTheme } from '@/helpers/shopThemes'
 const { normalizeShopHours } = require('@/helpers/shopHours')
+const { isKitchenPrinterIp } = require('@/helpers/orderTicket')
 export default {
   components: {
     Loading,
     StripeTerminalReaders,
     MollieConnection,
+    PaymentProviderSettings,
 
     // QrcodeVue,
   },
@@ -707,7 +754,14 @@ export default {
     themeJsonError: '',
     AllPaymentsMethods: ['Chèque', 'Espèces ', 'Tickets Restaurants'],
     shopImg: null,
+    paymentProviderSettings: null,
+    terminalProvider: null,
     imageUrl: null,
+    kitchenPrinterModes: [
+      { text: 'Réglage principal', value: 'default' },
+      { text: 'SmartPrint partagé sur le réseau', value: 'smartprint' },
+      { text: 'Epson Server Direct Print (cloud)', value: 'cloud' },
+    ],
     formShop: {
       shop_name: '',
       shop_description: '',
@@ -731,6 +785,8 @@ export default {
       shop_profile_image: '',
       shop_printer_ip: '',
       smart_print_app: '',
+      kitchen_printer_mode: 'default',
+      kitchen_printer_ip: '',
       auto_print_order_tickets: false,
       activate_tva: false,
       qr_payment_mode: 'stripe_before_order',
@@ -810,6 +866,13 @@ export default {
     smart_print_app() {
       return this.$store.get('shop/smart_print_app')
     },
+    hasValidKitchenPrinter() {
+      return this.formShop.kitchen_printer_mode !== 'smartprint' ||
+        isKitchenPrinterIp(this.formShop.kitchen_printer_ip)
+    },
+    kitchenPrinterShopId() {
+      return this.$store.get('users/user')?.shopid
+    },
     auto_print_order_tickets() {
       return this.$store.get('shop/auto_print_order_tickets')
     },
@@ -841,6 +904,9 @@ export default {
         this.themeJson = this.formatShopThemeJson(this.formShop.shop_theme)
         this.themeJsonError = ''
       },
+    },
+    activePaymentProvider() {
+      return this.$store.get('shop/active_payment_provider') === 'mollie' ? 'mollie' : 'stripe'
     },
     stripeReady() {
       return [true, 1, '1', 'true'].includes(
@@ -986,6 +1052,8 @@ export default {
         this.formShop.receipt_review_qr_label = this.receipt_review_qr_label
         this.formShop.cash_register_number = this.cash_register_number
         this.formShop.smart_print_app = this.smart_print_app
+        this.formShop.kitchen_printer_mode = this.$store.get('shop/kitchen_printer_mode')
+        this.formShop.kitchen_printer_ip = this.$store.get('shop/kitchen_printer_ip')
         this.formShop.auto_print_order_tickets =
           this.auto_print_order_tickets
         this.formShop.activate_tva = this.activate_tva
@@ -1008,6 +1076,7 @@ export default {
       })
   },
   methods: {
+    isKitchenPrinterIp,
     async copyPublicUrl(type) {
       const url =
         type === 'click-and-collect'
@@ -1055,6 +1124,13 @@ export default {
         return false
       }
     },
+    applyPaymentProviderSettings(settings) {
+      if (settings.activeProvider !== this.paymentProviderSettings?.activeProvider) this.terminalProvider = null
+      this.paymentProviderSettings = settings
+    },
+    refreshPaymentProviders() {
+      this.$refs.paymentProviderSettings?.reload()
+    },
     async connectStripe() {
       this.stripeLoading = true
       const link = await this.$store.dispatch('shop/createStripeOnboardingLink')
@@ -1064,7 +1140,7 @@ export default {
       }
     },
     async submitShopEdit() {
-      if (this.isValue) {
+      if (this.isValue && this.hasValidKitchenPrinter) {
         this.loadingBtn = true
         this.formShop.shop_hours = normalizeShopHours(this.formShop.shop_hours)
         this.formShop.shop_payment_methods = normalizePaymentMethods(

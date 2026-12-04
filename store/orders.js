@@ -1,7 +1,9 @@
 import EasyAccess, { defaultMutations } from 'vuex-easy-access'
+const { tableCheckoutIdentity, sameTableCheckout, createQrCheckoutTransport } = require('../helpers/qrCheckoutRecovery')
 export const state = () => ({
   dataOrders: [],
   dataOrdersByUserId: [],
+  tableOrdersScope: null,
   message: '',
   detailOrder: [],
   detailOrderRequestId: 0,
@@ -39,22 +41,27 @@ export const actions = {
         return false
       })
   },
-  getOrdersByUserId({ dispatch }, params) {
-    return this.$axios
-      .get(`/baseurl/api/v1/ordersbyUserId?servicePointId=${params.servicePointId}`, {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
-      })
-      .then((response) => {
-        dispatch('set/dataOrdersByUserId', response.data.data)
-        return true
-      })
-      .catch((error) => {
-        dispatch('set/message', error.response.data.data)
-        dispatch('set/dataOrdersByUserId', [])
-        return false
-      })
+  async getOrdersByUserId({ dispatch, rootState }, params) {
+    const expected = tableCheckoutIdentity(rootState?.users?.user)
+    const current = () => sameTableCheckout(expected, tableCheckoutIdentity(rootState?.users?.user))
+    const readToken = () => localStorage.getItem('token')
+    const path = `/baseurl/api/v1/ordersbyUserId?servicePointId=${encodeURIComponent(expected?.servicePointId || params.servicePointId)}`
+    try {
+      const request = expected ? createQrCheckoutTransport({
+        ensure: options => dispatch('users/ensureTableCheckoutSession', { expected, ...options }, { root: true }),
+        readToken: () => rootState.users?.user?.token,
+        current,
+      }) : send => send({ headers: { Authorization: `Bearer ${readToken()}` } })
+      const response = await request(options => this.$axios.get(path, options))
+      if (expected && !current()) return false
+      const orders = response?.data?.data
+      if (!Array.isArray(orders)) throw new Error('Réponse du suivi indisponible.')
+      dispatch('set/dataOrdersByUserId', orders)
+      dispatch('set/tableOrdersScope', expected)
+      return true
+    } catch (_) {
+      return false
+    }
   },
   getDetailOrder({ dispatch, state }, params) {
     const requestId = Number(state.detailOrderRequestId || 0) + 1
@@ -253,9 +260,13 @@ export const actions = {
       })
   },
   refundStripeOrder({ dispatch }, params) {
+    const refundPath = {
+      mollie: `mollie/payments/qr-table/${params.id}/refund`,
+      mollie_terminal: `mollie/terminal/refunds/orders/${params.id}`,
+    }[params.paymentProvider] || `stripe/refunds/orders/${params.id}`
     return this.$axios
       .post(
-        `/baseurl/api/v1/stripe/refunds/orders/${params.id}`,
+        `/baseurl/api/v1/${refundPath}`,
         {},
         {
           headers: {

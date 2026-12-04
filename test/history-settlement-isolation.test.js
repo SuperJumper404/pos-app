@@ -34,6 +34,7 @@ const code = babel.transformSync(parsed.script.content, { babelrc: false, config
 let printRequest
 const pageModule = { exports: {} }
 vm.compileFunction(code, ['module', 'exports', 'require'])(pageModule, pageModule.exports, name => {
+  if (name === '@/components/receipt/ReceiptSmsDialog.vue' || name === '@/components/design-system/SeStatusChip.vue') return {}
   if (name === '@/helpers/price') return { methods: { formatCurrency: value => String(value) } }
   if (name === '@/helpers/cashierSettlementReceipt') return {
     ...require('../helpers/cashierSettlementReceipt'), sendCashierSettlementReceipt: options => printRequest.promise.then(result => {

@@ -28,11 +28,16 @@ export const state = () => ({
   shop_status: '',
   shop_printer_ip: '',
   smart_print_app: '',
+  kitchen_printer_mode: 'default',
+  kitchen_printer_ip: '',
   auto_print_order_tickets: false,
   activate_tva: false,
   kitchen_closed: false,
   clickAndCollectServicePoint: null,
   qr_payment_mode: 'stripe_before_order',
+  active_payment_provider: 'stripe',
+  qr_payment_provider: null,
+  mollie_qr_bank_methods: [],
   stripe_connected: false,
   stripe_onboarding_complete: false,
   stripe_charges_enabled: false,
@@ -42,7 +47,9 @@ export const state = () => ({
 export const mutations = { ...defaultMutations(state()) }
 export const plugins = [EasyAccess()]
 export const actions = {
-  getCurrentShopInfo({ dispatch }) {
+  getCurrentShopInfo({ dispatch }, options) {
+    if (options?.qrCheckoutRequest) return dispatch('getShopInfoClickAndCollect', options)
+
     const access = parseInt(localStorage.getItem('access'))
     const shopId = localStorage.getItem('shopid')
     const sessionSubject = localStorage.getItem('session_subject')
@@ -51,8 +58,11 @@ export const actions = {
       return dispatch('getShopInfo')
     }
 
-    if (sessionSubject === 'service_point' && shopId) {
-      return dispatch('getShopInfoClickAndCollect', shopId)
+    if (shopId && (sessionSubject === 'service_point' || [1, 4, 5].includes(access))) {
+      return dispatch('getShopInfoClickAndCollect', {
+        shopId,
+        token: localStorage.getItem('token'),
+      })
     }
 
     return dispatch('getShopInfo')
@@ -65,6 +75,12 @@ export const actions = {
         },
       })
       .then((response) => {
+        dispatch(
+          'set/active_payment_provider',
+          response.data.data[0].active_payment_provider === 'mollie' ? 'mollie' : 'stripe'
+        )
+        dispatch('set/qr_payment_provider', response.data.data[0].qr_payment_provider || null)
+        dispatch('set/mollie_qr_bank_methods', [])
         console.log('Shop Info received', response)
         // dispatch('set/insertId', response.data.data.insertId)
         dispatch('set/shop_name', response.data.data[0].shop_name)
@@ -105,6 +121,13 @@ export const actions = {
         )
         dispatch('set/shop_printer_ip', response.data.data[0].shop_printer_ip)
         dispatch('set/smart_print_app', response.data.data[0].smart_print_app)
+        dispatch(
+          'set/kitchen_printer_mode',
+          response.data.data[0].kitchen_printer_mode || 'default'
+        )
+        dispatch(
+          'set/kitchen_printer_ip', response.data.data[0].kitchen_printer_ip || ''
+        )
         dispatch(
           'set/auto_print_order_tickets',
           isEnabled(response.data.data[0].auto_print_order_tickets)
@@ -157,11 +180,29 @@ export const actions = {
         return false
       })
   },
-  getShopInfoClickAndCollect({ dispatch }, params) {
+  getShopInfoClickAndCollect({ dispatch: write }, params) {
+    const { shopId, token, qrCheckoutRequest, timeout, stageInitialData } =
+      typeof params === 'object' ? params : { shopId: params }
+    const dispatch = stageInitialData
+      ? (type, value) => stageInitialData(() => write(type, value))
+      : write
     return this.$axios
-      .get(`/baseurl/api/v1/shopInfo/click-and-collect/${params}`)
+      .get(`/baseurl/api/v1/shopInfo/click-and-collect/${shopId}`, {
+        ...(qrCheckoutRequest && { qrCheckoutRequest: true, timeout }),
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
       .then((response) => {
-        console.log('Shop Info received CLick and Collect', response)
+        if (qrCheckoutRequest && (
+          response?.data?.success !== true ||
+          typeof response.data.data?.shop_name !== 'string'
+        )) return false
+        dispatch(
+          'set/active_payment_provider',
+          response.data.data.active_payment_provider === 'mollie' ? 'mollie' : 'stripe'
+        )
+        dispatch('set/qr_payment_provider', response.data.data.qr_payment_provider || null)
+        dispatch('set/mollie_qr_bank_methods', response.data.data.mollie_qr_bank_methods || [])
+        if (!qrCheckoutRequest) console.log('Shop Info received CLick and Collect', response)
         // dispatch('set/insertId', response.data.data.insertId)
         dispatch('set/shop_name', response.data.data.shop_name)
         dispatch('set/shop_adress', response.data.data.shop_adress)
@@ -190,6 +231,13 @@ export const actions = {
         dispatch('set/shop_description', response.data.data.shop_description)
         dispatch('set/shop_printer_ip', response.data.data.shop_printer_ip)
         dispatch('set/smart_print_app', response.data.data.smart_print_app)
+        dispatch(
+          'set/kitchen_printer_mode',
+          response.data.data.kitchen_printer_mode || 'default'
+        )
+        dispatch(
+          'set/kitchen_printer_ip', response.data.data.kitchen_printer_ip || ''
+        )
         dispatch('set/activate_tva', response.data.data.activate_tva)
         console.log('Open Hours', JSON.parse(response.data.data.hours))
         dispatch('set/shop_hours', JSON.parse(response.data.data.hours))
@@ -236,6 +284,7 @@ export const actions = {
         return true
       })
       .catch((error) => {
+        if (qrCheckoutRequest) return false
         console.log('Error', error)
         dispatch('set/message', error.response)
         return false

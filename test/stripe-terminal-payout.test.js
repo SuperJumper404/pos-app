@@ -48,6 +48,7 @@ const make = (options = {}) => {
     orders: options.orders || [order()], reader: { ...reader }, activePayment: null,
     details: options.details || [],
     error: null, authenticated: true, user: { id: 4, shopid: 2 },
+    provider: 'stripe',
   }
   const responses = {}
   const load = (filename) => {
@@ -104,6 +105,7 @@ const make = (options = {}) => {
         'stripeTerminal/activePayment': state.activePayment,
         'stripeTerminal/error': state.error,
         'shop/shop_payment_methods': ['Espèces', 'Carte bancaire'],
+        'shop/active_payment_provider': state.provider,
       })[key],
       dispatch: async (name, payload) => {
         await Promise.resolve()
@@ -164,6 +166,59 @@ test('manual methods retain receipt choice then archive with their original meth
     await h.instance.confirmReceiptChoice(false)
     assert.strictEqual(h.calls.find(x => x.name === 'orders/archiveOrder').payload.payment_method, method)
   }
+})
+
+test('a cashier resumes and cancels a Mollie payment after another provider becomes active', async () => {
+  const h = make()
+  h.state.provider = 'mollie'
+  h.state.reader = { ...reader, provider: 'mollie' }
+  const current = payment('processing', { provider: 'mollie' })
+  h.responses['stripeTerminal/startPayment'] = current
+  await h.initialize()
+  assert.ok(h.instance.paymentMethods.includes('mollie_terminal'))
+  h.instance.selectedPaymentMethod = 'mollie_terminal'
+  await h.instance.requestReceiptChoice()
+  assert.equal(h.calls.find(call => call.name === 'stripeTerminal/startPayment').payload.provider, 'mollie')
+
+  const reloaded = make({ storage: h.storage })
+  reloaded.responses['stripeTerminal/refreshPayment'] = current
+  reloaded.responses['stripeTerminal/cancelPayment'] = { ...current, status: 'canceled' }
+  await reloaded.initialize()
+  assert.equal(count(reloaded, 'stripeTerminal/startPayment'), 0)
+  assert.equal(reloaded.instance.selectedPaymentMethod, 'mollie_terminal')
+  await reloaded.instance.cancelTerminalPayment()
+  for (const name of ['stripeTerminal/refreshPayment', 'stripeTerminal/cancelPayment']) {
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(reloaded.calls.find(call => call.name === name).payload)), {
+      id: current.id, provider: 'mollie',
+    })
+  }
+})
+
+test('an in-flight order projection restores the Mollie origin without browser storage', async () => {
+  const h = make({ orders: [order(1, { pending_terminal_payment_id: 91, terminal_provider: 'mollie' })] })
+  h.responses['stripeTerminal/refreshPayment'] = payment('processing', { provider: 'mollie' })
+  await h.initialize()
+  assert.equal(count(h, 'stripeTerminal/startPayment'), 0)
+  const request = h.calls.find(call => call.name === 'stripeTerminal/refreshPayment')
+  assert.equal(request.payload.id, 91)
+  assert.equal(request.payload.provider, 'mollie')
+  assert.equal(h.instance.terminalState, 'processing')
+})
+
+test('delivery-only TPE payouts keep Stripe even when Mollie is active', async () => {
+  const deliveryOrder = order(1, { fulfillment_type: 'delivery', delivery_id: '71' })
+  const h = make({ orders: [deliveryOrder] })
+  h.state.provider = 'mollie'
+  await h.initialize()
+  assert.equal(h.calls.find(call => call.name === 'stripeTerminal/getCurrentReader').payload, 'stripe')
+  assert.ok(h.instance.paymentMethods.includes('stripe_terminal'))
+  assert.ok(!h.instance.paymentMethods.includes('mollie_terminal'))
+
+  const mixed = make({ orders: [deliveryOrder, order(2)] })
+  mixed.state.provider = 'mollie'
+  mixed.state.reader = { ...reader, provider: 'mollie' }
+  await mixed.initialize()
+  assert.ok(!mixed.instance.paymentMethods.some(method => method.endsWith('_terminal')))
 })
 
 test('table mode settles every order once with the manual method and global discount', async () => {

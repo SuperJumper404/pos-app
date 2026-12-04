@@ -1,33 +1,54 @@
-const { isTerminalMethod } = require('@/helpers/stripeTerminal')
+const { isTerminalMethod, terminalProvider } = require('@/helpers/stripeTerminal')
 
 export default {
-  data: () => ({ checkoutTerminalIdentity: null }),
+  data: () => ({ checkoutTerminalIdentity: null, checkoutDeliveryReader: null }),
   computed: {
+    checkoutActiveTerminalProvider() {
+      return terminalProvider(this.$store.get('shop/active_payment_provider'))
+    },
+    checkoutUsesDeliveryReader() {
+      return Boolean(this.isDeliveryOrder && this.checkoutActiveTerminalProvider === 'mollie')
+    },
+    checkoutTerminalProvider() {
+      return this.checkoutUsesDeliveryReader ? 'stripe' : this.checkoutActiveTerminalProvider
+    },
     checkoutCashierIdentity() {
       const user = this.$store.get('users/user')
       return this.$store.get('authenticated') && user && user.id && user.shopid &&
         [0, 1, 4, 5].includes(Number(user.access)) && user.session_subject !== 'service_point'
         ? `${user.shopid}:${user.id}` : null
     },
+    checkoutReaderScope() {
+      const identity = this.checkoutCashierIdentity
+      return identity ? `${identity}:${this.checkoutTerminalProvider}:${this.checkoutUsesDeliveryReader}` : null
+    },
     checkoutTerminalReader() {
       const user = this.$store.get('users/user')
-      const reader = this.$store.get('stripeTerminal/currentReader')
-      return this.checkoutCashierIdentity && this.checkoutTerminalIdentity === this.checkoutCashierIdentity &&
-        reader && reader.isActive && reader.assignedUserId === Number(user.id) ? reader : null
+      const reader = this.checkoutUsesDeliveryReader
+        ? this.checkoutDeliveryReader
+        : this.$store.get('stripeTerminal/currentReader')
+      return this.checkoutReaderScope && this.checkoutTerminalIdentity === this.checkoutReaderScope &&
+        reader && terminalProvider(reader) === this.checkoutTerminalProvider &&
+        reader.isActive && reader.assignedUserId === Number(user.id) ? reader : null
     },
   },
   watch: {
-    checkoutCashierIdentity() { this.refreshCheckoutTerminal() },
+    checkoutReaderScope() { this.refreshCheckoutTerminal() },
   },
   mounted() { this.refreshCheckoutTerminal() },
   methods: {
     async refreshCheckoutTerminal() {
-      const identity = this.checkoutCashierIdentity
+      const scope = this.checkoutReaderScope
+      const usesDeliveryReader = this.checkoutUsesDeliveryReader
       this.checkoutTerminalIdentity = null
-      if (!identity) return
+      this.checkoutDeliveryReader = null
+      if (!scope) return
       try {
-        const reader = await this.$store.dispatch('stripeTerminal/getCurrentReader')
-        if (identity === this.checkoutCashierIdentity && reader !== false) this.checkoutTerminalIdentity = identity
+        const reader = await this.$store.dispatch('stripeTerminal/getCurrentReader', usesDeliveryReader ? 'stripe' : undefined)
+        if (scope === this.checkoutReaderScope && reader !== false) {
+          this.checkoutDeliveryReader = usesDeliveryReader ? reader : null
+          this.checkoutTerminalIdentity = scope
+        }
       } catch (error) { /* Payment choices remain available when the TPE cannot be loaded. */ }
     },
     isCheckoutTerminalMethod: isTerminalMethod,

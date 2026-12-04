@@ -514,6 +514,12 @@ const serializeProductCustomizationConfig = (config) => {
       position: stepIndex,
       minimum_choices: minimumChoices,
       maximum_choices: maximumChoices,
+      ...(step.initial_choice_limits?.minimum === minimumChoices
+        ? { inherit_minimum_choices: true }
+        : {}),
+      ...(step.initial_choice_limits?.maximum === maximumChoices
+        ? { inherit_maximum_choices: true }
+        : {}),
       active: normalizeActive(step.active),
       choices: step.choices.map((choice, choiceIndex) => {
         const choiceId = positiveInteger(

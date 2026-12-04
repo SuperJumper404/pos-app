@@ -738,7 +738,7 @@
                   prepend-inner-icon="mdi-phone-outline"
                 />
               </div>
-              <p v-if="clientPhonePoints !== null" class="mt-2 mb-2 text-body-2" role="status"><strong>{{ clientPhoneResult.created ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</p>
+              <p v-if="clientPhonePoints !== null" class="mt-2 mb-2 text-body-2" role="status"><strong>{{ clientPhoneResult.created && !clientPhoneResult.knownFromHistory ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</p>
               <p v-else-if="clientPhoneMessage" class="mt-2 mb-2 text-body-2 text--secondary" role="status">{{ clientPhoneMessage }}</p>
               <v-textarea
                 v-model="expressRemark"
@@ -1157,6 +1157,7 @@
     <DeliveryOrderDialog v-if="canUseDeliveryService && expressDeliveryMounted && !isOrderEditActive" :key="expressDeliveryEpoch" ref="expressDelivery"
       v-model="expressDeliveryDialog" :shop-id="expressDeliveryShopId"
       :customer.sync="expressCustomer" :phone.sync="expressPhone" :remark.sync="expressRemark"
+      :phone-profile="clientPhoneResult && clientPhoneResult.customer" :phone-lookup-message="clientPhoneMessage"
       :cart="expressDeliveryDialog || expressIsDelivery ? cartItem : []" :discount="expressDeliveryDiscount" :locked="expressDeliveryLocked"
       @address="expressDeliveryResolution = $event" @quote="expressDeliveryQuote = $event" @ready="expressDeliveryReady = $event" @confirm="confirmExpressDelivery" />
 
@@ -1320,7 +1321,7 @@ export default {
   computed: {
     phoneLookupInput() { return this.expressPhone },
     phoneLookupName() { return this.expressCustomer },
-    phoneLookupEnabled() { return this.isAdminView && !this.expressIsDelivery && !this.isOrderEditActive },
+    phoneLookupEnabled() { return this.isAdminView && !this.isOrderEditActive },
     categories() {
       const items = this.dataProduct
         .map((x) => String(x.category || '').trim())
@@ -1623,8 +1624,12 @@ export default {
 
   methods: {
     onClientPhoneResolved(result) {
-      if (!String(this.expressCustomer || '').trim() && result && result.status === 'resolved' && result.customer && result.customer.name) this.expressCustomer = result.customer.name
+      if ((this.expressIsDelivery && this.expressDeliveryLocked) || String(this.expressCustomer || '').trim()
+        || result?.status !== 'resolved' || !result.customer?.name) return
+      this.expressCustomer = result.customer.name
+      this.clientPhoneSuggestedName = { phone: result.phone, name: result.customer.name, scope: this.phoneLookupScope }
     },
+    clearClientPhoneName() { this.expressCustomer = '' },
     ensureActiveMobileCategory() {
       if (!this.categories.length) {
         this.activeMobileCategory = null

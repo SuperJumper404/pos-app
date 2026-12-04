@@ -101,9 +101,30 @@ function compiledComponent(file) {
   } }
   const options = load(file).default
   const components = Object.fromEntries([...new Set(source.match(/v-[a-z-]+/g))].map(tag => [tag, leaf]))
+  for (const name of ['DeliveryDetailsDialog', 'DeliveryStatus']) {
+    if (source.includes(`<${name}`)) components[name] = compiledComponent(`components/delivery/${name}.vue`)
+  }
+  if (source.includes('<OrderPaymentStatus')) components.OrderPaymentStatus = compiledComponent('components/orders/OrderPaymentStatus.vue')
+  if (source.includes('<OrderPreparationStatus')) components.OrderPreparationStatus = compiledComponent('components/orders/OrderPreparationStatus.vue')
   return { ...options, components: { ...options.components, ...components },
     render: vm.compileFunction(compiled.render, []), staticRenderFns: compiled.staticRenderFns.map(code => vm.compileFunction(code, [])) }
 }
+
+test('delivery badge reads only the current restaurant counter and drops a stale reply', async () => {
+  let complete
+  const pending = new Promise(resolve => { complete = resolve })
+  const f = fixture(admin, call => call.path === '/delivery/active-count' ? pending : null)
+  const request = f.dispatch('readActiveCount')
+  f.store.state.users.user = { ...admin, shopid: 8 }
+  complete({ data: { count: 3 } })
+  assert.equal(await request, null)
+  assert.deepEqual(f.calls.map(call => call.path), ['/delivery/active-count'])
+  const denied = fixture(courier)
+  assert.equal(await denied.dispatch('readActiveCount'), null)
+  assert.equal(denied.calls.length, 0)
+  const empty = fixture(admin, () => ({ data: { count: 0 } }))
+  assert.equal(await empty.dispatch('readActiveCount'), 0)
+})
 function mountedComponent(f, name) {
   return new Vue({ ...compiledComponent(`components/delivery/${name}.vue`), store: f.store }).$mount()
 }
@@ -128,6 +149,93 @@ function deferred() {
   const promise = new Promise(resolve => { complete = resolve })
   return { promise, resolve: complete }
 }
+
+test('delivery list shows the order reference, total, distance and preparation chip from Orders', async () => {
+  const row = { ...mission(), addressSnapshot: { street: '10 rue Test' }, distanceMeters: 2350 }
+  const f = fixture(cashier, call => call.path === '/deliveries' ? { data: [row] } : null)
+  await f.dispatch('operatorLoad', { resource: 'missions' })
+  const component = mountedComponent(f, 'DeliveryDispatch')
+  assert.ok(component.headers.some(header => header.text === 'Total'))
+  assert.match(component.$el.textContent, /#TEST-1/)
+  assert.match(component.$el.textContent, /12,50\s€/)
+  assert.match(component.$el.textContent, /10 rue Test\s+· 2,35\s*km/)
+  assert.match(component.$el.textContent, /Terminée/)
+  component.search = '#TEST-1'
+  assert.equal(component.filteredMissions.length, 1)
+  component.search = 'TEST-1'
+  assert.equal(component.filteredMissions.length, 1)
+  component.$destroy()
+})
+
+test('the delivery overview sits above the tabs and remains independent of table filters', async () => {
+  const statuses = ['unassigned', 'assigned', 'in_transit', 'issue', 'delivered', 'failed', 'canceled']
+  const rows = statuses.map((deliveryStatus, index) => ({ ...mission(), id: String(index + 1), deliveryStatus }))
+  const f = fixture(cashier, call => call.path === '/deliveries' ? { data: rows } : null)
+  const { page, child } = mountedPage(f)
+  try {
+    await drainVue()
+    const component = child('DeliveryDispatch')
+    const classes = className => page.$el.childNodes.findIndex(node => (node.attrs.class || '').split(' ').includes(className))
+    const overviewIndex = classes('delivery-overview')
+    assert.ok(overviewIndex >= 0 && overviewIndex < classes('delivery-tabs'))
+    assert.equal(classes('delivery-heading'), -1)
+    component.filter = 'closed'
+    component.search = 'aucun résultat'
+    await Vue.nextTick()
+    assert.deepEqual(page.overviewStats.map(stat => stat.value), [1, 2, 1, 1])
+    assert.match(page.$el.textContent, /Flux de livraison\s+4 livraisons actives/)
+    assert.doesNotMatch(component.$el.textContent, /Flux de livraison/)
+    assert.equal(component.filteredMissions.length, 0)
+  } finally { page.$destroy() }
+})
+
+test('delivery detail keeps the total in the footer and groups the contact and items in the body', () => {
+  const { store } = fixture()
+  const delivery = { ...mission(), orderReference: '#6881', remainingDueCents: 500,
+    contactSnapshot: { name: 'Client test', phone: '0612345678' },
+    addressSnapshot: { street: '10 rue Test', apartment: '12', instructions: 'Entrée arrière' },
+    items: [{ name: 'Menu test', quantity: 2, customizations: [{ step: 'Option', choice: 'Sans oignon' }] }] }
+  const dialog = new Vue({ ...compiledComponent('components/delivery/DeliveryDetailsDialog.vue'), store,
+    propsData: { value: true, delivery, orderLink: { path: '/orders/detail/42', label: 'Ouvrir en caisse' } } }).$mount()
+  const find = (node, predicate) => predicate(node) ? node : node.childNodes.map(child => find(child, predicate)).find(Boolean)
+  try {
+    const surface = find(dialog.$el, node => node.attrs.role === 'dialog')
+    assert.equal(surface.attrs['aria-labelledby'], 'delivery-details-title')
+    assert.match(surface.textContent, /Commande #6881/)
+    const body = find(surface, node => (node.attrs.class || '').includes('delivery-details__body'))
+    assert.match(body.textContent, /10 rue Test[\s\S]*Client test[\s\S]*Entrée arrière[\s\S]*Menu test[\s\S]*Sans oignon/)
+    assert.equal(find(body, node => node.attrs.href === 'tel:0612345678').attrs.href, 'tel:0612345678')
+    assert.doesNotMatch(body.textContent, /Total de la commande/)
+    const footer = find(surface, node => (node.attrs.class || '').includes('delivery-details__footer'))
+    assert.match(footer.textContent, /Total de la commande[\s\S]*12,50\s*€[\s\S]*5,00\s*€[\s\S]*Ouvrir en caisse/)
+  } finally { dialog.$destroy() }
+})
+
+test('bulk cancellation requires a reason and uses the confirmed versions of eligible rows', async () => {
+  const row = { ...mission(), allowedActions: ['cancel'] }
+  const onRoad = { ...mission(), id: '52', orderReference: 'TEST-2', deliveryStatus: 'in_transit', allowedActions: [] }
+  const canceled = { ...row, deliveryStatus: 'canceled', version: 3, allowedActions: [] }
+  const f = fixture(cashier, call => {
+    if (call.path === '/deliveries') return { data: [row, onRoad] }
+    if (call.path.endsWith('/cancel') || call.path.endsWith(row.id)) return { data: canceled }
+  })
+  await f.dispatch('operatorLoad', { resource: 'missions' })
+  const component = mountedComponent(f, 'DeliveryDispatch')
+  component.cancelSelection = [row, onRoad]
+  component.openCancellation()
+  assert.deepEqual(component.cancelTargets.map(item => item.id), [row.id])
+  await component.confirmCancellation()
+  assert.equal(f.calls.some(call => call.method === 'post'), false)
+  component.cancelReason = 'Demande du client'
+  await component.confirmCancellation()
+  const requests = f.calls.filter(call => call.method === 'post')
+  assert.deepEqual(requests.map(call => call.path), [`/deliveries/${row.id}/cancel`])
+  assert.equal(requests[0].body.expectedVersion, row.version)
+  assert.equal(requests[0].body.reason, 'Demande du client')
+  assert.equal(component.missionGroups.closed[0].id, row.id)
+  assert.equal(component.cancelFeedback.type, 'success')
+  component.$destroy()
+})
 
 test('final fixes register refund never queries fictitious courier balance and renders origin truthfully', async () => {
   const f = fixture(cashier, call => call.path.endsWith('/refund-eligibility')
@@ -195,7 +303,13 @@ test('operator role gate denies courier and forged primary flags; one Delivery e
   const layout = load('layouts/default.vue').default
   const entries = layout.computed.navigationItems.call({ userAccess: 0, list: [], modulePermissions: null, isPrimaryAdmin: true })
   assert.equal(entries.filter(item => item.to === '/livraison').length, 1)
-  assert.deepEqual(new Vue({ ...page, store: fixture().store }).tabs.map(tab => tab.text), ['Commandes', "Remises d'especes", 'Reglages'])
+  const deliveryEntry = entries.find(item => item.to === '/livraison')
+  for (const path of ['/livraison', '/livraison/']) {
+    const header = layout.computed.currentPage.call({ $route: { name: 'livraison', path }, list: [] })
+    assert.equal(header.icon, deliveryEntry.icon)
+    assert.equal(header.title, deliveryEntry.title)
+  }
+  assert.deepEqual(new Vue({ ...page, store: fixture().store }).tabs.map(tab => tab.text), ['Commandes à livrer', 'Remise d’espèces', 'Réglages de livraison'])
 })
 
 test('delivery no longer mounts courier management and cash/settings keep their correct tabs', async () => {
@@ -299,7 +413,7 @@ test('all operational missions and independently recent 100 closed are retained,
     assert.equal(component.filteredMissions.length, 120)
     component.filter = 'closed'
     assert.equal(component.filteredMissions.length, 100)
-    assert.match(component.historyLabel, /100.*recent|recent.*100/i)
+    assert.match(component.historyLabel, /100.*récentes/i)
     assert.equal(component.actionsFor(rows[219]).includes('correctTerminal'), user.access === 0)
     component.$destroy()
   }
@@ -388,6 +502,116 @@ test('external-card refund explicitly declares independent terminal operation an
   component.$destroy()
 })
 
+test('settings display the saved departure address without resubmitting its display fields', async () => {
+  const origin = { provider: 'google_places', placeId: 'fixture' }
+  const originDisplay = { ...origin, street: '8 rue des Oliviers', postalCode: '06300', city: 'Nice' }
+  const record = { ...settings(), origin, originDisplay }
+  const f = fixture(admin, call => call.path === '/delivery/settings' ? { data: record } : null)
+  await f.dispatch('operatorLoad', { resource: 'settings' })
+  const component = mountedComponent(f, 'DeliverySettings')
+  assert.match(component.$el.textContent, /8 rue des Oliviers/)
+  await component.save()
+  const put = f.calls.find(call => call.method === 'put')
+  assert.deepEqual(put.body.origin, origin)
+  assert.equal(put.body.originDisplay, undefined)
+  component.$destroy()
+})
+
+test('the departure address saves in its own section without applying or discarding the other settings', async () => {
+  const original = settings()
+  const origin = { provider: 'google_places', placeId: 'new-departure' }
+  const originDisplay = { ...origin, street: '8 rue des Oliviers', postalCode: '06300', city: 'Nice' }
+  const updated = { ...original, origin, originDisplay, revision: 4 }
+  const f = fixture(admin, call => call.method === 'put' ? { data: updated } : { data: original })
+  await f.dispatch('operatorLoad', { resource: 'settings' })
+  const component = mountedComponent(f, 'DeliverySettings')
+  component.form.enabled = false
+  component.form.bands[0].feeCents = null
+  component.toggleOrigin()
+  await Vue.nextTick()
+  assert.match(component.$el.textContent, /Enregistrer cette adresse/)
+  await component.saveOrigin()
+  assert.equal(f.calls.filter(call => call.method === 'put').length, 0)
+  component.onResolved({ addressSnapshot: originDisplay, addressResolutionToken: 'verified-origin' })
+  await component.saveOrigin()
+  const put = f.calls.find(call => call.method === 'put')
+  assert.equal(put.body.originResolutionToken, 'verified-origin')
+  assert.equal(put.body.expectedRevision, original.revision)
+  assert.equal(put.body.enabled, true)
+  assert.deepEqual(put.body.bands, original.bands)
+  assert.equal(component.form.enabled, false)
+  assert.equal(component.form.bands[0].feeCents, null)
+  assert.equal(component.form.revision, 4)
+  assert.deepEqual(component.form.origin, origin)
+  assert.equal(component.editingOrigin, false)
+  assert.match(component.$el.textContent, /Adresse de départ enregistrée/)
+  component.$destroy()
+})
+
+test('saving the other delivery settings does not submit a pending address change', async () => {
+  const original = settings()
+  const f = fixture(admin, call => ({ data: call.method === 'put'
+    ? { ...original, enabled: false, revision: 4 } : original }))
+  await f.dispatch('operatorLoad', { resource: 'settings' })
+  const component = f.component('DeliverySettings')
+  component.toggleOrigin()
+  component.onResolved({
+    addressSnapshot: { provider: 'google_places', placeId: 'draft-departure' },
+    addressResolutionToken: 'verified-origin',
+  })
+  component.form.enabled = false
+  await component.save()
+  const put = f.calls.find(call => call.method === 'put')
+  assert.deepEqual(put.body.origin, original.origin)
+  assert.equal(put.body.originResolutionToken, undefined)
+  assert.equal(component.editingOrigin, true)
+  assert.equal(component.originResolution.addressResolutionToken, 'verified-origin')
+  component.$destroy()
+})
+
+test('a conflicting departure save can be retried without making a stale settings draft current', async () => {
+  let record = settings()
+  const origin = { provider: 'google_places', placeId: 'new-departure' }
+  const f = fixture(admin, call => {
+    if (call.method !== 'put') return { data: record }
+    if (call.body.expectedRevision !== record.revision) return { status: 409, code: 'DELIVERY_VERSION_CONFLICT' }
+    record = { ...record, revision: record.revision + 1, origin }
+    return { data: record }
+  })
+  await f.dispatch('operatorLoad', { resource: 'settings' })
+  const component = mountedComponent(f, 'DeliverySettings')
+  component.form.bands[0].feeCents = 500
+  component.toggleOrigin()
+  component.onResolved({ addressSnapshot: origin, addressResolutionToken: 'verified-origin' })
+  record = { ...record, revision: 4, bands: [{ upToMeters: 3000, feeCents: 600 }] }
+  await component.saveOrigin()
+  assert.equal(component.editingOrigin, true)
+  assert.match(component.$el.textContent, /Impossible d’enregistrer l’adresse/)
+  await component.saveOrigin()
+  assert.equal(record.revision, 5)
+  assert.equal(record.bands[0].feeCents, 600)
+  assert.equal(component.form.bands[0].feeCents, 500)
+  assert.equal(component.form.revision, 3)
+  component.$destroy()
+})
+
+test('cash handover shows the expected amount and previews the signed difference before submission', async () => {
+  const f = fixture()
+  const component = mountedComponent(f, 'DeliveryCashRemittances')
+  await component.selectHolder(11)
+  assert.match(component.$el.textContent, /À remettre à la caisse/)
+  component.received = '10,00'
+  await Vue.nextTick()
+  assert.match(component.$el.textContent, /Manque à la remise/)
+  assert.equal(component.remittanceDifference, -250)
+  component.received = '15,00'
+  await Vue.nextTick()
+  assert.match(component.$el.textContent, /Excédent à la remise/)
+  assert.equal(component.remittanceDifference, 250)
+  assert.equal(f.calls.some(call => call.method === 'post'), false)
+  component.$destroy()
+})
+
 test('settings validate actual Task2 shape: explicit fee VAT, valid origin/bands, zero minimum, optional free and UTC503', async () => {
   const f = fixture(admin, call => call.method === 'put' ? { status: 503, code: 'DELIVERY_UTC_SESSION_REQUIRED' } : null)
   await f.dispatch('operatorLoad', { resource: 'settings' })
@@ -455,30 +679,82 @@ test('mounted Vue renders terminal correction and account actions only for admin
     const dispatch = mountedComponent(f, 'DeliveryDispatch')
     dispatch.filter = 'closed'
     await Vue.nextTick()
-    assert.equal(dispatch.$el.textContent.includes('Corriger une erreur terminale'), user.access === 0)
+    assert.equal(dispatch.$el.textContent.includes('Corriger une livraison clôturée'), user.access === 0)
     const couriers = mountedComponent(f, 'DeliveryCouriers')
     assert.equal(couriers.$el.textContent.includes('Ajouter un livreur'), user.access === 0)
     const cash = mountedComponent(f, 'DeliveryCashRemittances')
     await cash.selectHolder(11)
     await Vue.nextTick()
-    assert.equal(cash.$el.textContent.includes('Regularisation administrative'), user.access === 0)
+    assert.equal(cash.$el.textContent.includes('Corriger le solde d’espèces'), user.access === 0)
     dispatch.$destroy(); couriers.$destroy(); cash.$destroy()
   }
 })
 
-test('settings suspension is one settings PUT and no mission cancel; validation blocks malformed bands and missing VAT', async () => {
-  const f = fixture(admin, call => call.method === 'put' ? { data: { ...settings(), enabled: false, revision: 4 } } : null)
+test('one switch in the dispatch toolbar saves delivery availability without submitting draft settings or canceling missions', async () => {
+  let record = settings()
+  let delayedRead
+  const f = fixture(admin, call => {
+    if (call.path !== '/delivery/settings') return null
+    if (call.method === 'put') record = { ...record, enabled: call.body.enabled, revision: record.revision + 1 }
+    else if (delayedRead) return delayedRead.promise
+    return { data: record }
+  })
+  const { page, child } = mountedPage(f)
+  try {
+    await drainVue()
+    const dispatch = child('DeliveryDispatch')
+    const preferences = child('DeliverySettings')
+    assert.equal(page.tab, 0)
+    const source = fs.readFileSync(path.join(root, 'components/delivery/DeliveryDispatch.vue'), 'utf8')
+    assert.match(source, /dispatch-toolbar[\s\S]*?<v-switch/)
+    const compiled = compiler.compile(compiler.parseComponent(source).template.content)
+    const transpile = require('vue-template-es2015-compiler')
+    assert.doesNotThrow(() => transpile(`function render() {${compiled.render}}`))
+    assert.doesNotMatch(fs.readFileSync(path.join(root, 'components/delivery/DeliverySettings.vue'), 'utf8'), /v-model="form.enabled"/)
+    preferences.form.bands[0].feeCents = 600
+    const original = record
+    delayedRead = deferred()
+    const refresh = f.dispatch('operatorLoad', { resource: 'settings' })
+    await drainVue()
+    await dispatch.setDeliveryAvailability(false)
+    delayedRead.resolve({ data: original })
+    await refresh
+    await Vue.nextTick()
+    const writes = f.calls.filter(call => call.method === 'put')
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0].path, '/delivery/settings')
+    assert.equal(writes[0].body.expectedRevision, 3)
+    assert.equal(writes[0].body.enabled, false)
+    assert.deepEqual(writes[0].body.bands, settings().bands)
+    assert.equal(preferences.form.enabled, false)
+    assert.equal(preferences.form.revision, 4)
+    assert.equal(preferences.form.bands[0].feeCents, 600)
+    assert.equal(f.calls.some(call => /cancel|resolve-issue/.test(call.path)), false)
+    await dispatch.setDeliveryAvailability(true)
+    assert.equal(f.store.state.delivery.operator.settings.enabled, true)
+  } finally { page.$destroy() }
+})
+
+test('the delivery switch refuses missing setup and keeps the server state after a rejected write', async () => {
+  let record = { ...settings(), enabled: false, origin: null }
+  const f = fixture(admin, call => call.method === 'put' ? { status: 409, code: 'DELIVERY_VERSION_CONFLICT' } : { data: record })
   await f.dispatch('operatorLoad', { resource: 'settings' })
-  const component = f.component('DeliverySettings')
-  component.form.fiscalPolicy.vatRate = null
-  await component.save()
-  assert.equal(f.calls.filter(call => call.method === 'put').length, 0)
-  component.useSettings(settings())
-  component.form.enabled = false
-  await component.save()
-  assert.equal(f.calls.filter(call => call.method === 'put').length, 1)
-  assert.equal(f.calls.some(call => /cancel|resolve-issue/.test(call.path)), false)
-  component.$destroy()
+  const dispatch = f.component('DeliveryDispatch')
+  const restricted = fixture(cashier)
+  const cashierDispatch = restricted.component('DeliveryDispatch')
+  try {
+    await dispatch.setDeliveryAvailability(true)
+    assert.match(dispatch.availabilityError, /Réglages de livraison/)
+    assert.equal(f.calls.some(call => call.method === 'put'), false)
+    record = { ...settings(), enabled: false }
+    await f.dispatch('operatorLoad', { resource: 'settings' })
+    await dispatch.setDeliveryAvailability(true)
+    assert.equal(dispatch.requestedAvailability, null)
+    assert.equal(f.store.state.delivery.operator.settings.enabled, false)
+    assert.equal(f.calls.filter(call => call.method === 'put').length, 1)
+    await cashierDispatch.setDeliveryAvailability(true)
+    assert.equal(restricted.calls.length, 0)
+  } finally { dispatch.$destroy(); cashierDispatch.$destroy() }
 })
 
 test('resolved source-insufficient refund cannot create success and lost refund always replays same original source', async () => {
@@ -581,6 +857,8 @@ test('round1 I1 retained page replaces private children across shops then clears
   const first = retained.child('DeliveryDispatch')
   const oldCash = retained.child('DeliveryCashRemittances')
   await first.openDetails(f.store.state.delivery.operator.missions[0])
+  assert.equal(first.detailsOpen, true)
+  assert.equal(first.detailsDelivery.orderReference, 'TEST-1')
   first.reason = 'Shop7 internal reason'
   oldCash.reason = 'Shop7 cash reason'; oldCash.result = { remittanceId: 'private-receipt', remainingDueCents: 750 }
   await Vue.nextTick()
@@ -591,6 +869,7 @@ test('round1 I1 retained page replaces private children across shops then clears
   assert.equal(first._isDestroyed, true)
   assert.notEqual(second, first)
   assert.equal(second.detailsOpen, false)
+  assert.equal(second.detailsDelivery, null)
   assert.equal(second.selected, null)
   assert.equal(second.reason, '')
   assert.equal(retained.child('DeliveryCashRemittances').result, null)

@@ -1,3 +1,5 @@
+const { tableSessionIdentity } = require('./qrSessionBootstrap')
+
 // This is a completeness gate only. The API remains authoritative for validity.
 const completePhone = value => {
   const input = String(value || '').trim()
@@ -9,8 +11,12 @@ const completePhone = value => {
   if (phone.startsWith('+44')) return /^\+44[1-9]\d{9}$/.test(phone) ? phone : ''
   return /^\+[1-9]\d{6,14}$/.test(phone) ? phone : ''
 }
-const availablePoints = result => result && result.status === 'resolved' ? Number(result.loyalty && result.loyalty.available || 0) : null
-const phoneOwner = root => JSON.stringify([root.authenticated, root.users && root.users.user])
+const availablePoints = result => result && result.status === 'resolved' && !result.pointsRequireVerification ? Number(result.loyalty && result.loyalty.available || 0) : null
+const tablePhoneOwner = (root) => {
+  const table = tableSessionIdentity(root.users?.user)
+  return table && JSON.stringify(['table_qr', table.shopId, table.servicePointId])
+}
+const phoneOwner = root => tablePhoneOwner(root) || JSON.stringify([root.authenticated, root.users && root.users.user])
 const matchingFrozenPhoneSession = (root, { phone, shopId, session, member } = {}) => {
   const cart = root.cart || {}
   const payload = cart.clientOrderPayload
@@ -28,13 +34,18 @@ const matchingFrozenPhoneSession = (root, { phone, shopId, session, member } = {
 
 // Pages supply phoneLookupInput/Enabled and, optionally, name and invalidation hooks.
 const phoneLookupMixin = {
-  data: () => ({ clientPhoneTimer: null, clientPhoneGeneration: 0 }),
+  data: () => ({ clientPhoneTimer: null, clientPhoneGeneration: 0, clientPhoneSuggestedName: null }),
   computed: {
-    phoneLookupScope() { return JSON.stringify([phoneOwner(this.$store.state), this.phoneLookupEnabled]) },
-    clientPhoneResult() { return this.phoneLookupEnabled && this.$store.state.clientPhone && this.$store.state.clientPhone.result || null },
+    clientLookupEnabled() { return this.phoneLookupEnabled },
+    phoneLookupScope() { return JSON.stringify([phoneOwner(this.$store.state), this.clientLookupEnabled]) },
+    clientPhoneResult() {
+      const state = this.$store.state.clientPhone
+      return this.clientLookupEnabled && state && state.phone === completePhone(this.phoneLookupInput)
+        && state.owner === phoneOwner(this.$store.state) ? state.result : null
+    },
     clientPhonePoints() { return availablePoints(this.clientPhoneResult) },
     clientPhoneMessage() {
-      if (!this.phoneLookupEnabled) return ''
+      if (!this.clientLookupEnabled) return ''
       const state = this.$store.state.clientPhone || {}
       if (state.busy) return 'Recherche du client…'
       if (state.result && state.result.status === 'ambiguous') return 'Plusieurs fiches correspondent à ce téléphone. Le restaurant pourra les rapprocher.'
@@ -59,7 +70,12 @@ const phoneLookupMixin = {
       this.$store.dispatch('clientPhone/reset')
       if (invalidate && this.invalidatePhoneLoyalty) this.invalidatePhoneLoyalty()
       const phone = completePhone(this.phoneLookupInput)
-      if (!this.phoneLookupEnabled || !phone) return
+      const previous = this.clientPhoneSuggestedName
+      if (previous && (previous.phone !== phone || previous.scope !== this.phoneLookupScope)) {
+        if (this.clearClientPhoneName && this.phoneLookupName === previous.name) this.clearClientPhoneName()
+        this.clientPhoneSuggestedName = null
+      }
+      if (!this.clientLookupEnabled || !phone) return
       const scope = this.phoneLookupScope
       this.clientPhoneTimer = setTimeout(async () => {
         if (this._isDestroyed || generation !== this.clientPhoneGeneration || scope !== this.phoneLookupScope) return
@@ -69,4 +85,4 @@ const phoneLookupMixin = {
     },
   },
 }
-module.exports = { completePhone, availablePoints, phoneOwner, matchingFrozenPhoneSession, phoneLookupMixin }
+module.exports = { completePhone, availablePoints, phoneOwner, tablePhoneOwner, matchingFrozenPhoneSession, phoneLookupMixin }

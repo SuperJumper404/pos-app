@@ -18,9 +18,7 @@ Déployer ensemble les changements frontend et backend. L'annuaire reste consult
 
 Pour conserver les rapprochements et importer les fiches de contacts, appliquer avec la procédure habituelle du backend la migration `20261106120000_client_directory.sql`. Elle crée les tables de correspondance et de journal, sans modifier les archives, identités ou points.
 
-L'administrateur peut ensuite utiliser « Rapprocher l’historique » dans la liste. Une simulation affiche les contacts à créer et les correspondances à rattacher avant confirmation. Les contacts sans numéro exploitable restent des contacts historiques ; ils ne deviennent pas des comptes de connexion.
-
-Une opération déjà appliquée est réutilisable sans duplication. Les cas ambigus restent accessibles avec le filtre « À rapprocher » ; depuis la fiche, choisir le compte destinataire et utiliser « Rattacher à la fiche choisie ». Une fiche possédant déjà un compte vérifié, une carte, des adresses ou des commandes explicitement liées ne peut pas être fusionnée par cette action.
+Les cas ambigus restent accessibles avec le filtre « À rapprocher » ; depuis la fiche, choisir le compte destinataire et utiliser « Rattacher à la fiche choisie ». Une fiche possédant déjà un compte vérifié, une carte, des adresses ou des commandes explicitement liées ne peut pas être fusionnée par cette action.
 
 ## Import en ligne de commande
 

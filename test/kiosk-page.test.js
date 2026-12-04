@@ -221,7 +221,7 @@ const submitTerminalPaymentSource = pageSource.slice(
   finishCheckoutStart
 )
 assert.match(submitTerminalPaymentSource, /catch \(error\)[\s\S]*checkoutErrorMessage/)
-assert.match(submitTerminalPaymentSource, /this\.buildPayload\('stripe_terminal', false, true\)/)
+assert.match(submitTerminalPaymentSource, /this\.buildPayload\(terminalPaymentMethod\(provider\), false, true\)/)
 
 const resetKioskStart = pageSource.indexOf('    async resetKiosk() {', finishCheckoutStart)
 const finishCheckoutSource = pageSource.slice(finishCheckoutStart, resetKioskStart)

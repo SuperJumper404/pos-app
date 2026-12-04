@@ -451,10 +451,25 @@ const buildOrderTicketData = (payload = {}) => {
   }
 }
 
+const isKitchenPrinterIp = (value) => {
+  if (typeof value !== 'string') return false
+  const ip = value.trim()
+  const octets = ip.split('.')
+  return (
+    octets.length === 4 &&
+    octets.every((octet) =>
+      /^(0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255
+    ) &&
+    /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(ip)
+  )
+}
+
 const sendOrderTicket = ({
   payload,
   smartPrint,
   printerIp,
+  kitchenPrinterMode,
+  kitchenPrinterIp,
   dispatch,
   fetchImplementation,
 } = {}) => {
@@ -462,24 +477,46 @@ const sendOrderTicket = ({
     throw new TypeError("La commande est introuvable pour l'impression.")
   }
 
-  if (isEnabled(smartPrint)) {
+  const sharedSmartPrint = kitchenPrinterMode === 'smartprint'
+  const kitchenCloud = kitchenPrinterMode === 'cloud'
+  if (sharedSmartPrint || (!kitchenCloud && isEnabled(smartPrint))) {
     const requestFetch =
       fetchImplementation || (typeof fetch === 'function' ? fetch : null)
-    if (!requestFetch || !printerIp) {
+    if (sharedSmartPrint && !isKitchenPrinterIp(kitchenPrinterIp)) {
+      throw new TypeError('Renseignez l’adresse IP du SmartPrint partagé dans les réglages.')
+    }
+    const host = sharedSmartPrint ? kitchenPrinterIp.trim() : printerIp
+    if (!requestFetch || !host) {
       throw new TypeError("SmartPrint n'est pas configuré.")
     }
-    Promise.resolve(
-      requestFetch(`http://${printerIp}:8989/print`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ticketType: 'cuisine',
-          dataFormatESCPOS: buildOrderTicketEscPos(payload).toString('base64'),
-          dataFormatXML: buildOrderTicketCloudXml(payload),
-          ticketData: buildOrderTicketData(payload),
-        }),
-      })
-    ).catch(() => {})
+    const send = () => requestFetch(`http://${host}:8989/print`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      ...(sharedSmartPrint ? { targetAddressSpace: 'local' } : {}),
+      body: JSON.stringify({
+        ticketType: 'cuisine',
+        dataFormatESCPOS: buildOrderTicketEscPos(payload).toString('base64'),
+        dataFormatXML: buildOrderTicketCloudXml(payload),
+        ticketData: buildOrderTicketData(payload),
+      }),
+    })
+    if (sharedSmartPrint) {
+      Promise.resolve().then(send).then(
+        (response) => {
+          const notification = response.ok
+            ? ['notifications/success', 'Ticket transmis par SmartPrint.']
+            : ['notifications/error', 'SmartPrint signale un échec. Vérifiez l’imprimante cuisine et le journal SmartPrint.']
+          dispatch?.(...notification, { root: true })
+        },
+        () => dispatch?.(
+          'notifications/error',
+          `SmartPrint cuisine inaccessible (${host}). Vérifiez le PC hôte et l’accès au réseau local.`,
+          { root: true }
+        )
+      )
+      return true
+    }
+    Promise.resolve(send()).catch(() => {})
     if (typeof dispatch === 'function') {
       dispatch('notifications/success', 'Impression envoyée.', { root: true })
     }
@@ -489,11 +526,23 @@ const sendOrderTicket = ({
   if (typeof dispatch !== 'function') {
     throw new TypeError("Le service d'impression cloud est indisponible.")
   }
-  dispatch('printing/postPrintingJob', {
+  const job = {
     requete: buildOrderTicketCloudXml(payload),
     ticketType: 'commande',
     orderId: payload.orderId,
-  })
+  }
+  if (kitchenCloud) {
+    Promise.resolve(dispatch('printing/postPrintingJobChecked', job)).then(
+      () => dispatch(
+        'notifications/success', 'Ticket cuisine ajouté à la file d’impression.', { root: true }
+      ),
+      () => dispatch(
+        'notifications/error', 'Impossible d’ajouter le ticket cuisine à la file d’impression.', { root: true }
+      )
+    )
+  } else {
+    dispatch('printing/postPrintingJob', job)
+  }
   return true
 }
 
@@ -502,6 +551,7 @@ module.exports = {
   buildOrderTicketEscPos,
   buildOrderTicketCloudXml,
   buildOrderTicketData,
+  isKitchenPrinterIp,
   sendOrderTicket,
   formatAmount,
 }

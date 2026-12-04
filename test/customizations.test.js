@@ -1310,7 +1310,12 @@ const stepConfiguratorContext = {
   attachDialog: true,
   selectedStepIds: [30, '20', 30, 10, 99],
   attachableSteps: [
-    { id: 20, choices: [{ id: 60, default_extra_price: '1.25', active: true }] },
+    {
+      id: 20,
+      default_minimum_choices: 1,
+      default_maximum_choices: 2,
+      choices: [{ id: 60, default_extra_price: '1.25', active: true }],
+    },
     { id: 30, choices: [{ id: 61, default_extra_price: null, active: false }] },
   ],
   $emit(name, value) {
@@ -1329,6 +1334,7 @@ assert.deepStrictEqual(stepEvents, [
         position: 1,
         minimum_choices: 0,
         maximum_choices: 1,
+        initial_choice_limits: { minimum: 0, maximum: 1 },
         active: true,
         choices: [
           { step_choice_id: 61, position: 0, extra_price: '0.00', active: false },
@@ -1337,8 +1343,9 @@ assert.deepStrictEqual(stepEvents, [
       {
         step_id: 20,
         position: 2,
-        minimum_choices: 0,
-        maximum_choices: 1,
+        minimum_choices: 1,
+        maximum_choices: 2,
+        initial_choice_limits: { minimum: 1, maximum: 2 },
         active: true,
         choices: [
           { step_choice_id: 60, position: 0, extra_price: '1.25', active: true },
@@ -1455,6 +1462,8 @@ const stepUpdateContext = {
   },
   stepChoicePrices: { 55: '1.25', 56: '2' },
   stepUpdateChoices: [{ id: 55 }, { id: 56 }],
+  stepChoiceLimits: { minimum: '1', maximum: '2' },
+  stepLimitsEdited: true,
   $store: {
     async dispatch(action, payload) {
       stepUpdateCalls.push([action, payload])
@@ -1475,6 +1484,8 @@ const testStepPriceUpdateForm = async () => {
         name: 'Boissons',
         choice_prices: [{ choice_id: 55, default_extra_price: '1.25' }],
         choice_order: [56, 55],
+        minimum_choices: 1,
+        maximum_choices: 2,
       },
     },
   ])
@@ -1488,6 +1499,26 @@ const testStepPriceUpdateForm = async () => {
   assert.deepStrictEqual(stepUpdateCalls[1], [
     'customizations/updateStep',
     { id: 10, data: { choice_order: [56, 55] }, notify: false },
+  ])
+
+  await customizationAdmin.methods.saveStepUpdate.call(
+    {
+      ...stepUpdateContext,
+      stepToUpdate: {
+        id: 10,
+        default_minimum_choices: 1,
+        default_maximum_choices: 2,
+        choices: [{ id: 55, default_extra_price: '1.25' }],
+      },
+      stepUpdateChoices: [{ id: 55 }],
+      stepChoicePrices: { 55: '1.25' },
+      stepLimitsEdited: false,
+    },
+    { name: 'Boissons fraîches' }
+  )
+  assert.deepStrictEqual(stepUpdateCalls.at(-1), [
+    'customizations/updateStep',
+    { id: 10, data: { name: 'Boissons fraîches', choice_prices: [] } },
   ])
 }
 testStepPriceUpdateForm().catch((error) => {
@@ -1641,7 +1672,7 @@ const loadCartModule = (uuidv4) => {
     .concat('\nreturn { state, mutations, actions }')
 
   // eslint-disable-next-line no-new-func
-  return new Function(
+  const module = new Function(
     'EasyAccess',
     'defaultMutations',
     'uuidv4',
@@ -1653,6 +1684,11 @@ const loadCartModule = (uuidv4) => {
     uuidv4,
     require
   )
+  const checkoutOrder = module.actions.checkoutOrder
+  module.actions.checkoutOrder = function (context, params) {
+    return checkoutOrder.call(this, { rootState: {}, ...context }, params)
+  }
+  return module
 }
 
 const applyCartStateDispatch = (state, type, payload) => {
@@ -1999,6 +2035,7 @@ const cartExecutable = cartPageSource
 
 // eslint-disable-next-line no-new-func
 const cartOptions = new Function(
+  'require',
   'loadStripe',
   'Loading',
   'ProductCustomizationWizard',
@@ -2017,6 +2054,7 @@ const cartOptions = new Function(
   'matchingFrozenPhoneSession',
   cartExecutable
 )(
+  name => require(name.startsWith('@/') ? path.join(__dirname, '..', name.slice(2)) : name),
   () => null,
   {},
   {},
@@ -2396,6 +2434,9 @@ const runReviewRegressionTests = async () => {
     { ...choice, keep_extra_price: true },
   ])
   assert.strictEqual(dispatched[1][1].data[0].keep_choice_order, true)
+  assert.strictEqual(dispatched[1][1].data[0].keep_minimum_choices, true)
+  assert.strictEqual(dispatched[1][1].data[0].keep_maximum_choices, undefined)
+  assert.strictEqual(dispatched[1][1].data[0].expected_maximum_choices, 1)
 
   let uuidCount = 0
   const cartModule = loadCartModule(() => `checkout-token-${++uuidCount}`)

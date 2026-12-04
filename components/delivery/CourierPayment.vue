@@ -1,8 +1,9 @@
 <template>
   <section class="courier-payment" aria-label="Paiement">
-    <p v-if="mission.paymentStatus === 'paid'" role="status">Payée</p>
-    <p v-else-if="mission.paymentStatus === 'refunded'">Remboursée</p>
-    <p v-else>Reste à payer <strong>{{ money(mission.remainingDueCents) }}</strong></p>
+    <div class="courier-payment-summary">
+      <OrderPaymentStatus :delivery="mission" />
+      <span v-if="mission.remainingDueCents > 0">Reste à payer <strong>{{ money(mission.remainingDueCents) }}</strong></span>
+    </div>
     <template v-if="canCheckOnline">
       <v-alert v-if="error" type="error" text dense role="alert">{{ error }}</v-alert>
       <template v-if="activePayment">
@@ -34,8 +35,9 @@
 </template>
 
 <script>
+import OrderPaymentStatus from '@/components/orders/OrderPaymentStatus.vue'
 export default {
-  components: { QrCode: () => import('vue-qrcode-component/src/QRCode.vue') },
+  components: { OrderPaymentStatus, QrCode: () => import('vue-qrcode-component/src/QRCode.vue') },
   props: { mission: { type: Object, required: true }, hasTerminal: Boolean },
   data: () => ({ method: 'cash', online: null, error: '', needsCheck: false, poll: null }),
   computed: {
@@ -104,6 +106,7 @@ export default {
 </script>
 
 <style scoped>
+.courier-payment-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 8px; }
 .courier-payment { margin-top: 16px; font-variant-numeric: tabular-nums; }
 .courier-card-note { margin: 8px 0 0; }
 .courier-payment-actions { display: flex; flex-wrap: wrap; gap: 8px; }

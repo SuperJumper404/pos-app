@@ -1,0 +1,71 @@
+name: Deploy Backend to Production
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy-compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Package source
+        run: git archive --format=tar.gz --output=backend-source.tar.gz HEAD
+
+      - name: Transfer source to Google VM
+        uses: appleboy/scp-action@v1
+        with:
+          host: 34.61.179.207
+          username: ns_ayness
+          password: roottoorroot
+          port: 22
+          source: backend-source.tar.gz
+          target: /home/ns_ayness/smarteat/
+          overwrite: true
+
+      - name: Deploy with Docker Compose
+        uses: appleboy/ssh-action@v1
+        with:
+          host: 34.61.179.207
+          username: ns_ayness
+          password: roottoorroot
+          port: 22
+          command_timeout: 30m
+          script: |
+            set -eu
+            cd /home/ns_ayness/smarteat/backend
+            test -f .env.production
+            if grep -q 'encrypted:' .env.production; then
+              echo 'Decrypt .env.production on the VM before deploying'
+              exit 1
+            fi
+            sudo -n docker info >/dev/null
+            # Preserve the VM environment, Compose override and uploaded images.
+            sudo -n tar -xzf ../backend-source.tar.gz \
+              --exclude='.env*' --exclude='*/.env*' \
+              --exclude='compose.vps.yml' --exclude='public' --exclude='public/*'
+            test -f compose.vps.yml
+            # Keep the existing database and upload volumes; recreate only the API.
+            sudo -n env APP_ENV=production ENV_FILE=.env.production \
+              docker compose -p backend --env-file .env.production \
+              -f compose.yml -f compose.vps.yml \
+              up -d --no-deps --force-recreate app
+            for attempt in $(seq 1 120); do
+              if curl --fail --silent --max-time 5 http://127.0.0.1:5005/baseurl/api/v1/testapi >/dev/null; then
+                echo 'Backend HTTP check passed'
+                exit 0
+              fi
+              sleep 5
+            done
+            sudo -n docker logs --tail 60 express_pos_app_production
+            exit 1

@@ -1,6 +1,7 @@
 import EasyAccess, { defaultMutations } from 'vuex-easy-access'
 import {
   cartToOrderEditPayload,
+  deliveryOrderEditTotal,
   editableOrderToCart,
   isOrderEditDirty,
 } from '@/helpers/orderEdit'
@@ -18,6 +19,8 @@ export const state = () => ({
   paymentStatus: null,
   paymentRefresh: null,
   payment: null,
+  delivery: null,
+  deliveryAttempt: null,
   loading: false,
   beginRequestId: 0,
   message: '',
@@ -59,6 +62,8 @@ const clear = (dispatch) => {
   dispatch('set/paymentStatus', null)
   dispatch('set/paymentRefresh', null)
   dispatch('set/payment', null)
+  dispatch('set/delivery', null)
+  dispatch('set/deliveryAttempt', null)
   dispatch('set/message', '')
 }
 
@@ -78,8 +83,16 @@ const startSession = (dispatch, editable, cart) => {
   dispatch('set/paymentStatus', order.payment_status)
   dispatch('set/paymentRefresh', null)
   dispatch('set/payment', null)
+  const delivery = order.delivery_id == null ? null : {
+    version: order.delivery_version,
+    feeCents: order.delivery_fee_cents,
+    discountType: order.discount_type,
+    discountValue: order.discount_value,
+  }
+  dispatch('set/delivery', delivery)
+  dispatch('set/deliveryAttempt', null)
   dispatch('cart/setTocart', clone(cart), { root: true })
-  dispatch('cart/setTotal', Number(order.subtotal), { root: true })
+  dispatch('cart/setTotal', Number(delivery ? order.subtotal_before_discount : order.subtotal), { root: true })
   dispatch(
     'cart/setIndex',
     cart.reduce((total, line) => total + Number(line.qty || 0), 0),
@@ -150,20 +163,37 @@ export const actions = {
   },
 
   setTakeaway({ dispatch, rootState }, value) {
+    if (rootState.orderEdit?.delivery) return
     dispatch('set/takeaway', value === true)
     return dispatch('updateDirty', rootState.cart.dataCart || [])
   },
 
   async save({ dispatch, state, rootState }) {
+    if (state.loading) return { ok: false }
     const cart = Array.isArray(rootState.cart.dataCart)
       ? rootState.cart.dataCart
       : []
-    const payload = cartToOrderEditPayload({
+    if (state.delivery && !cart.length) {
+      return { ok: false, error: { message: 'La commande en livraison doit contenir au moins un article.' } }
+    }
+    let payload = cartToOrderEditPayload({
       contentRevision: state.contentRevision,
-      expectedTotal: rootState.cart.totalCart,
+      expectedTotal: state.delivery ? deliveryOrderEditTotal(rootState.cart.totalCart, state.delivery) : rootState.cart.totalCart,
       isTakeaway: state.takeaway,
       cart,
     })
+    if (state.delivery) {
+      if (!Number.isSafeInteger(state.delivery.feeCents) || !Number.isInteger(state.delivery.version)) {
+        return { ok: false, error: { message: 'Les frais de livraison sont indisponibles. Rechargez la commande.' } }
+      }
+      payload = state.deliveryAttempt || {
+        ...payload,
+        delivery_edit_scope: 'items',
+        delivery_expected_version: state.delivery.version,
+        delivery_idempotency_key: require('uuid').v4(),
+      }
+      dispatch('set/deliveryAttempt', payload)
+    }
     dispatch('set/loading', true)
     try {
       const response = await this.$axios.patch(
@@ -186,6 +216,7 @@ export const actions = {
       return { ok: true, data, error: null }
     } catch (error) {
       const normalized = apiError(error)
+      if (state.delivery && normalized.status >= 400 && normalized.status < 500) dispatch('set/deliveryAttempt', null)
       dispatch('set/message', normalized.message)
       if (normalized.payment_refresh) {
         dispatch('set/paymentRefresh', normalized.payment_refresh)

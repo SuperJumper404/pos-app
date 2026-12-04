@@ -16,6 +16,7 @@ const sessionAuth =
     ? require('../helpers/sessionAuth')
     : { isQrSession: () => false, isTokenExpired: () => false }
 const { isQrSession, isTokenExpired } = sessionAuth
+const table = typeof require === 'function' ? require('../helpers/qrSessionBootstrap') : null
 const courierAccess = typeof require === 'function' ? require('../helpers/staffRoles') : {
   isCourierUser: () => false, isCourierRoute: () => false, isPublicDeliveryTracking: () => false,
 }
@@ -28,6 +29,22 @@ export default async function ({ store, redirect, route, router }) {
     typeof localStorage !== 'undefined'
       ? localStorage.getItem('table_access_token')
       : null
+  const user = store.state.users.user || {}
+  const tableIdentity = table?.tableSessionIdentity(user) ||
+    ((!store.state.authenticated || !user.token) && storedQrToken && table?.readStoredTable(localStorage))
+  const mayResumeTable = tableIdentity || (!store.state.authenticated && storedQrToken)
+  if (mayResumeTable && table?.isTableCustomerRoute(route.path)) {
+    try {
+      const session = await store.dispatch('users/ensureTableCheckoutSession')
+      if (session?.ready === true) return
+    } catch (_) {
+      // The recovery page preserves the table and the cart destination.
+    }
+    if (typeof localStorage !== 'undefined') {
+      table.rememberTableCheckout(localStorage, tableIdentity || store.state.cart?.tableCheckoutScope, route.path)
+    }
+    return redirect('/session-expired')
+  }
 
   if (!store.state.authenticated) {
     if (typeof store.dispatch === 'function') {
@@ -36,18 +53,6 @@ export default async function ({ store, redirect, route, router }) {
       )
       if (!restoredFromState) {
         store.dispatch('users/restoreAuthenticatedUser')
-      }
-    }
-    const canRestoreQrSession =
-      !store.state.authenticated &&
-      storedQrToken &&
-      typeof window !== 'undefined' &&
-      typeof store.dispatch === 'function'
-    if (canRestoreQrSession) {
-      try {
-        await store.dispatch('users/postTableAccess', storedQrToken)
-      } catch (error) {
-        // The normal redirect below handles invalid or expired QR tokens.
       }
     }
     if (!store.state.authenticated) {

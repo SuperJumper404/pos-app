@@ -121,6 +121,7 @@ const buildCashierSettlementReceiptPayload = (
     orderId: settlementId,
     table: settlement.tableReference || base.table,
     paymentMethod: settlement.paymentMethod || base.paymentMethod,
+    paymentParts: Array.isArray(settlement.paymentParts) ? settlement.paymentParts : [],
     subtotalBeforeDiscount: roundPrice(settlement.subtotalBeforeDiscount),
     discountType: settlement.discountType || 'none',
     discountValue: roundPrice(settlement.discountValue),
@@ -169,7 +170,11 @@ const buildCashierSettlementEscPos = (payload) => {
   }
 
   output += `\x1Ba\x02\x1BE\x01\x1D!\x11TOTAL${payload.isTvaActive ? ' TTC' : '*'} : ${formatPrice(payload.totalAmount)} \x80\n`
-  output += `\x1D!\x00\x1BE\x00\nPaiement : ${payload.paymentMethod}\n${line}\x1Ba\x01`
+  output += `\x1D!\x00\x1BE\x00\nPaiement : ${payload.paymentMethod}\n`
+  for (const part of payload.paymentParts || []) {
+    output += `${part.paymentMethod} : ${formatPrice(part.amountCents / 100)} \x80\n`
+  }
+  output += `${line}\x1Ba\x01`
   const qrUrl = optionalText(shopInfo.receipt_review_qr_url)
   if (qrUrl) {
     output += `${shopInfo.receipt_review_qr_label || 'Votre avis nous intéresse'}\n`
@@ -255,6 +260,8 @@ const buildCashierSettlementCloudXml = (payload) => {
     `<text align="right" width="2" height="2">TOTAL${payload.isTvaActive ? ' TTC' : '*'} : ${xmlEscape(formatPrice(payload.totalAmount))} €</text>` +
     '<feed line="2"/>' +
     `<text>Paiement : ${xmlEscape(payload.paymentMethod)}</text>` +
+    (payload.paymentParts || []).map(part =>
+      `<feed line="1"/><text>${xmlEscape(part.paymentMethod)} : ${xmlEscape(formatPrice(part.amountCents / 100))} €</text>`).join('') +
     '<feed line="1"/><text>--------------------------------</text><feed line="2"/>' +
     qrXml + '<text align="center">À très bientôt !</text><feed line="1"/>' +
     `<text align="center">${xmlEscape(shopInfo.shop_name)}</text>` +

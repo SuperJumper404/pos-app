@@ -46,7 +46,7 @@
             :key="`${group.key}-${item.routeName || item.name || item.title}`"
             :to="item.to ? item.to : ''"
             :title="item.title"
-            :aria-label="item.title"
+            :aria-label="navItemLabel(item)"
             router
             exact
             active-class="side-nav-item--active"
@@ -65,14 +65,10 @@
               <span class="side-nav-item__icon">
                 <v-icon>{{ item.icon }}</v-icon>
                 <span
-                  v-if="
-                    miniVariant &&
-                    item.routeName === 'orders' &&
-                    pendingOrderCount > 0
-                  "
+                  v-if="miniVariant && navigationBadges[item.routeName]"
                   class="side-nav-mini-badge"
                 >
-                  {{ pendingOrderBadge }}
+                  {{ navigationBadges[item.routeName] }}
                 </span>
               </span>
             </v-list-item-action>
@@ -80,17 +76,13 @@
               <v-list-item-title class="side-nav-item__title">
                 <span>{{ item.title }}</span>
                 <v-avatar
-                  v-if="
-                    !miniVariant &&
-                    item.routeName === 'orders' &&
-                    pendingOrderCount > 0
-                  "
+                  v-if="navigationBadges[item.routeName]"
                   color="primary"
                   size="24"
                   class="side-nav-item__badge"
                 >
                   <span class="white--text text-caption font-weight-bold">
-                    {{ pendingOrderBadge }}
+                    {{ navigationBadges[item.routeName] }}
                   </span>
                 </v-avatar>
               </v-list-item-title>
@@ -228,8 +220,10 @@
 <script>
 import listdashboard from '@/helpers/listdashboard'
 import StandaloneTerminalDialog from '@/components/terminal/StandaloneTerminalDialog.vue'
+import { operatorIdentity } from '@/store/delivery'
 const {
   canAccessModule: canUseModule,
+  canOperateDelivery,
   getAccessibleNavigationItems,
   isStaffAccess,
 } = require('@/helpers/staffRoles')
@@ -239,6 +233,7 @@ const {
 } = require('@/helpers/orderNotifications')
 const { isKioskRoute } = require('@/helpers/kioskAccess')
 const { attemptStorageKey, readAttempt, canUseStandaloneTerminal } = require('@/helpers/standaloneTerminal')
+const { terminalProvider } = require('@/helpers/stripeTerminal')
 export default {
   components: { StandaloneTerminalDialog },
   mixins: [listdashboard],
@@ -256,16 +251,23 @@ export default {
       ordersPolling: null,
       ordersPollingInFlight: false,
       ordersPollingReady: false,
+      deliveryPolling: null,
+      deliveryCountRequest: null,
+      pendingDeliveryCount: 0,
       terminalDialog: false,
       terminalRecovery: false,
     }
   },
   computed: {
     terminalIdentity() {
-      return attemptStorageKey(this.idUser)
+      return operatorIdentity(this.$store.state)
+    },
+    currentTerminalProvider() {
+      return terminalProvider(this.$store.get('shop/active_payment_provider'))
     },
     currentTerminalReader() {
-      return this.$store.get('stripeTerminal/currentReader') || null
+      const reader = this.$store.get('stripeTerminal/currentReader')
+      return reader && terminalProvider(reader) === this.currentTerminalProvider ? reader : null
     },
     showTerminalPayment() {
       return canUseStandaloneTerminal({
@@ -368,8 +370,15 @@ export default {
     pendingOrderCount() {
       return countPendingOrders(this.$store.get('orders/dataOrders'))
     },
-    pendingOrderBadge() {
-      return formatPendingOrderBadge(this.pendingOrderCount)
+    deliveryBadgeScope() {
+      if (this.$store.state.authenticated === false || this.isKioskPage || !canOperateDelivery(this.idUser)) return null
+      return attemptStorageKey(this.idUser)
+    },
+    navigationBadges() {
+      return {
+        orders: this.pendingOrderCount > 0 ? formatPendingOrderBadge(this.pendingOrderCount) : '',
+        livraison: this.deliveryBadgeScope && this.pendingDeliveryCount > 0 ? formatPendingOrderBadge(this.pendingDeliveryCount) : '',
+      }
     },
     drawerToggleIcon() {
       if (!this.drawer) return 'mdi-menu'
@@ -407,7 +416,7 @@ export default {
     },
     currentPage() {
       if (this.$route.name === 'history-terminal-ticket-id') return { title: 'Ticket de paiement', icon: 'mdi-receipt-text-check-outline' }
-      if (this.$route.path === '/livraison') return { title: 'Livraison', icon: 'mdi-truck-delivery-outline' }
+      if (this.$route.name === 'livraison') return { title: 'Livraison', icon: 'mdi-truck-delivery-outline' }
       const title = this.list.find(
         (item) => item.routeName === this.$route.name
       ) || {
@@ -423,24 +432,61 @@ export default {
       this.terminalRecovery = false
       if (this.ordersPollingReady) this.syncTerminalAccess()
     },
+    currentTerminalProvider() {
+      if (this.ordersPollingReady) this.syncTerminalAccess()
+    },
     '$route.path'() {
       if (this.ordersPollingReady) this.syncTerminalAccess()
     },
     userAccess() {
       this.syncOrdersPolling()
     },
+    deliveryBadgeScope() {
+      this.stopDeliveryPolling()
+      this.startDeliveryPolling()
+    },
   },
   mounted() {
     this.ordersPollingReady = true
     this.syncOrdersPolling()
+    this.startDeliveryPolling()
     this.syncTerminalAccess()
     if (typeof window !== 'undefined') window.addEventListener('focus', this.syncTerminalAccess)
   },
   beforeDestroy() {
     this.stopOrdersPolling()
+    this.stopDeliveryPolling()
     if (typeof window !== 'undefined') window.removeEventListener('focus', this.syncTerminalAccess)
   },
   methods: {
+    navItemLabel(item) {
+      if (item.routeName !== 'livraison' || !this.navigationBadges.livraison) return item.title
+      const count = this.pendingDeliveryCount
+      return `${item.title}, ${count} livraison${count === 1 ? '' : 's'} à traiter`
+    },
+    async refreshPendingDeliveries() {
+      const scope = this.deliveryBadgeScope
+      if (!scope || this.deliveryCountRequest) return
+      const request = Symbol('delivery count')
+      this.deliveryCountRequest = request
+      try {
+        const count = await this.$store.dispatch('delivery/readActiveCount')
+        if (this.deliveryCountRequest === request && this.deliveryBadgeScope === scope) this.pendingDeliveryCount = count ?? 0
+      } finally {
+        if (this.deliveryCountRequest === request) this.deliveryCountRequest = null
+      }
+    },
+    startDeliveryPolling() {
+      if (!this.ordersPollingReady || !this.deliveryBadgeScope || this.deliveryPolling) return
+      this.refreshPendingDeliveries()
+      this.deliveryPolling = setInterval(this.refreshPendingDeliveries, 15000)
+    },
+    stopDeliveryPolling() {
+      clearInterval(this.deliveryPolling)
+      this.deliveryPolling = null
+      this.deliveryCountRequest = null
+      this.pendingDeliveryCount = 0
+    },
     async syncTerminalAccess() {
       const permitted = canUseStandaloneTerminal({ user: this.idUser, path: this.$route.path, hasRecovery: true })
       if (!permitted) {

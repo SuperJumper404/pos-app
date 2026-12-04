@@ -22,10 +22,6 @@
               <strong>#{{ orderSummary.ordernumber || '—' }}</strong>
             </div>
             <div class="order-detail-header__field">
-              <span class="order-detail-header__label">Client</span>
-              <strong>{{ orderSummary.customer || '—' }}</strong>
-            </div>
-            <div class="order-detail-header__field">
               <span class="order-detail-header__label">Table</span>
               <strong>{{ orderTableLabel }}</strong>
             </div>
@@ -43,6 +39,7 @@
                 </v-icon>
                 {{ detailStatusMeta.label }}
               </v-chip>
+              <DeliveryStatus v-if="orderSummary.delivery_status" :value="orderSummary.delivery_status" />
             </div>
             <div
               v-if="orderPaymentStatus"
@@ -78,23 +75,16 @@
               />
             </div>
           </div>
+          <section aria-label="Client" class="order-detail-customer">
+            <v-icon color="primary" aria-hidden="true">mdi-account-outline</v-icon>
+            <div class="order-detail-customer__content">
+              <span class="order-detail-header__label">Client</span>
+              <div class="order-detail-customer__name">{{ orderCustomerName }}</div>
+              <OrderCustomerContact :order="orderSummary" show-email />
+            </div>
+          </section>
         </v-card-text>
       </v-card>
-
-      <v-card v-if="clientProfile" outlined class="mb-3">
-        <v-card-title class="subtitle-1">Fiche client</v-card-title>
-        <v-card-text>
-          <p class="mb-1 font-weight-medium">{{ clientProfile.customer.name || orderSummary.customer || 'Client sans nom' }}</p>
-          <p class="mb-1">{{ clientProfile.customer.phone || orderSummary.phone }}</p>
-          <p v-if="clientProfile.customer.email" class="mb-1">{{ clientProfile.customer.email }}</p>
-          <template v-if="clientProfile.loyalty">
-            <p class="mb-1">Carte de fidélité {{ clientProfile.loyalty.cardNumber }}</p>
-            <p class="mb-0">{{ clientProfile.loyalty.available }} points disponibles · {{ clientProfile.loyalty.balance }} points au total<span v-if="clientProfile.loyalty.reserved"> · {{ clientProfile.loyalty.reserved }} réservés</span></p>
-          </template>
-          <p v-else class="mb-0">Sans carte de fidélité · 0 point disponible</p>
-        </v-card-text>
-      </v-card>
-      <LoyaltyPos v-if="orderSummary && [0, 1].includes(userAccess) && !['paid', 'refunded', 'canceled'].includes(orderSummary.payment_status)" :order-id="orderSummary.id" />
       <v-card outlined class="order-detail-list-card">
         <div class="order-detail-list">
           <v-card
@@ -161,12 +151,16 @@
       >
         <v-card-text class="order-detail-discount__content">
           <div class="order-detail-discount__row">
-            <span>Sous-total</span>
+            <span>{{ deliveryCharge ? 'Sous-total articles' : 'Sous-total' }}</span>
             <strong>{{ formatCurrency(subtotalBeforeDiscount) }}</strong>
           </div>
           <div v-if="discountAmount > 0" class="order-detail-discount__row order-detail-discount__row--discount">
             <span>{{ discountLabel }}</span>
             <strong>-{{ formatCurrency(discountAmount) }}</strong>
+          </div>
+          <div v-if="deliveryCharge" class="order-detail-discount__row order-detail-discount__row--delivery">
+            <span><v-icon small aria-hidden="true">mdi-truck-delivery-outline</v-icon>Frais de livraison</span>
+            <strong>{{ formatCurrency(deliveryFee) }}</strong>
           </div>
           <div class="order-detail-discount__row order-detail-discount__row--total">
             <span>Total</span>
@@ -181,15 +175,6 @@
         :delivery-charge="deliveryCharge"
         class="mt-3"
       />
-      <div v-if="deliveryCharge" class="text-body-2 my-3">
-        Livraison : {{ formatCurrency(deliveryCharge.feeCents / 100) }}
-      </div>
-      <section v-if="canRenewDeliveryTracking" class="my-4">
-        <v-btn outlined :loading="trackingBusy" @click="renewTracking"><v-icon left>mdi-link-variant</v-icon>Renouveler le lien de suivi</v-btn>
-        <a v-if="trackingUrl" :href="trackingUrl" rel="noreferrer" class="ml-3">Suivre la livraison</a>
-        <v-btn v-if="trackingUrl" icon title="Copier le lien de suivi" aria-label="Copier le lien de suivi" @click="copyTracking"><v-icon>mdi-content-copy</v-icon></v-btn>
-        <v-alert v-if="trackingError" text type="error" role="alert" class="mt-3">{{ trackingError }}</v-alert>
-      </section>
 
       <v-card v-if="orderSummary" outlined class="order-detail-attribution mt-3">
         <v-card-text class="order-detail-attribution__grid">
@@ -410,37 +395,6 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="deliveryEditDialog" :persistent="deliveryEditBusy || Boolean(deliveryEditAttempt)" max-width="640">
-      <v-card class="se-modal">
-        <v-card-title class="se-modal-title">Modifier le prix de la livraison</v-card-title>
-        <v-card-text>
-          <v-alert v-if="deliveryEditError" type="error" text>{{ deliveryEditError }}</v-alert>
-          <template v-if="deliveryEdit">
-            <v-select v-model="deliveryEditDiscountType" :items="[{ text: 'Aucune remise', value: 'none' }, { text: 'Pourcentage', value: 'percent' }, { text: 'Montant', value: 'amount' }]" label="Remise produits" outlined :disabled="deliveryEditBusy || Boolean(deliveryEditAttempt)" />
-            <v-text-field v-if="deliveryEditDiscountType !== 'none'" v-model.number="deliveryEditDiscountValue" label="Valeur" type="number" min="0" step="0.01" outlined :disabled="deliveryEditBusy || Boolean(deliveryEditAttempt)" />
-            <DeliveryCheckout
-              ref="deliveryEditor"
-              value="delivery"
-              :shop-id="Number(orderSummary.shopid)"
-              :cart="deliveryEditCart"
-              :discount="deliveryEditDiscount"
-              :disabled="deliveryEditBusy || Boolean(deliveryEditAttempt)"
-              :locked="Boolean(deliveryEditAttempt)"
-              @address="acceptDeliveryEditAddress"
-              @quote="deliveryEditQuote = $event; deliveryEditReady = false"
-              @ready="deliveryEditConfirmed"
-            />
-          </template>
-        </v-card-text>
-        <v-card-actions class="se-modal-actions">
-          <v-btn text class="se-modal-action se-modal-action--secondary text-none" :disabled="deliveryEditBusy || Boolean(deliveryEditAttempt)" @click="deliveryEditDialog = false">Annuler</v-btn>
-          <v-spacer />
-          <v-btn color="primary" class="se-modal-action se-modal-action--primary text-none" :loading="deliveryEditBusy" :disabled="!deliveryEditAttempt && !deliveryEditReady" @click="confirmDeliveryEdit">
-            <v-icon left>mdi-check</v-icon>{{ deliveryEditAttempt ? 'Reprendre' : 'Enregistrer' }}
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
     <v-dialog v-model="orderDiscountDialog" max-width="520">
       <v-card>
         <v-card-title class="se-modal-title">Remise globale</v-card-title>
@@ -578,17 +532,17 @@
 
 <script>
 import OrderEditModal from '@/components/orders/OrderEditModal'
+import OrderCustomerContact from '@/components/orders/OrderCustomerContact.vue'
+import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import TakeawayChip from '@/components/orders/TakeawayChip'
 import VatBreakdown from '@/components/orders/VatBreakdown'
-import DeliveryCheckout from '@/components/delivery/DeliveryCheckout.vue'
-import LoyaltyPos from '@/components/loyalty/LoyaltyPos.vue'
 import { deliveryChargeFor } from '@/helpers/vat'
-import { buildTrackingApi } from '@/helpers/deliveryTracking.js'
 import CustomizationSummary from '@/components/products/CustomizationSummary'
 import price from '@/helpers/price'
 import { calculateDiscount } from '@/helpers/discount'
 import { groupCustomizationSelections } from '@/helpers/customizations'
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
+import { isProviderRefundable } from '@/helpers/paymentStatus'
 import terminalCheckout from '@/mixins/terminalCheckout'
 import {
   buildCashierReceiptPayload,
@@ -614,19 +568,13 @@ const {
 export default {
   components: {
     OrderEditModal,
+    OrderCustomerContact,
+    DeliveryStatus,
     TakeawayChip,
     VatBreakdown,
-    DeliveryCheckout,
-    LoyaltyPos,
     CustomizationSummary,
   },
   mixins: [price, terminalCheckout],
-  beforeRouteLeave(to, from, next) {
-    next(this.deliveryEditBusy || this.deliveryEditAttempt ? false : undefined)
-  },
-  beforeRouteUpdate(to, from, next) {
-    next(this.deliveryEditBusy || this.deliveryEditAttempt ? false : undefined)
-  },
   layout() {
     return parseInt(localStorage.getItem('access')) === 0
       ? 'default'
@@ -643,21 +591,6 @@ export default {
       actionRequestId: 0,
       startLoading: false,
       orderEditDialog: false,
-      deliveryEditDialog: false,
-      trackingBusy: false,
-      trackingUrl: null,
-      trackingKey: null,
-      trackingError: '',
-      deliveryEditBusy: false,
-      deliveryEdit: null,
-      deliveryEditQuote: null,
-      deliveryEditResolution: null,
-      deliveryEditReady: false,
-      deliveryEditBasis: '',
-      deliveryEditAttempt: null,
-      deliveryEditError: '',
-      deliveryEditDiscountType: 'none',
-      deliveryEditDiscountValue: 0,
       replaceCartDialog: false,
       pendingStart: null,
       paymentDialog: false,
@@ -678,22 +611,15 @@ export default {
   },
 
   computed: {
+    orderCustomerName() {
+      return this.orderSummary?.customer || this.clientProfile?.customer.name || '—'
+    },
     clientProfile() {
       const user = this.$store.state.users && this.$store.state.users.user || {}
       const order = this.orderSummary
       if (this.$store.state.authenticated === false || user.session_subject !== 'staff' || user.access == null || ![0, 1, 4, 5].includes(Number(user.access)) || !order || Number(user.shopid) !== Number(order.shopid)) return null
       const profile = order.clientProfile
       return profile && profile.customer && Number(profile.customer.shopId) === Number(user.shopid) ? profile : null
-    },
-    trackingScope() {
-      const user = this.$store.state.users?.user || {}
-      return JSON.stringify([user.shopid, user.id, user.access, user.session_subject, this.orderSummary?.delivery_id])
-    },
-    canRenewDeliveryTracking() {
-      const { canOperateDelivery } = require('@/helpers/staffRoles')
-      const user = this.$store.state.users?.user
-      return Boolean(this.$store.state.authenticated !== false && this.isDeliveryOrder && canOperateDelivery(user) &&
-        String(user.shopid) === String(this.orderSummary.shopid))
     },
     staticURL() {
       return this.$store.get('staticURL').replace(/\/+$/, '')
@@ -723,7 +649,6 @@ export default {
       return !this.isQrClientOrderDetail
     },
     canOpenOrderEditModal() {
-      if (this.isDeliveryOrder) return this.canEditDelivery
       return canUseOrderEditModal(this.userAccess, this.orderSummary || {})
     },
     isDeliveryOrder() {
@@ -732,17 +657,8 @@ export default {
     deliveryCharge() {
       return deliveryChargeFor(this.orderSummary || {})
     },
-    canEditDelivery() {
-      const order = this.orderSummary || {}
-      return Boolean(this.isDeliveryOrder && [0, 1].includes(this.userAccess) && order.payment_status === 'unpaid' &&
-        !order.payment_provider && [1, 2, 3].includes(Number(order.status)) && ['unassigned', 'assigned'].includes(order.delivery_status))
-    },
-    deliveryEditCart() {
-      return (this.deliveryEdit?.items || []).map(item => ({ product_id: item.product_id, quantity: item.quantity,
-        selected_product_step_choice_ids: item.selections.map(selection => selection.product_customization_step_choice_id) }))
-    },
-    deliveryEditDiscount() {
-      return { type: this.deliveryEditDiscountType, value: this.deliveryEditDiscountType === 'none' ? 0 : Number(this.deliveryEditDiscountValue) }
+    deliveryFee() {
+      return (this.deliveryCharge?.feeCents ?? 0) / 100
     },
     canStartComplementaryOrder() {
       return (
@@ -853,20 +769,16 @@ export default {
           ![3, 4].includes(Number(this.orderSummary.status))
       )
     },
-    isStripeRefund() {
-      return Boolean(
-        this.orderSummary &&
-          this.orderSummary.payment_provider === 'stripe' &&
-          this.orderSummary.payment_status === 'paid'
-      )
+    isProviderRefund() {
+      return isProviderRefundable(this.orderSummary)
     },
     cancelActionLabel() {
-      return this.isQrClientOrderDetail || !this.isStripeRefund
+      return this.isQrClientOrderDetail || !this.isProviderRefund
         ? 'Annuler'
         : 'Rembourser'
     },
     cancelActionMessage() {
-      return !this.isQrClientOrderDetail && this.isStripeRefund
+      return !this.isQrClientOrderDetail && this.isProviderRefund
         ? 'Êtes-vous sûr de vouloir rembourser cette commande ?'
         : 'Êtes-vous sûr de vouloir annuler cette commande ?'
     },
@@ -916,14 +828,14 @@ export default {
     },
     subtotalBeforeDiscount() {
       const subtotal = this.orderSummary && this.orderSummary.subtotal_before_discount
-      return this.roundPrice(subtotal != null ? Number(subtotal) + (this.deliveryCharge ? this.deliveryCharge.feeCents / 100 : 0) : this.orderTotal)
+      return this.roundPrice(subtotal ?? (this.orderTotal - this.deliveryFee))
     },
     discountAmount() {
       const savedAmount = this.orderSummary && this.orderSummary.discount_amount
       if (savedAmount != null) {
         return Math.max(0, this.roundPrice(savedAmount))
       }
-      return Math.max(0, this.roundPrice(this.subtotalBeforeDiscount - this.orderTotal))
+      return Math.max(0, this.roundPrice(this.subtotalBeforeDiscount + this.deliveryFee - this.orderTotal))
     },
     discountLabel() {
       const order = this.orderSummary || {}
@@ -1001,45 +913,21 @@ export default {
     },
   },
   watch: {
-    trackingScope() { this.trackingUrl = null; this.trackingKey = null; this.trackingError = ''; this.trackingBusy = false },
     '$route.params.id'(id) {
       this.loadOrderDetail(id)
     },
   },
-  mounted() {
+  async mounted() {
+    if (this.canUseStaffOrderActions) {
+      await this.$store.dispatch('shop/getCurrentShopInfo')
+    }
     this.loadOrderDetail(this.id)
   },
   methods: {
-    async renewTracking() {
-      if (!this.canRenewDeliveryTracking || this.trackingBusy) return
-      this.trackingBusy = true
-      this.trackingError = ''
-      if (!this.trackingKey) this.trackingKey = require('uuid').v4()
-      const requestId = this.detailRequestId
-      const scope = this.trackingScope
-      try {
-        const result = await buildTrackingApi({ baseURL: process.env.privateURL }).rotate({ deliveryId: String(this.orderSummary.delivery_id),
-          idempotencyKey: this.trackingKey, bearer: localStorage.getItem('token') })
-        if (this._isDestroyed || requestId !== this.detailRequestId || scope !== this.trackingScope || !this.canRenewDeliveryTracking) return
-        this.trackingKey = null
-        this.trackingUrl = result.trackingUrl
-        if (!this.trackingUrl) this.trackingError = 'Ce renouvellement a deja ete traite. Demandez un nouveau lien.'
-      } catch (_) {
-        if (requestId === this.detailRequestId && scope === this.trackingScope) this.trackingError = 'Suivi indisponible. Reprenez le renouvellement pour verifier son resultat.'
-      } finally { if (requestId === this.detailRequestId && scope === this.trackingScope) this.trackingBusy = false }
-    },
-    async copyTracking() {
-      try { await navigator.clipboard.writeText(new URL(this.trackingUrl, window.location.origin).href) }
-      catch (_) { this.trackingError = 'Le lien ne peut pas etre copie. Ouvrez le suivi pour le partager.' }
-    },
     async loadOrderDetail(id) {
       const requestedId = String(id)
       const requestId = this.detailRequestId + 1
       this.detailRequestId = requestId
-      this.trackingUrl = null
-      this.trackingKey = null
-      this.trackingError = ''
-      this.trackingBusy = false
       this.actionRequestId += 1
       this.startLoading = false
       this.$store.dispatch('orderEdit/invalidateBegin')
@@ -1070,91 +958,12 @@ export default {
       } finally {
         if (requestId === this.detailRequestId) {
           this.loadPage = false
-          if (this.$route.query?.deliveryEdit === '1' && this.canEditDelivery) await this.openDeliveryEdit()
         }
       }
     },
     requestOrderEdit() {
-      if (this.isDeliveryOrder) return this.openDeliveryEdit()
       if (!this.canOpenOrderEditModal) return
       this.requestOrderStart('edit')
-    },
-    acceptDeliveryEditAddress(resolution) {
-      this.deliveryEditReady = false
-      if (resolution && (resolution.complement || resolution.instructions)) {
-        this.deliveryEditResolution = null
-        this.deliveryEditError = 'La modification des complements et consignes ne peut pas etre enregistree dans ce parcours.'
-        return
-      }
-      this.deliveryEditResolution = resolution
-      this.deliveryEditError = ''
-    },
-    deliveryEditConfirmed(ready) {
-      this.deliveryEditReady = ready
-      this.deliveryEditBasis = ready ? JSON.stringify({ quote: this.deliveryEditQuote, resolution: this.deliveryEditResolution, discount: this.deliveryEditDiscount }) : ''
-    },
-    async openDeliveryEdit() {
-      if (!this.canEditDelivery || this.deliveryEditBusy) return
-      if (this.deliveryEditAttempt) { this.deliveryEditDialog = true; return }
-      const orderId = this.orderSummary.id
-      this.deliveryEditDialog = true
-      this.deliveryEditBusy = true
-      this.deliveryEditError = ''
-      this.deliveryEdit = null
-      this.deliveryEditReady = false
-      this.deliveryEditQuote = null
-      this.deliveryEditResolution = null
-      try {
-        const response = await this.$axios.get(`/baseurl/api/v1/orders/${orderId}/edit`, {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-        })
-        if (this.orderSummary?.id !== orderId) return
-        this.deliveryEdit = response.data.data
-        this.deliveryEditDiscountType = this.deliveryEdit.order.discount_type || 'none'
-        this.deliveryEditDiscountValue = Number(this.deliveryEdit.order.discount_value || 0)
-      } catch (_) {
-        this.deliveryEditError = 'Cette livraison ne peut plus etre modifiee. Rechargez la commande.'
-      } finally { this.deliveryEditBusy = false }
-    },
-    async confirmDeliveryEdit() {
-      if (this.deliveryEditBusy || !this.deliveryEdit) return
-      if (!this.deliveryEditAttempt) {
-        if (!this.canEditDelivery || !this.deliveryEditReady || !this.deliveryEditQuote || !this.deliveryEditResolution ||
-          Date.parse(this.deliveryEditQuote.expiresAt) <= Date.now() || this.deliveryEditBasis !== JSON.stringify({
-            quote: this.deliveryEditQuote, resolution: this.deliveryEditResolution, discount: this.deliveryEditDiscount,
-          })) return
-        const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('')
-        this.deliveryEditAttempt = {
-          content_revision: this.deliveryEdit.content_revision,
-          expected_total: this.deliveryEditQuote.grandTotalCents / 100,
-          items: this.deliveryEditCart,
-          delivery_quote_token: this.deliveryEditQuote.quoteToken,
-          address_resolution_token: this.deliveryEditResolution.addressResolutionToken,
-          delivery_expected_version: this.deliveryEdit.order.delivery_version,
-          delivery_idempotency_key: key,
-          discount_type: this.deliveryEditDiscount.type,
-          discount_value: this.deliveryEditDiscount.value,
-        }
-      }
-      this.deliveryEditBusy = true
-      try {
-        await this.$axios.patch(`/baseurl/api/v1/orders/${this.deliveryEdit.order.id}/items`, this.deliveryEditAttempt, {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-        })
-        this.deliveryEditAttempt = null
-        this.deliveryEditDialog = false
-        await this.loadOrderDetail(this.id)
-      } catch (error) {
-        if (error.response && error.response.status >= 400 && error.response.status < 500) {
-          this.deliveryEditAttempt = null
-          this.deliveryEditReady = false
-          this.deliveryEditError = error.response.data?.data?.code === 'DELIVERY_ADDRESS_CHANGE_NOT_ALLOWED'
-            ? "Conservez l'adresse deja validee pour garder les complements et consignes enregistres."
-            : 'La commande ou les frais ont change. Rechargez puis confirmez un nouveau devis.'
-        } else {
-          this.deliveryEditError = 'Reponse indisponible. Reprenez pour verifier cette modification.'
-        }
-      } finally { this.deliveryEditBusy = false }
     },
     requestComplementaryOrder() {
       if (!this.canStartComplementaryOrder) return
@@ -1320,9 +1129,10 @@ export default {
       this.statusActionLoading = true
       try {
         let result
-        if (!this.isQrClientOrderDetail && this.isStripeRefund) {
+        if (!this.isQrClientOrderDetail && this.isProviderRefund) {
           result = await this.$store.dispatch('orders/refundStripeOrder', {
-            id: this.orderSummary.id,
+            id: this.orderSummary.payment_order_id || this.orderSummary.id,
+            paymentProvider: this.orderSummary.payment_provider,
           })
         } else {
           result = await this.$store.dispatch('orders/updateOrder', {
@@ -1472,6 +1282,8 @@ export default {
           }),
           smartPrint: this.shopInfo.smart_print_app,
           printerIp: this.shopInfo.shop_printer_ip,
+          kitchenPrinterMode: this.$store.get('shop/kitchen_printer_mode'),
+          kitchenPrinterIp: this.$store.get('shop/kitchen_printer_ip'),
           dispatch: this.$store.dispatch,
         })
       } catch (error) {
@@ -1600,6 +1412,25 @@ export default {
   color: #00e676;
 }
 
+.order-detail-discount__row--delivery {
+  padding: var(--se-space-2) var(--se-space-3);
+  border-radius: var(--se-radius-sm);
+  background: var(--se-color-primary-soft);
+  color: var(--se-color-primary-hover);
+  font-weight: var(--se-weight-semibold);
+}
+
+.order-detail-discount__row--delivery span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--se-space-2);
+}
+
+.order-detail-discount__row--delivery strong,
+.order-detail-discount__row--delivery .v-icon {
+  color: inherit;
+}
+
 .order-detail-discount__row--total {
   border-top: 1px solid rgba(0, 0, 0, 0.12);
   color: rgba(0, 0, 0, 0.87);
@@ -1614,9 +1445,10 @@ export default {
 }
 
 .order-detail-header {
-  align-items: center;
+  align-items: stretch;
   color: rgba(0, 0, 0, 0.87);
   display: flex;
+  flex-direction: column;
   gap: 12px;
   justify-content: space-between;
   padding: 12px 14px 16px;
@@ -1625,10 +1457,21 @@ export default {
 .order-detail-header__identity {
   display: grid;
   gap: 8px 12px;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   min-width: 0;
   width: 100%;
 }
+.order-detail-customer {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--se-color-border-soft);
+  border-radius: 8px;
+  background: var(--se-color-surface-muted);
+}
+.order-detail-customer__content { min-width: 0; }
+.order-detail-customer__name { margin: 2px 0 6px; color: var(--se-color-text); font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
 
 .order-detail-header__field {
   align-items: center;

@@ -4,7 +4,7 @@
     <div class="terminal-readers__heading">
       <div>
         <h4 id="terminal-readers-title">Terminaux de paiement</h4>
-        <p class="mb-0 mt-1">Affectez les TPE à un caissier, un livreur ou une borne.</p>
+        <p class="mb-0 mt-1">{{ isMollie ? 'Affectez les TPE Mollie à un caissier ou une borne.' : 'Affectez les TPE à un caissier, un livreur ou une borne.' }}</p>
       </div>
       <div class="terminal-readers__toolbar">
         <v-tooltip bottom>
@@ -12,7 +12,7 @@
             <v-btn
               icon
               color="primary"
-              :disabled="!stripeReady || busy"
+              :disabled="!providerReady || busy"
               aria-label="Actualiser les TPE"
               v-bind="attrs"
               v-on="on"
@@ -24,6 +24,7 @@
           <span>Actualiser les TPE</span>
         </v-tooltip>
         <v-btn
+          v-if="!isMollie"
           color="primary"
           class="text-none"
           :disabled="!stripeReady || !listLoaded || !staffLoaded || !servicePointsLoaded || !hasAssignableTarget || busy"
@@ -35,19 +36,19 @@
       </div>
     </div>
 
-    <v-alert v-if="!stripeReady" type="info" text dense class="mt-4 mb-0">
-      Terminez la connexion Stripe pour gérer les TPE.
+    <v-alert v-if="!providerReady" type="info" text dense class="mt-4 mb-0">
+      Terminez la connexion {{ isMollie ? 'Mollie' : 'Stripe' }} pour gérer les TPE.
     </v-alert>
     <template v-else>
       <v-alert v-if="listError" type="error" text dense class="mt-4 mb-0" role="alert">
         {{ listError }}
       </v-alert>
       <v-alert v-if="listLoaded && staffLoaded && servicePointsLoaded && !hasAssignableTarget" type="info" text dense class="mt-4 mb-0">
-        Aucun caissier, livreur ou borne disponible pour affecter un TPE.
+        {{ isMollie ? 'Aucun caissier ou borne disponible pour affecter un TPE.' : 'Aucun caissier, livreur ou borne disponible pour affecter un TPE.' }}
       </v-alert>
       <v-skeleton-loader v-if="!listLoaded && busy" type="list-item-two-line" class="mt-4" />
       <p v-else-if="listLoaded && !readers.length" class="terminal-readers__empty mb-0 mt-4">
-        Aucun TPE connecté. Utilisez « Connecter TPE » pour ajouter le premier terminal.
+        {{ isMollie ? 'Aucun TPE connecté. Ajoutez un terminal dans Mollie, puis actualisez la liste.' : 'Aucun TPE connecté. Utilisez « Connecter TPE » pour ajouter le premier terminal.' }}
       </p>
       <div v-else-if="listLoaded" class="terminal-readers__list mt-4">
         <div v-for="reader in readers" :key="reader.id" class="terminal-readers__row">
@@ -172,7 +173,7 @@
       </div>
     </template>
 
-    <v-dialog v-model="dialogOpen" max-width="520" :persistent="busy" aria-labelledby="terminal-register-title">
+    <v-dialog v-if="!isMollie" v-model="dialogOpen" max-width="520" :persistent="busy" aria-labelledby="terminal-register-title">
       <v-card class="se-modal terminal-readers__dialog">
         <v-card-title id="terminal-register-title" class="se-modal-title">Connecter TPE</v-card-title>
         <v-card-text>
@@ -284,6 +285,8 @@
 export default {
   props: {
     stripeReady: { type: Boolean, default: false },
+    mollieReady: { type: Boolean, default: false },
+    provider: { type: String, default: 'stripe' },
     isAdmin: { type: Boolean, default: false },
   },
   data: () => ({
@@ -308,12 +311,22 @@ export default {
     assignmentServicePointId: null,
   }),
   computed: {
+    isMollie() {
+      return this.provider === 'mollie'
+    },
+    providerReady() {
+      return this.isMollie ? this.mollieReady : this.stripeReady
+    },
+    connectionKey() {
+      return this.providerReady ? (this.isMollie ? 'mollie' : 'stripe') : null
+    },
     readers() {
-      return this.$store.get('stripeTerminal/readers') || []
+      return (this.$store.get('stripeTerminal/readers') || [])
+        .filter((reader) => (reader.provider === 'mollie') === this.isMollie)
     },
     cashiers() {
       return (this.$store.get('staff/data') || []).filter(
-        (user) => [0, 1, 6].includes(Number(user.access)) && Number(user.status) === 1
+        (user) => (this.isMollie ? [0, 1] : [0, 1, 6]).includes(Number(user.access)) && Number(user.status) === 1
       )
     },
     servicePoints() {
@@ -329,7 +342,7 @@ export default {
     },
     assignmentTypeItems() {
       return [
-        { text: 'Caissier ou livreur', value: 'cashier' },
+        { text: this.isMollie ? 'Caissier' : 'Caissier ou livreur', value: 'cashier' },
         { text: 'Borne', value: 'kiosk' },
       ]
     },
@@ -343,11 +356,11 @@ export default {
     },
   },
   watch: {
-    stripeReady: {
+    connectionKey: {
       immediate: true,
       handler(ready) {
+        this.resetConnection()
         if (ready) this.loadData()
-        else this.resetConnection()
       },
     },
     dialogOpen(value) {
@@ -389,18 +402,18 @@ export default {
       return /^\d{5}$/.test(String(value || '')) || 'Code postal : 5 chiffres requis.'
     },
     async loadData() {
-      if (!this.isAdmin || !this.stripeReady || this.loadAttempted || this.busy) return
+      if (!this.isAdmin || !this.providerReady || this.loadAttempted || this.busy) return
       const owner = this.acquireBusy()
       const version = this.connectionVersion
       this.loadAttempted = true
       this.listError = ''
       try {
         const [readers, staff, servicePoints] = await Promise.all([
-          this.$store.dispatch('stripeTerminal/getReaders'),
+          this.$store.dispatch('stripeTerminal/getReaders', this.isMollie ? 'mollie' : undefined),
           this.$store.dispatch('staff/getAll', { silent: true }),
           this.$store.dispatch('servicePoints/getAll', { silent: true }),
         ])
-        if (version !== this.connectionVersion || !this.stripeReady) return
+        if (version !== this.connectionVersion || !this.providerReady) return
         this.listLoaded = readers !== false
         this.staffLoaded = staff === true
         this.servicePointsLoaded = servicePoints !== false
@@ -408,7 +421,7 @@ export default {
           this.listError = 'Impossible de charger les TPE ou les caissiers. Actualisez pour réessayer.'
         }
       } catch (error) {
-        if (version === this.connectionVersion && this.stripeReady) {
+        if (version === this.connectionVersion && this.providerReady) {
           this.staffLoaded = false
           this.servicePointsLoaded = false
           this.listError = 'Impossible de charger les TPE ou les caissiers. Actualisez pour réessayer.'
@@ -418,17 +431,17 @@ export default {
       }
     },
     async refreshReaders() {
-      if (!this.isAdmin || !this.stripeReady || this.busy) return
+      if (!this.isAdmin || !this.providerReady || this.busy) return
       const owner = this.acquireBusy()
       const version = this.connectionVersion
       this.listError = ''
       try {
         const [readers, staff, servicePoints] = await Promise.all([
-          this.$store.dispatch('stripeTerminal/refreshReaders'),
+          this.$store.dispatch('stripeTerminal/refreshReaders', this.isMollie ? 'mollie' : undefined),
           this.$store.dispatch('staff/getAll', { silent: true }),
           this.$store.dispatch('servicePoints/getAll', { silent: true }),
         ])
-        if (version !== this.connectionVersion || !this.stripeReady) return
+        if (version !== this.connectionVersion || !this.providerReady) return
         this.listLoaded = readers !== false
         this.staffLoaded = staff === true
         this.servicePointsLoaded = servicePoints !== false
@@ -436,7 +449,7 @@ export default {
           this.listError = 'Actualisation impossible. Réessayez.'
         }
       } catch (error) {
-        if (version === this.connectionVersion && this.stripeReady) {
+        if (version === this.connectionVersion && this.providerReady) {
           this.staffLoaded = false
           this.servicePointsLoaded = false
           this.listError = 'Actualisation impossible. Réessayez.'
@@ -466,7 +479,7 @@ export default {
       return `Caissier : ${this.cashierName(reader.assignedUserId)}`
     },
     openRegistration() {
-      if (!this.isAdmin || !this.stripeReady || !this.listLoaded || !this.staffLoaded || !this.servicePointsLoaded) return
+      if (!this.isAdmin || this.isMollie || !this.stripeReady || !this.listLoaded || !this.staffLoaded || !this.servicePointsLoaded) return
       this.actionError = ''
       this.dialogOpen = true
     },
@@ -477,7 +490,7 @@ export default {
       if (this.$refs.registrationForm) this.$refs.registrationForm.resetValidation()
     },
     async registerReader() {
-      if (!this.isAdmin || !this.stripeReady || this.busy) {
+      if (!this.isAdmin || this.isMollie || !this.stripeReady || this.busy) {
         this.registrationCode = ''
         return
       }
@@ -522,7 +535,7 @@ export default {
       }
     },
     startAssignment(reader) {
-      if (!this.isAdmin || !this.stripeReady || this.busy || !reader.isActive) return
+      if (!this.isAdmin || !this.providerReady || this.busy || !reader.isActive) return
       this.editingReaderId = reader.id
       this.assignmentType = reader.assignedServicePointId ? 'kiosk' : 'cashier'
       this.assignmentUserId = reader.assignedUserId
@@ -530,22 +543,23 @@ export default {
       this.listError = ''
     },
     async assignReader(reader, assignedId) {
-      if (!this.isAdmin || !this.stripeReady || this.busy || !reader.isActive || !assignedId) return
+      if (!this.isAdmin || !this.providerReady || this.busy || !reader.isActive || !assignedId) return
       const owner = this.acquireBusy()
       const version = this.connectionVersion
       this.listError = ''
       try {
         const result = await this.$store.dispatch('stripeTerminal/assignReader', {
           id: reader.id,
+          ...(this.isMollie && { provider: 'mollie' }),
           ...(this.assignmentType === 'kiosk'
             ? { assignedServicePointId: assignedId }
             : { assignedUserId: assignedId }),
         })
-        if (version !== this.connectionVersion || !this.stripeReady) return
+        if (version !== this.connectionVersion || !this.providerReady) return
         if (result === false) this.listError = 'Affectation impossible. Réessayez.'
         else this.editingReaderId = null
       } catch (error) {
-        if (version === this.connectionVersion && this.stripeReady) {
+        if (version === this.connectionVersion && this.providerReady) {
           this.listError = 'Affectation impossible. Réessayez.'
         }
       } finally {
@@ -553,19 +567,20 @@ export default {
       }
     },
     async setReaderActive(reader) {
-      if (!this.isAdmin || !this.stripeReady || this.busy) return
+      if (!this.isAdmin || !this.providerReady || this.busy) return
       const owner = this.acquireBusy()
       const version = this.connectionVersion
       this.listError = ''
       try {
         const result = await this.$store.dispatch('stripeTerminal/setReaderActive', {
           id: reader.id, isActive: !reader.isActive,
+          ...(this.isMollie && { provider: 'mollie' }),
         })
-        if (version !== this.connectionVersion || !this.stripeReady) return
+        if (version !== this.connectionVersion || !this.providerReady) return
         if (result === false) this.listError = 'Modification du TPE impossible. Réessayez.'
         else if (reader.isActive) this.editingReaderId = null
       } catch (error) {
-        if (version === this.connectionVersion && this.stripeReady) {
+        if (version === this.connectionVersion && this.providerReady) {
           this.listError = 'Modification du TPE impossible. Réessayez.'
         }
       } finally {

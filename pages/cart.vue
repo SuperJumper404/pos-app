@@ -77,7 +77,7 @@
                     </div>
                     <v-btn
                       v-if="(itm.customization_steps || []).length > 0"
-                      :disabled="deliveryAttemptLocked"
+                      :disabled="deliveryAttemptLocked || orderEditDeliveryLocked"
                       text
                       x-small
                       color="primary"
@@ -100,7 +100,7 @@
                     small
                     color="warning"
                     aria-label="Retirer une unité"
-                    :disabled="deliveryAttemptLocked"
+                    :disabled="deliveryAttemptLocked || orderEditDeliveryLocked"
                     @click="changeQuantity(itemIndex, -1)"
                   >
                     <v-icon>mdi-minus</v-icon>
@@ -120,7 +120,7 @@
                     small
                     color="success"
                     aria-label="Ajouter une unité"
-                    :disabled="deliveryAttemptLocked"
+                    :disabled="deliveryAttemptLocked || orderEditDeliveryLocked"
                     @click="changeQuantity(itemIndex, 1)"
                   >
                     <v-icon>mdi-plus</v-icon>
@@ -163,7 +163,7 @@
           <Loading />
         </v-card>
         <v-card v-else outlined class="pa-2 overflow-x-hidden overflow-y-auto">
-          <LoyaltyCheckout v-if="[2, 3].includes(access) && !isSiteCheckout && dataCart && !isOrderEditActive" ref="loyaltyCheckout" :shop-id="checkoutShopId" :phone="phoneLookupEnabled ? formuser.phone : null" :hide-points="phoneLookupEnabled" :disabled="loadingBtn || stripePreparing || deliveryAttemptLocked" @reward="loyaltyReward = $event" />
+          <LoyaltyCheckout v-if="[2, 3].includes(access) && !isSiteCheckout && dataCart && !isOrderEditActive" ref="loyaltyCheckout" :shop-id="checkoutShopId" :phone="phoneLookupEnabled ? formuser.phone : null" :disabled="loadingBtn || stripePreparing || deliveryAttemptLocked || qrOrderFormLocked" @reward="loyaltyReward = $event" />
           <DeliveryCheckout
             v-if="deliveryContext && dataCart && !isOrderEditActive"
             ref="deliveryCheckout"
@@ -172,6 +172,10 @@
             :cart="dataCart || []"
             :discount="deliveryDiscount"
             :site="isSiteCheckout"
+            :cashier="!isSiteCheckout"
+            :customer-draft="{ name: formuser.customer, contactPhone: formuser.phone }"
+            :phone-profile="clientPhoneResult && clientPhoneResult.customer"
+            :customer-session="siteCheckoutSession"
             :disabled="loadingBtn || stripePreparing"
             :locked="deliveryAttemptLocked"
             @quote="acceptDeliveryQuote"
@@ -184,6 +188,16 @@
             <p v-if="pendingDeliveryAddress">{{ pendingDeliveryAddress }}</p>
             <v-btn text :disabled="loadingBtn" :loading="loadingBtn" @click="retryDeliveryAttempt"><v-icon left>mdi-refresh</v-icon>Resoudre la tentative</v-btn>
             <v-btn v-if="$store.get('cart/clientOrderPayload').customerContextId" text :to="{ path: '/compte', query: { shopId: checkoutShopId } }"><v-icon left>mdi-account-outline</v-icon>Compte de cette commande</v-btn>
+          </v-alert>
+          <v-alert v-if="qrCheckoutAwaitingReceipt" type="info" text role="status">
+            {{ qrRecoveryOnline
+              ? 'Votre panier est conservé pendant la vérification de la commande.'
+              : 'Connexion interrompue. SmartEat reprendra la vérification dès son retour.' }}
+            <v-btn small text color="primary" class="d-block text-none mt-2"
+              :loading="loadingBtn || stripePreparing" :disabled="loadingBtn || stripePreparing || !qrRecoveryOnline"
+              @click="resumeTableCheckout">
+              Vérifier la commande
+            </v-btn>
           </v-alert>
           <v-card-actions v-if="!dataCart && !isOrderEditActive">
             <v-btn
@@ -216,7 +230,7 @@
             <template v-if="!isOrderEditActive">
               <v-text-field
                 v-model="formuser.customer"
-                :disabled="deliveryAttemptLocked"
+                :disabled="deliveryAttemptLocked || qrOrderFormLocked"
                 type="text"
                 prepend-inner-icon="mdi-account-outline"
                 label="Nom du client"
@@ -226,7 +240,7 @@
               ></v-text-field>
               <v-text-field
                 v-model="formuser.phone"
-                :disabled="deliveryAttemptLocked"
+                :disabled="deliveryAttemptLocked || qrOrderFormLocked"
                 type="tel"
                 inputmode="tel"
                 autocomplete="tel"
@@ -234,13 +248,31 @@
                 label="Numéro de téléphone"
                 :rules="customerPhoneRules"
                 placeholder="06 12 34 56 78"
-                :hint="phoneLookupEnabled ? 'Votre numéro permet de retrouver votre fiche client.' : ''"
-                :persistent-hint="phoneLookupEnabled"
+                :hint="clientLookupEnabled ? 'Le numéro permet de retrouver la fiche client.' : ''"
+                :persistent-hint="clientLookupEnabled"
                 validate-on-blur
                 class="mb-5"
                 :required="customerPhoneRequired"
               ></v-text-field>
-              <p v-if="clientPhonePoints !== null" class="mt-n4 mb-4 text-body-2" role="status"><strong>{{ clientPhoneResult.created ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</p>
+              <template v-if="siteCheckoutPhone && !deliveryAttemptLocked && !qrOrderFormLocked">
+                <div v-if="siteCheckoutSession" class="d-flex flex-wrap align-center mb-3">
+                  <span class="text-body-2" role="status"><v-icon small left color="success">mdi-check-circle-outline</v-icon>{{ siteVerifiedProfile ? 'Profil retrouvé' : 'Numéro vérifié' }}</span>
+                  <v-btn text small class="text-none" :disabled="loadingBtn || stripePreparing" @click="siteGuestPhone = siteCheckoutPhone">Continuer en invité</v-btn>
+                </div>
+                <CustomerCodeLogin
+                  v-else-if="siteCheckoutAccount && siteCheckoutPhone !== siteGuestPhone"
+                  :key="`${checkoutShopId}:${siteCheckoutPhone}`"
+                  :initial-phone="siteCheckoutPhone"
+                  :disabled="loadingBtn || stripePreparing || siteProfileLoading"
+                  class="mb-3"
+                  phone-only
+                  @authenticated="acceptSitePhoneVerification"
+                />
+              </template>
+              <p v-if="clientPhoneResult && clientPhoneResult.status === 'resolved'" class="mt-n4 mb-4 text-body-2" role="status">
+                <strong>{{ clientPhoneResult.created && !clientPhoneResult.knownFromHistory ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong>
+                <template v-if="clientPhonePoints != null && !checkoutLoyaltyCard"> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</template>
+              </p>
               <p v-else-if="clientPhoneMessage" class="mt-n4 mb-4 text-body-2 text--secondary" role="status">{{ clientPhoneMessage }}</p>
               <v-checkbox
                 v-if="!deliveryContext"
@@ -258,7 +290,7 @@
             ></v-select> -->
               <v-textarea
                 v-model="formuser.notes"
-                :disabled="deliveryAttemptLocked"
+                :disabled="deliveryAttemptLocked || qrOrderFormLocked"
                 label="Note à la commande"
                 :rows="2"
                 filled
@@ -272,7 +304,7 @@
               </template>
             </template>
             <v-checkbox
-              v-if="isOrderEditActive"
+              v-if="isOrderEditActive && !orderEditDelivery"
               :input-value="orderEditTakeaway"
               label="À emporter"
               color="primary"
@@ -280,12 +312,61 @@
               hide-details
               @change="setOrderEditTakeaway"
             ></v-checkbox>
+            <div v-if="showQrPaymentClock" class="d-flex align-center mb-3">
+              <v-progress-circular indeterminate :size="18" :width="2" color="primary" class="mr-3" aria-hidden="true" />
+              <span v-if="qrPaymentSeconds > 0" role="timer">Temps restant <strong>{{ qrPaymentTimeLeft }}</strong></span>
+              <span v-else role="status">Vérification du paiement en cours…</span>
+            </div>
+            <div v-if="showMollieBankOptions" class="cart-payment-choices mb-4">
+              <v-btn
+                v-for="option in mollieBankOptions"
+                :key="option.value"
+                type="button"
+                block
+                outlined
+                color="primary"
+                class="cart-checkout-btn mb-2 text-none"
+                :disabled="!isValue || loadingBtn || stripePreparing || hasReconfigurationRequired"
+                @click="startMollieBankPayment(option.value)"
+              >
+                {{ option.text }}
+              </v-btn>
+            </div>
             <div
               v-show="showStripePaymentPanel"
               class="stripe-checkout-panel mb-4"
             >
-              <div ref="stripePaymentElement"></div>
+              <div v-show="isMollieQr && !isMollieBankQr && !mollieWaiting">
+                <div ref="mollieWallets"></div>
+                <div ref="mollieCard"></div>
+              </div>
               <v-btn
+                v-if="isMollieBankQr && mollieBankCheckoutUrl"
+                type="button"
+                block
+                color="primary"
+                class="cart-checkout-btn mb-2 text-none"
+                :disabled="stripeConfirmationDisabled"
+                @click="resumeMollieBankPayment"
+              >
+                Continuer le paiement Mollie
+              </v-btn>
+              <v-alert
+                v-if="showOrderWithoutPaymentButton && counterPaymentBlocked"
+                type="info"
+                text
+                role="status"
+              >
+                <template v-if="isMollieBankQr && !mollieWaiting">
+                  Le paiement est encore ouvert. Vous pouvez le reprendre ou l’annuler sur la page de paiement.
+                </template>
+                <template v-else>
+                  Le paiement est en cours de vérification. Vous pourrez commander au comptoir si le paiement en ligne est annulé ou échoue.
+                </template>
+              </v-alert>
+              <div v-show="!isMollieQr && !stripeCounterPending" ref="stripePaymentElement"></div>
+              <v-btn
+                v-if="!isMollieQr"
                 :disabled="stripeConfirmationDisabled"
                 :loading="loadingBtn && selectedCheckoutFlow !== 'counter'"
                 block
@@ -307,7 +388,7 @@
               <v-btn
                 v-if="showOrderWithoutPaymentButton"
                 :disabled="
-                  !isValue || loadingBtn || stripePreparing || !checkoutPayloadMatchesBoundAttempt
+                  !isValue || loadingBtn || stripePreparing || !checkoutPayloadMatchesBoundAttempt || counterPaymentBlocked
                 "
                 :loading="loadingBtn && selectedCheckoutFlow === 'counter'"
                 block
@@ -315,7 +396,7 @@
                 class="cart-checkout-btn mt-2 text-none font-weight-bold"
                 @click="orderWithoutPayment"
               >
-                Commander
+                {{ phoneLookupEnabled ? 'Commander et payer au comptoir' : 'Commander' }}
                 <v-icon small right>mdi-cash-register</v-icon>
               </v-btn>
             </div>
@@ -335,13 +416,14 @@
             <v-card-title>
               <h5>Total</h5>
               <v-spacer></v-spacer>
-              <h5>{{ formatCurrency(total) }}</h5>
+              <h5>{{ formatCurrency(orderEditDelivery ? orderEditDeliveryTotal : total) }}</h5>
             </v-card-title>
             <v-card-text> </v-card-text>
             <v-card-actions
               class="cart-checkout-actions"
               :class="{
                 'cart-checkout-actions--single': !showFooterCheckoutButton,
+                'cart-checkout-actions--qr': phoneLookupEnabled,
                 'cart-checkout-actions--embedded':
                   embeddedOrderEdit && isOrderEditActive,
               }"
@@ -351,6 +433,7 @@
                 type="button"
                 color="primary"
                 class="cart-checkout-btn cart-checkout-btn--menu text-none"
+                :disabled="orderEditDeliveryLocked"
                 @click="showOrderEditMenu"
               >
                 Retour au menu
@@ -358,30 +441,31 @@
               </v-btn>
 
               <v-btn
-                v-if="showFooterCheckoutButton"
+                v-if="showFooterCheckoutButton && (!phoneLookupEnabled || isStripeCheckout)"
                 :disabled="primaryActionDisabled"
                 :loading="loadingBtn && (selectedCheckoutFlow !== 'counter' || !showOrderWithoutPaymentButton)"
-                type="submit"
+                :type="phoneLookupEnabled ? 'button' : 'submit'"
                 color="success"
                 class="
                   cart-checkout-btn cart-checkout-btn--submit
                   text-none
                   font-weight-bold
                 "
+                @click="phoneLookupEnabled && paymentBtn(true)"
                 >{{ checkoutButtonLabel }}
                 <v-icon small right>{{ checkoutButtonIcon }}</v-icon></v-btn
               >
 
               <v-btn
                 v-if="showOrderWithoutPaymentButton && !showStripePaymentPanel"
-                :disabled="primaryActionDisabled || stripePreparing"
+                :disabled="primaryActionDisabled || stripePreparing || counterPaymentBlocked"
                 :loading="loadingBtn && selectedCheckoutFlow === 'counter'"
                 type="button"
                 color="primary"
                 class="cart-checkout-btn cart-checkout-btn--submit text-none font-weight-bold"
                 @click="orderWithoutPayment"
               >
-                Commander
+                {{ phoneLookupEnabled ? 'Commander et payer au comptoir' : 'Commander' }}
                 <v-icon small right>mdi-silverware-fork-knife</v-icon>
               </v-btn>
 
@@ -427,7 +511,7 @@
         <v-card-title class="se-modal-title">Le prix de la commande a changé</v-card-title>
         <v-card-text>
           Le nouveau total est de
-          <strong>{{ formatCurrency(total) }}</strong
+          <strong>{{ formatCurrency(orderEditDelivery ? orderEditDeliveryTotal : total) }}</strong
           >. Voulez-vous continuer ?
         </v-card-text>
         <v-card-actions>
@@ -480,15 +564,17 @@
 </template>
 <script>
 import { loadStripe } from '@stripe/stripe-js'
+import { qrProvider, qrPaymentEndpoint, loadMollie, mountMollieCheckout } from '@/helpers/mollieQr'
 import Loading from '@/components/loading'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
 import CustomizationSummary from '@/components/products/CustomizationSummary'
 import price from '@/helpers/price'
 import { buildCheckoutIntentSignature as buildCheckoutPayloadSignature, buildCounterPayBeforePayment, getCounterPayBeforeMethod } from '@/helpers/counterCheckout'
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
+import { deliveryOrderEditTotal } from '@/helpers/orderEdit'
 import { validateCustomerPhone } from '@/helpers/customerPhone'
 import terminalCheckout from '@/mixins/terminalCheckout'
-import { phoneLookupMixin, matchingFrozenPhoneSession } from '@/helpers/clientPhone'
+import { completePhone, phoneLookupMixin, matchingFrozenPhoneSession } from '@/helpers/clientPhone'
 import {
   applyServerQuoteToCart,
   findCartTargetForCheckoutError,
@@ -501,12 +587,14 @@ const {
   isStripePaymentRequired,
 } = require('@/helpers/checkoutAccess')
 const { shouldAutoPrepareStripeCheckout } = require('@/helpers/stripeCheckout')
+const { qrPaymentResponse, createQrAutoResume, isQrAutoRetryable } = require('@/helpers/qrCheckoutRecovery')
 export default {
   components: {
     Loading,
     ProductCustomizationWizard,
     CustomizationSummary,
     DeliveryCheckout: () => import('@/components/delivery/DeliveryCheckout.vue'),
+    CustomerCodeLogin: () => import('@/components/customer/CustomerCodeLogin.vue'),
     LoyaltyCheckout: () => import('@/components/loyalty/LoyaltyCheckout.vue'),
   },
   mixins: [price, terminalCheckout, phoneLookupMixin],
@@ -534,6 +622,10 @@ export default {
     }
 
     if (this.checkoutFinalized || this.allowRouteLeave) {
+      next()
+      return
+    }
+    if (this.phoneLookupEnabled && (this.stripeOrderId || this.qrCheckoutAwaitingReceipt)) {
       next()
       return
     }
@@ -573,7 +665,18 @@ export default {
     isValue: false,
     loadingBtn: false,
     loadPage: false,
+    mollieWaiting: false,
+    mollieCanPayAtCounter: false,
+    mollieBankMethod: null,
+    mollieBankCheckoutUrl: '',
+    mollieCleanup: null,
+    mollieRefreshTimer: null,
     stripe: null,
+    stripeCounterPending: false,
+    stripeQrRefreshTimer: null,
+    qrPaymentDeadline: null,
+    qrPaymentClockNow: 0,
+    qrPaymentClock: null,
     stripeElements: null,
     stripePreparing: false,
     stripePaymentReady: false,
@@ -593,6 +696,9 @@ export default {
     recoveryStepId: null,
     customizationRecoveryMessage: '',
     checkoutErrorMessage: '',
+    qrStripeResumeRequired: false,
+    qrRecoveryOnline: true,
+    qrRecoveryError: null,
     repriceDialog: false,
     cancelDialog: false,
     cancelLoading: false,
@@ -613,11 +719,21 @@ export default {
       notes: '',
       isTakeaway: false,
     },
+    verifiedProfileFields: {},
+    siteProfile: null,
+    siteProfileLoading: false,
+    sitePhoneProof: null,
+    siteGuestPhone: '',
     // Pour le moment on a que l'espece
     items: ['Carte Bleu ', 'Espèce', 'Ticket Restaurant'],
   }),
   computed: {
     phoneLookupInput() { return this.formuser.phone },
+    phoneLookupName() { return this.formuser.customer },
+    clientLookupEnabled() {
+      const user = this.$store.state.users?.user || {}
+      return this.phoneLookupEnabled || (user.session_subject === 'staff' && this.deliveryContext && !this.isOrderEditActive)
+    },
     phoneLookupEnabled() {
       const user = this.$store.state.users && this.$store.state.users.user || {}
       return user.session_subject === 'service_point' && (user.source || user.order_source) === 'table_qr' && !this.isSiteCheckout && !this.isDelivery && !this.isOrderEditActive
@@ -626,6 +742,24 @@ export default {
     deliveryTrackingScope() { return [this.$store.state.cart, this.$store.state.cart?.deliveryTrackingGeneration,
       this.checkoutShopId, this.fulfillmentType] },
     isSiteCheckout() { return (this.$store.state.users && this.$store.state.users.user.order_source || localStorage.getItem('order_source')) === 'web' },
+    siteCheckoutShopId() { return this.isSiteCheckout && !this.isOrderEditActive ? this.checkoutShopId : null },
+    siteCheckoutPhone() { return this.siteCheckoutShopId && completePhone(this.formuser.phone) || '' },
+    siteCheckoutAccount() {
+      const account = this.$store.state.customer
+      return this.siteCheckoutShopId && account?.shopId === this.siteCheckoutShopId ? account : null
+    },
+    siteAccountSession() { return this.siteCheckoutAccount?.session || null },
+    siteCheckoutSession() {
+      const session = this.siteAccountSession
+      const phone = this.siteCheckoutPhone
+      if (!session || !phone || phone === this.siteGuestPhone) return null
+      const savedPhone = this.siteProfile?.session === session && completePhone(this.siteProfile.profile.contactPhone)
+      const proof = this.sitePhoneProof
+      return savedPhone === phone || (proof?.session === session && proof.phone === phone) ? session : null
+    },
+    siteVerifiedProfile() {
+      return this.siteCheckoutSession && this.siteProfile?.session === this.siteCheckoutSession ? this.siteProfile.profile : null
+    },
     deliveryContext() { return this.isSiteCheckout || [0, 1, 4, 5].includes(this.access) },
     isDelivery() { return this.fulfillmentType === 'delivery' },
     deliveryDiscount() { return this.$store.state.delivery && this.$store.state.delivery.discount || { type: 'none', value: 0 } },
@@ -637,6 +771,7 @@ export default {
       }
       const customer = this.$store.state.customer
       if (this.deliveryAttemptLocked && !this.$store.get('cart/clientOrderPayload').customerContextId) return null
+      if (this.isSiteCheckout && !this.deliveryAttemptLocked) return this.siteCheckoutSession
       return (this.isSiteCheckout || [2, 3].includes(this.access)) && customer && customer.shopId === this.checkoutShopId ? customer.session : null
     },
     deliveryPaymentOptions() { return [
@@ -647,6 +782,20 @@ export default {
     deliveryAttemptLocked() {
       return this.$store.get('cart/clientOrderPayload')?.fulfillment_type === 'delivery' &&
         ['pending', 'uncertain', 'stripe_prepared'].includes(this.$store.get('cart/clientOrderStatus'))
+    },
+    qrCheckoutAwaitingReceipt() {
+      return this.phoneLookupEnabled && !this.checkoutFinalized &&
+        (this.qrStripeResumeRequired || ['pending', 'uncertain', 'accepted'].includes(this.$store.get('cart/clientOrderStatus')))
+    },
+    qrBoundOnlinePayment() {
+      return this.phoneLookupEnabled && this.$store.get('cart/clientOrderStatus') === 'stripe_prepared' &&
+        this.$store.get('cart/clientOrderPayload')?.stripe === true
+    },
+    qrOrderFormLocked() {
+      return this.qrCheckoutAwaitingReceipt || this.qrBoundOnlinePayment
+    },
+    qrRecoveryBusy() {
+      return this.loadingBtn || this.stripePreparing || this.loadPage
     },
     pendingDeliveryAddress() {
       const address = this.$store.get('cart/clientOrderPayload')?.deliveryAddressSnapshot
@@ -682,6 +831,10 @@ export default {
     isQrClient() {
       return isQrClientAccess(this.access)
     },
+    checkoutLoyaltyCard() {
+      const loyalty = this.$store.state.loyalty
+      return this.isQrClient && loyalty?.phoneSession?.shopId === this.checkoutShopId && loyalty.member
+    },
     customerPhoneRequired() {
       return this.isQrClient || this.isSiteCheckout
     },
@@ -691,7 +844,42 @@ export default {
     isFlexibleQrCheckout() {
       return this.isQrClient && isCounterPaymentAllowed(this.qrPaymentMode)
     },
+    isMollieQr() {
+      const configuredProvider = this.$store.get('shop/qr_payment_provider')
+      return this.phoneLookupEnabled && qrProvider(this.$store.get('cart/clientOrderPayload'),
+        configuredProvider || this.$store.get('shop/active_payment_provider'),
+        configuredProvider ? [] : this.mollieBankMethods) === 'mollie'
+    },
+    mollieBankMethods() {
+      const methods = this.$store.get('shop/mollie_qr_bank_methods')
+      return Array.isArray(methods) ? methods : []
+    },
+    mollieBankOptions() {
+      return [
+        { text: 'Bancontact', value: 'bancontact' },
+        { text: 'Pay by Bank', value: 'paybybank' },
+      ].filter(option => this.mollieBankMethods.includes(option.value))
+    },
+    isMollieBankQr() {
+      if (!this.isMollieQr) return false
+      const attempt = this.$store.get('cart/clientOrderPayload')
+      return attempt?.stripe ? Boolean(attempt.mollie_bank_method) : this.mollieBankOptions.length > 0
+    },
+    showMollieBankOptions() {
+      return this.isMollieBankQr && this.isStripeCheckout && this.selectedCheckoutFlow === 'stripe' && !this.stripeOrderId
+    },
+    showQrPaymentClock() {
+      return this.phoneLookupEnabled && !this.checkoutFinalized &&
+        (this.stripePreparing || (Boolean(this.stripeOrderId) && this.stripePaymentReady))
+    },
+    qrPaymentSeconds() {
+      return this.qrPaymentDeadline == null ? 0 : Math.max(0, Math.ceil((this.qrPaymentDeadline - this.qrPaymentClockNow) / 1000))
+    },
+    qrPaymentTimeLeft() {
+      return `${Math.floor(this.qrPaymentSeconds / 60)}:${String(this.qrPaymentSeconds % 60).padStart(2, '0')}`
+    },
     isQrStripeAvailable() {
+      if (this.isMollieQr || this.qrBoundOnlinePayment) return true
       return [true, 1, '1', 'true'].includes(
         this.$store.get('shop/stripe_charges_enabled')
       )
@@ -719,6 +907,15 @@ export default {
     orderEditTakeaway() {
       return this.$store.get('orderEdit/takeaway') === true
     },
+    orderEditDelivery() {
+      return this.$store.get('orderEdit/delivery')
+    },
+    orderEditDeliveryLocked() {
+      return Boolean(this.$store.get('orderEdit/deliveryAttempt'))
+    },
+    orderEditDeliveryTotal() {
+      return deliveryOrderEditTotal(this.totalCart, this.orderEditDelivery)
+    },
     orderEditPaymentRefresh() {
       return this.$store.get('orderEdit/paymentRefresh')
     },
@@ -742,9 +939,9 @@ export default {
     },
     primaryActionDisabled() {
       if (this.isOrderEditActive) {
-        return this.loadingBtn || this.hasReconfigurationRequired
+        return this.loadingBtn || this.hasReconfigurationRequired || Boolean(this.orderEditDelivery && !this.dataCart?.length)
       }
-      return !this.isValue || this.loadingBtn || !this.checkoutPayloadCanStart || !this.deliveryCanPay
+      return !this.isValue || this.loadingBtn || this.qrCheckoutAwaitingReceipt || !this.checkoutPayloadCanStart || !this.deliveryCanPay
     },
     stripeConfirmationDisabled() {
       if (this.isOrderEditActive) {
@@ -754,6 +951,7 @@ export default {
       }
       return (
         !this.isValue ||
+        this.stripeCounterPending ||
         (!this.deliveryAttemptLocked && !this.deliveryCanPay) ||
         this.loadingBtn ||
         !this.checkoutPayloadMatchesBoundAttempt
@@ -763,17 +961,22 @@ export default {
       return (
         !this.isOrderEditActive &&
         this.isFlexibleQrCheckout &&
-        this.isStripeCheckout
+        (this.isStripeCheckout || (this.phoneLookupEnabled && !this.isQrStripeAvailable))
       )
     },
+    counterPaymentBlocked() {
+      return this.stripeCounterPending ||
+        Boolean(this.isMollieBankQr && this.stripeOrderId && !this.mollieCanPayAtCounter)
+    },
     showFooterCheckoutButton() {
+      if (this.showMollieBankOptions) return false
       return !(
         (this.isStripeCheckout || this.isStripeOrderEdit) &&
         this.stripePaymentReady
       )
     },
     checkoutButtonLabel() {
-      if (this.isOrderEditActive) return 'Enregistrer les modifications'
+      if (this.isOrderEditActive) return this.orderEditDeliveryLocked ? 'Reprendre la modification' : 'Enregistrer les modifications'
       if (this.isStripeCheckout && this.stripePaymentReady) {
         return 'Confirmer le paiement'
       }
@@ -796,6 +999,7 @@ export default {
     },
     checkoutPayloadMatchesBoundAttempt() {
       const boundSignature = this.$store.get('cart/clientOrderSignature')
+      if (this.qrBoundOnlinePayment) return Boolean(boundSignature && this.stripeOrderId && this.stripeCheckoutSignature === boundSignature)
       return Boolean(
         boundSignature && this.currentStripeCheckoutSignature === boundSignature
       )
@@ -807,6 +1011,29 @@ export default {
     },
   },
   watch: {
+    siteCheckoutShopId() {
+      this.siteGuestPhone = ''
+      this.sitePhoneProof = null
+      this.loadSiteCheckoutSession()
+    },
+    siteAccountSession: {
+      immediate: true,
+      handler(session) { this.readSiteCheckoutProfile(session) },
+    },
+    siteCheckoutPhone(phone, previous) {
+      if (this.siteGuestPhone === previous) this.siteGuestPhone = ''
+    },
+    siteVerifiedProfile(profile) { this.selectVerifiedProfile(profile) },
+    siteCheckoutSession() { this.handleStripeCheckoutChange() },
+    qrCheckoutAwaitingReceipt() {
+      this.qrAutoResume?.schedule()
+    },
+    qrRecoveryBusy() {
+      this.qrAutoResume?.schedule()
+    },
+    qrRecoveryError() {
+      this.qrAutoResume?.schedule()
+    },
     deliveryTrackingScope: {
       sync: true,
       handler() { this.invalidateDeliveryTracking() },
@@ -901,13 +1128,105 @@ export default {
       this.$store.dispatch('servicePoints/getAll'),
     ])
     this.loadPage = false
+    this.loadSiteCheckoutSession()
+    if (this.phoneLookupEnabled && this.$route?.query?.payment_intent) {
+      const query = { ...this.$route.query }
+      delete query.payment_intent
+      delete query.payment_intent_client_secret
+      delete query.redirect_status
+      await this.$router.replace({ query })
+    }
+    if (this.phoneLookupEnabled && !this._isDestroyed) this.startQrAutoResume()
+    if (this.qrCheckoutAwaitingReceipt) {
+      this.qrAutoResume?.schedule({ wake: true })
+      return
+    }
+    if (this.isMollieQr && this.stripeOrderId) {
+      await this.refreshMollieCheckout(this.stripeOrderId)
+      return
+    }
+    if (this.phoneLookupEnabled && this.stripeOrderId) {
+      await this.refreshStripeQrPayment(true)
+      return
+    }
     this.scheduleStripeAutoPrepare()
   },
   beforeDestroy() {
+    this.stopQrAutoResume()
+    this.teardownMollieCheckout()
+    clearTimeout(this.stripeQrRefreshTimer)
+    this.stopQrPaymentClock()
     this.invalidateDeliveryTracking()
     this.clearStripeAutoPrepareTimeout()
   },
   methods: {
+    loadSiteCheckoutSession() {
+      const shopId = this.siteCheckoutShopId
+      if (!Number.isSafeInteger(shopId) || shopId <= 0 || this.deliveryAttemptLocked) return
+      const account = this.$store.state.customer
+      if (!account || account.shopId !== shopId) return this.$store.dispatch('customer/loadSession', { shopId })
+      if (!account.channelsLoaded && !account.busy) return this.$store.dispatch('customer/loadChannels')
+    },
+    async readSiteCheckoutProfile(session) {
+      this.siteProfile = null
+      this.siteProfileLoading = Boolean(session) && !this.deliveryAttemptLocked
+      if (!this.siteProfileLoading) return
+      try {
+        const profile = await this.$store.dispatch('customer/loadProfile')
+        if (!this._isDestroyed && this.siteAccountSession === session && profile) this.siteProfile = { session, profile }
+      } finally {
+        if (!this._isDestroyed && this.siteAccountSession === session) this.siteProfileLoading = false
+      }
+    },
+    acceptSitePhoneVerification(phone) {
+      const session = this.siteAccountSession
+      if (session && phone && phone === this.siteCheckoutPhone) this.sitePhoneProof = { session, phone }
+    },
+    startQrAutoResume() {
+      this.qrRecoveryOnline = navigator.onLine !== false
+      this.qrAutoResume = createQrAutoResume({
+        read: () => {
+          const retryable = isQrAutoRetryable(this.qrRecoveryError)
+          return {
+            token: this.$store.get('cart/clientOrderToken'),
+            waiting: this.qrCheckoutAwaitingReceipt,
+            busy: this.qrRecoveryBusy,
+            online: this.qrRecoveryOnline,
+            visible: !document.hidden,
+            allowed: !this.qrRecoveryError || retryable,
+            retryable: retryable || this.qrStripeResumeRequired,
+          }
+        },
+        retry: async () => {
+          try {
+            await this.resumeTableCheckout()
+          } catch (_) {
+            if (!this._isDestroyed) {
+              this.handleCheckoutError({ message: 'La vérification est indisponible. Votre panier est conservé.' })
+            }
+          }
+        },
+      })
+      window.addEventListener('online', this.onQrRecoveryConnection)
+      window.addEventListener('offline', this.onQrRecoveryConnection)
+      window.addEventListener('pageshow', this.onQrRecoveryConnection)
+      document.addEventListener('visibilitychange', this.onQrRecoveryConnection)
+    },
+    stopQrAutoResume() {
+      if (!this.qrAutoResume) return
+      this.qrAutoResume.dispose()
+      window.removeEventListener('online', this.onQrRecoveryConnection)
+      window.removeEventListener('offline', this.onQrRecoveryConnection)
+      window.removeEventListener('pageshow', this.onQrRecoveryConnection)
+      document.removeEventListener('visibilitychange', this.onQrRecoveryConnection)
+    },
+    onQrRecoveryConnection(event) {
+      this.qrRecoveryOnline = navigator.onLine !== false
+      this.qrAutoResume?.schedule({
+        wake: this.qrRecoveryOnline && !document.hidden,
+        reset: event.type === 'online',
+      })
+    },
     invalidatePhoneLoyalty() {
       const user = this.$store.state.users && this.$store.state.users.user || {}
       if (!this.phoneLookupEnabled && user.session_subject !== 'service_point') return
@@ -988,6 +1307,28 @@ export default {
       this.formuser.customer = profile.name
       this.formuser.phone = profile.contactPhone || ''
     },
+    selectVerifiedProfile(profile) {
+      if (!this.isSiteCheckout || this.deliveryAttemptLocked) return
+      for (const [key, value] of Object.entries(this.verifiedProfileFields)) {
+        if (this.formuser[key] === value) this.formuser[key] = ''
+      }
+      this.verifiedProfileFields = {}
+      if (!profile || Number(profile.shopId) !== this.checkoutShopId) return
+      for (const [key, value] of [['customer', profile.name], ['phone', profile.contactPhone]]) {
+        if (value && !String(this.formuser[key] || '').trim()) {
+          this.formuser[key] = value
+          this.verifiedProfileFields[key] = value
+        }
+      }
+    },
+    onClientPhoneResolved(result) {
+      if (this.deliveryAttemptLocked || String(this.formuser.customer || '').trim() || result?.status !== 'resolved' || !result.customer?.name) return
+      this.formuser.customer = result.customer.name
+      this.clientPhoneSuggestedName = { phone: result.phone, name: result.customer.name, scope: this.phoneLookupScope }
+    },
+    clearClientPhoneName() {
+      if (!this.deliveryAttemptLocked) this.formuser.customer = ''
+    },
     acceptDeliveryQuote(quote) {
       this.deliveryConfirmed = false
       this.deliveryQuote = quote
@@ -1009,6 +1350,40 @@ export default {
           this.stripeCheckoutSignature = this.$store.get('cart/clientOrderSignature')
         } else this.finishDeliveryCheckout(result.data)
       } finally { this.loadingBtn = false }
+    },
+    async resumeTableCheckout() {
+      if (this.loadingBtn || this.stripePreparing || this.checkoutFinalized || !this.qrRecoveryOnline) return
+      const attempt = this.$store.get('cart/clientOrderPayload')
+      if (!attempt) return
+      this.qrRecoveryError = null
+      this.checkoutErrorMessage = ''
+      if (attempt.stripe) {
+        await this.prepareStripePaymentElement(true, false, true)
+        return
+      }
+      this.loadingBtn = true
+      try {
+        const result = await this.$store.dispatch('cart/retryCheckout')
+        if (result.ok) await this.applyTableCheckoutReceipt(result.data)
+        else this.handleCheckoutError(result.error, 'order', attempt.payment)
+      } finally {
+        this.loadingBtn = false
+      }
+    },
+    async applyTableCheckoutReceipt(data) {
+      if (['accepted', 'paid', 'counter'].includes(data?.state)) {
+        await this.finishQrCheckout(data.orderId, data.orderNumber)
+        return true
+      }
+      if (data?.state === 'closed') {
+        this.resetStripePaymentElement()
+        await this.$store.dispatch('cart/completeCheckout')
+        this.selectedCheckoutFlow = null
+        this.mollieBankMethod = null
+        this.checkoutErrorMessage = 'La tentative précédente est terminée. Vous pouvez choisir comment payer.'
+        return true
+      }
+      return false
     },
     async finishDeliveryCheckout(data) {
       this.checkoutFinalized = true
@@ -1050,7 +1425,7 @@ export default {
       }
     },
     async changeQuantity(lineIndex, delta) {
-      if (this.deliveryAttemptLocked) return
+      if (this.deliveryAttemptLocked || this.orderEditDeliveryLocked) return
       const cart = Array.isArray(this.dataCart) ? this.dataCart : []
       const line = cart[lineIndex]
       if (!line) return
@@ -1072,7 +1447,7 @@ export default {
       this.syncCartState(nextCart)
     },
     editCartLine(lineIndex, productStepId = null, message = '') {
-      if (this.deliveryAttemptLocked) return
+      if (this.deliveryAttemptLocked || this.orderEditDeliveryLocked) return
       const line = Array.isArray(this.dataCart)
         ? this.dataCart[lineIndex]
         : null
@@ -1130,6 +1505,7 @@ export default {
       this.restoringCheckoutPayload = true
       if (this.isQrClient && payload.fulfillment_type !== 'delivery') {
         this.selectedCheckoutFlow = payload.stripe === true ? 'stripe' : 'order'
+        this.mollieBankMethod = payload.mollie_bank_method || null
       }
       if (payload.fulfillment_type === 'delivery') {
         this.$store.dispatch('delivery/setDiscount', { type: payload.discount_type || 'none', value: payload.discount_value || 0 })
@@ -1183,7 +1559,7 @@ export default {
       await this.restoreCheckoutAttemptPayload(payload)
       return true
     },
-    async cancelPreparedStripeAttempt(orderId = this.stripeOrderId) {
+    async cancelPreparedStripeAttempt(orderId = this.stripeOrderId, onlyUnprocessed = false) {
       if (!orderId) {
         return {
           ok: false,
@@ -1201,18 +1577,18 @@ export default {
         if (!activeResult.ok || Number(activeOrderId) === Number(orderId)) {
           return activeResult
         }
-        return this.cancelPreparedStripeAttempt(orderId)
+        return this.cancelPreparedStripeAttempt(orderId, onlyUnprocessed)
       }
 
       this.stripeCancellationOrderId = orderId
       this.stripeCancellationPromise = (async () => {
         const result = await this.$store.dispatch(
           'cart/cancelStripeCheckout',
-          orderId
+          onlyUnprocessed ? { orderId, onlyUnprocessed } : orderId
         )
         if (!result || !result.ok) {
           this.checkoutErrorMessage =
-            result?.error?.message || 'Impossible d’annuler le paiement Stripe.'
+            result?.error?.message || 'Impossible d’annuler le paiement en ligne.'
           const boundPayload = this.$store.get('cart/clientOrderPayload')
           if (boundPayload) {
             await this.restoreCheckoutAttemptPayload(boundPayload)
@@ -1309,7 +1685,15 @@ export default {
     },
     handleCheckoutError(error, flow, paymentMethod) {
       if (!error) return
+      if (this.phoneLookupEnabled) this.qrRecoveryError = error
       this.checkoutErrorMessage = error.message || 'Commande impossible.'
+      if (error.code === 'PAYMENT_PROVIDER_CHANGED') {
+        if (this.phoneLookupEnabled && this.$store.get('cart/clientOrderStatus') !== 'prewrite_rejected') return
+        this.resetStripePaymentElement()
+        this.$store.dispatch('cart/completeCheckout')
+        this.$store.dispatch('shop/getCurrentShopInfo')
+        return
+      }
       if (this.deliverySession && this.deliverySession.subject === 'loyalty' && ['LOYALTY_REQUOTE_REQUIRED', 'LOYALTY_REWARD_UNAVAILABLE', 'LOYALTY_INSUFFICIENT_POINTS', 'LOYALTY_REWARD_CONDITIONS', 'LOYALTY_NOT_STACKABLE', 'LOYALTY_DISABLED'].includes(error.code)) {
         this.loyaltyReward = null
         this.$refs.loyaltyCheckout?.removeReward()
@@ -1382,7 +1766,7 @@ export default {
       this.stripeAutoPrepareTimeout = null
     },
     shouldPrepareStripeCheckout() {
-      if (this.isDelivery) return false
+      if (this.isDelivery || this.isMollieBankQr) return false
       if (this.isOrderEditActive) return false
       if (this.repriceDialog || this.customizationDialog) return false
       if (this.isFlexibleQrCheckout && this.selectedCheckoutFlow !== 'stripe') return false
@@ -1407,7 +1791,12 @@ export default {
       }, 600)
     },
     resetStripePaymentElement() {
+      if (this.mollieRefreshTimer || this.mollieCleanup || this.mollieWaiting || this.mollieBankCheckoutUrl) this.teardownMollieCheckout()
       this.clearStripeAutoPrepareTimeout()
+      clearTimeout(this.stripeQrRefreshTimer)
+      this.stripeQrRefreshTimer = null
+      this.stopQrPaymentClock()
+      this.stripeCounterPending = false
       this.stripe = null
       this.stripeElements = null
       this.stripePreparing = false
@@ -1415,10 +1804,14 @@ export default {
       this.stripePaymentIntentId = null
       this.stripeOrderId = null
       this.stripeCheckoutSignature = null
+      this.qrStripeResumeRequired = false
     },
     async handleStripeCheckoutChange() {
       if (this.isOrderEditActive) return
-      if (this.isDelivery || this.deliveryAttemptLocked) { this.clearStripeAutoPrepareTimeout(); return }
+      if (this.isDelivery || this.deliveryAttemptLocked || this.qrOrderFormLocked) {
+        this.clearStripeAutoPrepareTimeout()
+        return
+      }
       if (
         this.restoringCheckoutPayload ||
         this.checkoutFinalized ||
@@ -1454,6 +1847,10 @@ export default {
         await this.saveOrderEdit()
         return
       }
+      if (this.phoneLookupEnabled) {
+        if (this.isQrStripeAvailable) await this.paymentBtn(true)
+        return
+      }
       await this.paymentBtn()
     },
     setOrderEditTakeaway(value) {
@@ -1475,6 +1872,10 @@ export default {
     },
     async saveOrderEdit() {
       const orderId = this.orderEditId
+      if (this.orderEditDelivery && !this.dataCart?.length) {
+        this.checkoutErrorMessage = 'La commande en livraison doit contenir au moins un article.'
+        return
+      }
       if (
         (!Array.isArray(this.dataCart) || this.dataCart.length === 0) &&
         !window.confirm(
@@ -1515,7 +1916,7 @@ export default {
 
         if (
           error &&
-          ['ORDER_NOT_EDITABLE', 'ORDER_EDIT_CONFLICT'].includes(error.code)
+          ['ORDER_NOT_EDITABLE', 'ORDER_EDIT_CONFLICT', 'DELIVERY_VERSION_CONFLICT', 'DELIVERY_EDIT_NOT_ALLOWED'].includes(error.code)
         ) {
           this.$store.dispatch(
             'notifications/error',
@@ -1597,18 +1998,46 @@ export default {
           error?.message || 'Impossible d’initialiser le paiement Stripe.'
       }
     },
-    async paymentBtn() {
+    async startMollieBankPayment(method) {
+      if (!this.showMollieBankOptions || !this.mollieBankMethods.includes(method) ||
+          this.stripePreparing || this.loadingBtn || !this.isValue || this.hasReconfigurationRequired) return
+      if (this.isKitchenClosed) {
+        this.kitchenClosedSnackbar = true
+        return
+      }
+      if (!this.guardCustomerPhone()) return
+      this.mollieBankMethod = method
+      this.selectedCheckoutFlow = 'stripe'
+      if (!this.checkoutPayloadCanStart) {
+        this.guardCheckoutConfirmation()
+        return
+      }
+      await this.prepareStripePaymentElement(true)
+      if (this.mollieBankCheckoutUrl) this.resumeMollieBankPayment()
+    },
+    resumeMollieBankPayment() {
+      if (this.isMollieBankQr && this.mollieBankCheckoutUrl && this.guardCheckoutConfirmation()) {
+        window.location.assign(this.mollieBankCheckoutUrl)
+      }
+    },
+    async paymentBtn(onlineOnly = false) {
+      if (this.qrCheckoutAwaitingReceipt) return
       if (!this.guardDeliveryPayment()) return
       if (this.isKitchenClosed && !this.isOrderEditActive) {
         this.kitchenClosedSnackbar = true
         return
       }
 
-      const flow = this.isStripeCheckout ? 'stripe' : 'order'
+      if (onlineOnly && !this.isQrStripeAvailable) {
+        this.checkoutErrorMessage = 'Le paiement en ligne est indisponible. Actualisez le panier pour réessayer.'
+        return
+      }
+      const flow = onlineOnly || this.isStripeCheckout ? 'stripe' : 'order'
 
       this.selectedCheckoutFlow = flow
 
       if (flow === 'stripe') {
+        if (this.isMollieBankQr) return
         if (!this.stripePaymentReady) {
           if (!this.checkoutPayloadCanStart) {
             this.guardCheckoutConfirmation()
@@ -1630,7 +2059,7 @@ export default {
       await this.submitOrderWithoutStripe(this.formuser.payment)
     },
     async orderWithoutPayment() {
-      if (this.loadingBtn || this.stripePreparing) return
+      if (this.loadingBtn || this.stripePreparing || this.counterPaymentBlocked || this.qrCheckoutAwaitingReceipt) return
       if (this.isDelivery) {
         if (this.guardDeliveryPayment()) await this.submitOrderWithoutStripe('Paiement a la livraison')
         return
@@ -1648,16 +2077,46 @@ export default {
       }
 
       if (!this.guardCheckoutConfirmation()) return
+      const orderId = this.stripeOrderId
       this.selectedCheckoutFlow = 'counter'
       this.loadingBtn = true
       const res = await this.$store.dispatch(
         'cart/markStripeOrderPayAtCounter',
-        this.stripeOrderId
+        orderId
       )
       this.loadingBtn = false
+      if (this._isDestroyed || this.checkoutFinalized || this.stripeOrderId !== orderId) return
 
-      if (!res) {
+      if (this.phoneLookupEnabled && res?.state === 'counter') {
+        await this.finishQrCheckout(res.orderId, res.orderNumber)
+        return
+      }
+      if (!res || res.error || res.state) {
         this.selectedCheckoutFlow = 'stripe'
+        if (res?.state === 'canceled') {
+          if (this.isMollieBankQr) {
+            await this.applyMollieCheckout(res)
+          } else {
+            this.resetStripePaymentElement()
+            await this.$store.dispatch('cart/completeCheckout')
+          }
+          this.checkoutErrorMessage = ''
+          this.selectedCheckoutFlow = 'counter'
+          this.formuser.payment = 'Paiement au comptoir'
+          await this.submitOrderWithoutStripe(this.formuser.payment)
+        } else if (res?.state && this.isMollieBankQr) {
+          await this.applyMollieCheckout({ ...res, checkoutUrl: res.checkoutUrl || this.mollieBankCheckoutUrl })
+        } else if (res?.state === 'paid' && this.phoneLookupEnabled) {
+          await this.refreshStripeQrPayment()
+        } else if (res?.state === 'paid') {
+          await this.finishQrCheckout(res.orderId)
+        } else if (res?.state === 'awaiting_payment') {
+          this.stripeCounterPending = true
+          this.scheduleStripeQrRefresh()
+        } else if (res?.error) {
+          this.checkoutErrorMessage = res.error
+          if (this.phoneLookupEnabled && !this.isMollieQr) this.scheduleStripeQrRefresh(0)
+        }
         return
       }
 
@@ -1681,6 +2140,10 @@ export default {
           payload
         )
         if (result.ok) {
+          if (this.phoneLookupEnabled) {
+            await this.applyTableCheckoutReceipt(result.data)
+            return
+          }
           if (terminal) {
             if (this.isDelivery) await this.publishDeliveryTracking(result.data)
             this.checkoutFinalized = true
@@ -1712,6 +2175,7 @@ export default {
       repriceConfirmation = false
     ) {
       return {
+        ...(this.phoneLookupEnabled ? { tableCheckout: true } : {}),
         ...(this.deliveryContext ? { fulfillmentType: this.fulfillmentType } : {}),
         ...(this.isSiteCheckout || [2, 3].includes(this.access) ? { customerSession: this.deliverySession } : {}),
         ...(this.loyaltyReward && this.deliverySession ? { loyaltyRewardId: this.loyaltyReward.rewardId, loyaltyConfirmed: this.loyaltyReward.confirmed === true,
@@ -1729,7 +2193,7 @@ export default {
         total: this.roundPrice(this.total),
         payment: this.isDelivery && !stripe
           ? !this.isSiteCheckout && this.deliverySettlement === 'counter' ? buildCounterPayBeforePayment(paymentMethod) : 'Paiement a la livraison'
-          : paymentMethod,
+          : stripe && this.isMollieQr ? 'Mollie' : paymentMethod,
         remark: this.formuser.notes,
         phone: this.formuser.phone,
         isTakeaway: this.isDelivery ? true : this.isOrderEditActive
@@ -1737,6 +2201,8 @@ export default {
           : this.formuser.isTakeaway,
         dataCart: this.dataCart,
         stripe,
+        ...(stripe && this.isMollieQr ? { qrPaymentProvider: 'mollie' } : {}),
+        ...(stripe && this.isMollieBankQr && this.mollieBankMethod ? { mollieBankMethod: this.mollieBankMethod } : {}),
         repriceConfirmation: repriceConfirmation || (this.isDelivery && this.$store.get('cart/clientOrderStatus') === 'reprice_required' && this.deliveryConfirmed),
       }
     },
@@ -1759,7 +2225,8 @@ export default {
     },
     async prepareStripePaymentElement(
       force = false,
-      repriceConfirmation = false
+      repriceConfirmation = false,
+      resume = false
     ) {
       if (this.customerPhoneRequired && !this.guardCustomerPhone()) return
       if (this.stripePreparationPromise) {
@@ -1770,19 +2237,20 @@ export default {
       this.clearStripeAutoPrepareTimeout()
       this.stripePreparing = true
       await this.$nextTick()
-      const checkoutSignature = this.currentStripeCheckoutSignature
+      const checkoutSignature = resume ? this.$store.get('cart/clientOrderSignature') : this.currentStripeCheckoutSignature
       let canPrepareReplacement = false
 
       this.stripePreparationPromise = (async () => {
-        const checkoutResult = await this.$store.dispatch(
-          'cart/checkoutOrder',
-          this.buildOrderPayload('Stripe', true, repriceConfirmation)
-        )
+        const checkoutResult = resume
+          ? await this.$store.dispatch('cart/retryCheckout')
+          : await this.$store.dispatch('cart/checkoutOrder', this.buildOrderPayload('Stripe', true, repriceConfirmation))
         if (!checkoutResult.ok) {
           this.handleCheckoutError(checkoutResult.error, 'stripe', 'Stripe')
           return false
         }
         const payment = checkoutResult.data
+        if (this._isDestroyed) return false
+        if (this.phoneLookupEnabled && await this.applyTableCheckoutReceipt(payment)) return false
         if (this.isDelivery && payment && payment.checkout_resolved) { this.finishDeliveryCheckout(payment); return false }
         if (this.isDelivery) await this.publishDeliveryTracking(payment)
         const cancelReturnedPayment = async () => {
@@ -1797,27 +2265,47 @@ export default {
           return Boolean(canceled && canceled.ok)
         }
 
+        if (payment && payment.provider === 'mollie') {
+          this.stripeOrderId = payment.orderId
+          this.stripeCheckoutSignature = checkoutSignature
+          await this.applyMollieCheckout(payment)
+          return false
+        }
+
+        const qrCheckoutToken = this.phoneLookupEnabled && this.$store.get('cart/clientOrderToken')
+        if (qrCheckoutToken && payment?.orderId) {
+          this.stripeOrderId = payment.orderId
+          this.stripePaymentIntentId = payment.paymentIntentId || null
+          this.stripeCheckoutSignature = checkoutSignature
+          if (this.currentStripeCheckoutSignature !== checkoutSignature) await this.restoreBoundCheckoutPayload()
+        }
         if (!payment || !payment.clientSecret || !payment.publishableKey) {
+          if (qrCheckoutToken) {
+            this.qrStripeResumeRequired = true
+            return false
+          }
           if (payment && payment.orderId) {
             return cancelReturnedPayment()
           }
           return false
         }
 
-        if (this.currentStripeCheckoutSignature !== checkoutSignature) {
+        if (!qrCheckoutToken && this.currentStripeCheckoutSignature !== checkoutSignature) {
           this.stripeReplacementPending = true
           return cancelReturnedPayment()
         }
 
         try {
-          this.stripe = await loadStripe(payment.publishableKey)
-          if (!this.stripe) throw new Error('Stripe est indisponible.')
+          const stripe = await loadStripe(payment.publishableKey)
+          if (this._isDestroyed || (qrCheckoutToken && qrCheckoutToken !== this.$store.get('cart/clientOrderToken'))) return false
+          if (!stripe) throw new Error('Stripe est indisponible.')
 
-          if (this.currentStripeCheckoutSignature !== checkoutSignature) {
+          if (!qrCheckoutToken && this.currentStripeCheckoutSignature !== checkoutSignature) {
             this.stripeReplacementPending = true
             return cancelReturnedPayment()
           }
 
+          this.stripe = stripe
           this.stripeElements = this.stripe.elements({
             clientSecret: payment.clientSecret,
           })
@@ -1827,10 +2315,20 @@ export default {
           this.stripePaymentIntentId = payment.paymentIntentId
           this.stripeOrderId = payment.orderId
           this.stripeCheckoutSignature = checkoutSignature
+          this.qrStripeResumeRequired = false
+          if (this.phoneLookupEnabled) this.scheduleStripeQrRefresh(0)
           return false
         } catch (error) {
           this.checkoutErrorMessage =
             error?.message || 'Impossible d’initialiser le paiement Stripe.'
+          if (qrCheckoutToken) {
+            this.stripe = null
+            this.stripeElements = null
+            this.stripePaymentReady = false
+            this.qrStripeResumeRequired = true
+            this.scheduleStripeQrRefresh(0)
+            return false
+          }
           return cancelReturnedPayment()
         }
       })()
@@ -1848,28 +2346,225 @@ export default {
         }
       }
     },
+    teardownMollieCheckout() {
+      clearTimeout(this.mollieRefreshTimer)
+      this.mollieRefreshTimer = null
+      if (this.mollieCleanup) this.mollieCleanup()
+      this.mollieCleanup = null
+      this.mollieWaiting = false
+      this.mollieCanPayAtCounter = false
+      this.mollieBankCheckoutUrl = ''
+    },
+    updateQrPaymentClock(deadline) {
+      this.qrPaymentDeadline = Number.isFinite(deadline) ? deadline : null
+      this.qrPaymentClockNow = Date.now()
+      if (this.qrPaymentDeadline !== null && !this.qrPaymentClock && this.qrPaymentDeadline > this.qrPaymentClockNow) {
+        this.qrPaymentClock = setInterval(() => {
+          this.qrPaymentClockNow = Date.now()
+          if (this.qrPaymentClockNow >= this.qrPaymentDeadline) {
+            clearInterval(this.qrPaymentClock)
+            this.qrPaymentClock = null
+          }
+        }, 1000)
+      }
+    },
+    stopQrPaymentClock() {
+      clearInterval(this.qrPaymentClock)
+      this.qrPaymentClock = null
+      this.qrPaymentDeadline = null
+    },
+    scheduleMollieRefresh(orderId) {
+      clearTimeout(this.mollieRefreshTimer)
+      if (this._isDestroyed || !orderId || this.checkoutFinalized) return
+      this.mollieRefreshTimer = setTimeout(() => this.refreshMollieCheckout(orderId), 5000)
+    },
+    async refreshMollieCheckout(orderId) {
+      const token = this.$store.get('cart/clientOrderToken')
+      if (!token || !orderId || !this.isMollieQr) return
+      if (this.loadingBtn && this.selectedCheckoutFlow === 'counter') {
+        this.scheduleMollieRefresh(orderId)
+        return
+      }
+      try {
+        const result = await this.$store.dispatch('cart/qrPaymentRequest', { path: `${qrPaymentEndpoint('mollie')}/${orderId}` })
+        if (this._isDestroyed || token !== this.$store.get('cart/clientOrderToken') || this.checkoutFinalized) return
+        if (this.loadingBtn && this.selectedCheckoutFlow === 'counter') {
+          this.scheduleMollieRefresh(orderId)
+          return
+        }
+        await this.applyMollieCheckout(qrPaymentResponse(result, orderId,
+          ['open', 'creating', 'awaiting_payment', 'paid', 'counter', 'canceled'], 'mollie'))
+      } catch (error) {
+        if (this._isDestroyed || token !== this.$store.get('cart/clientOrderToken')) return
+        this.checkoutErrorMessage = error.response?.data?.message || error.message || 'Impossible de vérifier le paiement Mollie.'
+        this.scheduleMollieRefresh(orderId)
+      }
+    },
+    async applyMollieCheckout(payment) {
+      if (this._isDestroyed || this.checkoutFinalized) return
+      const { orderId, state } = payment
+      if (this.stripeOrderId && Number(orderId) !== Number(this.stripeOrderId)) return
+      if (state === 'paid' || state === 'counter') {
+        await this.finishQrCheckout(orderId, payment.orderNumber)
+        return
+      }
+      if (state === 'canceled') {
+        const wasBankPayment = this.isMollieBankQr
+        this.resetStripePaymentElement()
+        await this.$store.dispatch('cart/completeCheckout')
+        this.selectedCheckoutFlow = null
+        this.mollieBankMethod = null
+        this.checkoutErrorMessage = wasBankPayment
+          ? 'Le paiement Mollie n’a pas abouti. Vous pouvez réessayer.'
+          : 'La tentative de paiement a expiré. Vous pouvez réessayer.'
+        return
+      }
+      this.mollieWaiting = state !== 'open'
+      this.updateQrPaymentClock(payment.deadline)
+      this.mollieCanPayAtCounter = payment.canPayAtCounter === true
+      this.mollieBankCheckoutUrl = this.isMollieBankQr && state === 'open' ? payment.checkoutUrl || '' : ''
+      this.stripePaymentReady = true
+      if (state === 'open' && payment.clientAccessToken && !this.mollieCleanup) {
+        try {
+          await this.$nextTick()
+          const sdk = await loadMollie()
+          if (this._isDestroyed || this.stripeOrderId !== orderId) return
+          const cleanup = await mountMollieCheckout(sdk, payment.clientAccessToken, this.$refs.mollieWallets, this.$refs.mollieCard,
+            () => !this.stripeConfirmationDisabled && this.currentStripeCheckoutSignature === this.stripeCheckoutSignature)
+          if (this._isDestroyed || this.stripeOrderId !== orderId) { cleanup(); return }
+          this.mollieCleanup = cleanup
+        } catch (error) {
+          this.checkoutErrorMessage = error.message || 'Impossible de charger le formulaire Mollie.'
+        }
+      }
+      this.scheduleMollieRefresh(orderId)
+    },
+    async finishQrCheckout(orderId, orderNumber) {
+      if (this._isDestroyed || this.checkoutFinalized) return
+      const token = this.$store.get('cart/clientOrderToken')
+      this.checkoutFinalized = true
+      const finalized = await this.$store.dispatch('cart/finalizeTableCheckout', { orderId, orderNumber, token })
+      if (!finalized) {
+        this.checkoutFinalized = false
+        return
+      }
+      if (this._isDestroyed) return
+      this.teardownMollieCheckout()
+      clearTimeout(this.stripeQrRefreshTimer)
+      this.stopQrPaymentClock()
+      this.$store.set('stateDialog', false)
+      this.$router.push('/ordersStatuses')
+    },
+    scheduleStripeQrRefresh(delay = 5000) {
+      clearTimeout(this.stripeQrRefreshTimer)
+      if (this._isDestroyed || this.checkoutFinalized || !this.phoneLookupEnabled || !this.stripeOrderId) return
+      this.stripeQrRefreshTimer = setTimeout(() => this.refreshStripeQrPayment(), delay)
+    },
+    async refreshStripeQrPayment(restore = false) {
+      const orderId = this.stripeOrderId
+      const token = this.$store.get('cart/clientOrderToken')
+      if (!token || !orderId || this.checkoutFinalized) return
+      if (this.loadingBtn || this.stripeCancellationPromise) {
+        this.scheduleStripeQrRefresh()
+        return
+      }
+      try {
+        const result = await this.$store.dispatch('cart/qrPaymentRequest', { path: `${qrPaymentEndpoint('stripe')}/${orderId}` })
+        if (this._isDestroyed || this.checkoutFinalized || orderId !== this.stripeOrderId ||
+            token !== this.$store.get('cart/clientOrderToken')) return
+        if (this.loadingBtn || this.stripeCancellationPromise) {
+          this.scheduleStripeQrRefresh()
+          return
+        }
+        const payment = qrPaymentResponse(result, orderId, ['paid', 'counter', 'open', 'awaiting_payment', 'canceled'])
+        if (payment.state === 'paid' || payment.state === 'counter') {
+          await this.finishQrCheckout(orderId, payment.orderNumber)
+          return
+        }
+        this.updateQrPaymentClock(payment.deadline)
+        if (payment.canRestart) {
+          const canceled = await this.cancelPreparedStripeAttempt(orderId, true)
+          if (this._isDestroyed || this.checkoutFinalized) return
+          if (canceled?.ok) {
+            this.selectedCheckoutFlow = null
+            this.checkoutErrorMessage = 'Le paiement en ligne n’a pas abouti. Choisissez comment payer.'
+            return
+          }
+          if (canceled?.error?.code === 'STRIPE_PAYMENT_ALREADY_SUCCEEDED') {
+            this.scheduleStripeQrRefresh(0)
+            return
+          }
+        }
+        this.stripeCounterPending = payment.state === 'awaiting_payment' || payment.canRestart === true
+        if (this.stripeCounterPending) this.stripePaymentReady = true
+        if (restore && !this.stripeCounterPending && !this.stripe) {
+          await this.prepareStripePaymentElement(true, false, true)
+        }
+      } catch (error) {
+        if (orderId === this.stripeOrderId && !this.checkoutFinalized) {
+          if (error.response?.status === 404) {
+            try {
+              const result = await this.$store.dispatch('cart/qrPaymentRequest', { path: '/baseurl/api/v1/orders/checkout/qr-table' })
+              if (token !== this.$store.get('cart/clientOrderToken') || this._isDestroyed) return
+              const receipt = qrPaymentResponse(result, orderId, ['accepted', 'closed', 'payment_pending'])
+              if (await this.applyTableCheckoutReceipt(receipt)) return
+              if (restore && receipt.state === 'payment_pending') {
+                await this.prepareStripePaymentElement(true, false, true)
+                return
+              }
+            } catch (_) {
+              // The saved attempt is still authoritative while its status is unavailable.
+            }
+          }
+          this.stripeCounterPending = true
+          this.stripePaymentReady = true
+        }
+      }
+      this.scheduleStripeQrRefresh()
+    },
     async confirmStripePayment() {
       if (!this.guardCheckoutConfirmation()) return
 
       this.loadingBtn = true
 
-      const result = await this.stripe.confirmPayment({
-        elements: this.stripeElements,
-        redirect: 'if_required',
-        confirmParams: {
-          return_url: this.isOrderEditActive
-            ? `${window.location.origin}/orders/detail/${this.orderEditId}`
-            : `${window.location.origin}/ordersStatuses`,
-        },
-      })
-
-      this.loadingBtn = false
+      let result
+      try {
+        result = await this.stripe.confirmPayment({
+          elements: this.stripeElements,
+          redirect: 'if_required',
+          confirmParams: {
+            return_url: this.isOrderEditActive
+              ? `${window.location.origin}/orders/detail/${this.orderEditId}`
+              : `${window.location.origin}${this.phoneLookupEnabled ? '/cart/' : '/ordersStatuses'}`,
+          },
+        })
+      } catch (_) {
+        if (this.phoneLookupEnabled) {
+          this.stripeCounterPending = true
+          this.scheduleStripeQrRefresh(0)
+          return
+        }
+        this.$store.dispatch('notifications/error', 'Impossible de vérifier le paiement. Réessayez.')
+        return
+      } finally {
+        this.loadingBtn = false
+      }
 
       if (result.error) {
+        if (this.phoneLookupEnabled && result.error.type !== 'validation_error') {
+          await this.refreshStripeQrPayment()
+          return
+        }
         this.$store.dispatch(
           'notifications/error',
           result.error.message || 'Le paiement a échoué.'
         )
+        return
+      }
+
+      if (this.phoneLookupEnabled) {
+        this.stripeCounterPending = true
+        this.scheduleStripeQrRefresh(0)
         return
       }
 
@@ -2017,6 +2712,22 @@ export default {
 .cart-checkout-btn ::v-deep .v-btn__content {
   min-width: 0;
   white-space: nowrap;
+}
+
+.cart-checkout-actions--qr {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.cart-checkout-actions--qr .cart-checkout-btn {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 44px;
+  margin: 0 !important;
+}
+
+.cart-checkout-actions--qr .cart-checkout-btn ::v-deep .v-btn__content {
+  white-space: normal;
 }
 
 .stripe-checkout-panel {

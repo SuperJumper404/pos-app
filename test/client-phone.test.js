@@ -23,6 +23,7 @@ function load(relative, globals = {}) {
   const module = { exports: {} }
   vm.compileFunction(code, ['module', 'exports', 'require', 'setTimeout', 'clearTimeout'])(module, module.exports,
     name => name === './delivery' ? { buildDeliveryApi: () => ({}) } : name.startsWith('@/helpers/clientPhone') ? load('helpers/clientPhone.js', globals)
+      : name === '@/helpers/deliveryPresentation' ? load('helpers/deliveryPresentation.js', globals)
       : name.startsWith('@/') ? {} : require(name.startsWith('.') ? path.resolve(path.dirname(filename), name) : name),
     globals.setTimeout || setTimeout, globals.clearTimeout || clearTimeout)
   return module.exports
@@ -54,6 +55,10 @@ test('staff profile lookup uses existing transport and creates no loyalty sessio
 test('invalid input clears old points without a request', async () => {
   const f = fixture(); await f.dispatch('resolve', { phone: '0612345678' }); await f.dispatch('resolve', { phone: '06' })
   assert.equal(f.calls.length, 1); assert.equal(f.state.result, null)
+})
+test('a balance awaiting verification is hidden from the QR phone lookup', () => {
+  const { availablePoints } = load('helpers/clientPhone.js')
+  assert.equal(availablePoints({ ...member, loyalty: null, pointsRequireVerification: true }), null)
 })
 test('ambiguity has no points, and invalid backend input cannot leave a previous result', async () => {
   const ambiguous = fixture(() => ({ status: 'ambiguous', phone: '+33612345678', customer: null, loyalty: null }))
@@ -114,28 +119,86 @@ test('client summary requires authenticated same-shop staff, including paid orde
   ctx.$store.state.users.user = { shopid: 7, access: 2, session_subject: 'service_point' }; assert.equal(options.computed.clientProfile.call(ctx), null)
 })
 
-test('paid and archived staff details retain the order contact when canonical contact fields are empty', async () => {
+test('the orders list always opens the detail from the root route', () => {
+  const { openOrderDetail } = load('pages/orders/index.vue').default.methods
+  const paths = []
+  const page = { $router: { push: path => paths.push(path) } }
+  openOrderDetail.call(page, { id: 42 })
+  assert.deepEqual(paths, ['/orders/detail/42'])
+})
+
+test('staff order details show phone, delivery destination and any existing loyalty points', async () => {
+  const orderSource = fs.readFileSync(path.join(root, 'pages/orders/detail/_id.vue'), 'utf8')
+  const historySource = fs.readFileSync(path.join(root, 'pages/history/index.vue'), 'utf8')
+  assert.match(orderSource, /<OrderCustomerContact :order="orderSummary" show-email/)
+  assert.doesNotMatch(orderSource, /<LoyaltyPos/)
+  assert.match(historySource, /<OrderCustomerContact :order="getArchivedOrderDetailsByOrderId\(item.id\)\[0\] \|\| item"/)
+  const relative = 'components/orders/OrderCustomerContact.vue'
+  const parsed = require('vue-template-compiler').parseComponent(fs.readFileSync(path.join(root, relative), 'utf8'))
+  const view = require('vue-template-compiler').compile(parsed.template.content)
+  const options = load(relative).default
+  const renderer = require('vue-server-renderer').createRenderer()
+  const phone = '06 22 22 22 22'
+  const profile = { customer: { shopId: 7, phone: '+33611111111' }, loyalty: { available: 25 } }
+  const render = async (order, user, authenticated = true) => {
+    const page = new Vue({
+      ...options, propsData: { order }, beforeCreate() { this.$store = { state: { authenticated, users: { user } } } },
+      render: vm.compileFunction(view.render, []), staticRenderFns: view.staticRenderFns.map(code => vm.compileFunction(code, [])),
+    })
+    try { return await renderer.renderToString(page) } finally { page.$destroy() }
+  }
+  const staff = { session_subject: 'staff', shopid: 7, access: 1 }
+  const archived = {
+    shopid: 7, phone, clientProfile: profile, fulfillment_type: 'delivery', delivery_id: '41',
+    deliveryAddress: { street: '8 rue Test', postalCode: '06300', city: 'Nice', complement: 'Porte gauche', instructions: 'Sonner deux fois' },
+  }
+  const html = await render(archived, staff)
+  assert.match(html, /mdi-phone-outline/)
+  assert.doesNotMatch(html, /Téléphone/)
+  assert.match(html, /href="tel:\+33622222222"/)
+  assert.match(html, /06 22 22 22 22<\/a>[\s\S]+8 rue Test, 06300 Nice[\s\S]+Porte gauche[\s\S]+Sonner deux fois/)
+  assert.match(html, /25 points fidélité/)
+  assert(!html.includes(profile.customer.phone))
+  assert.match(await render({ shopid: 7, phone }, staff), /href="tel:\+33622222222"/)
+  assert.match(await render({ ...archived, phone: ' ' }, staff), /href="tel:\+33611111111"/)
+  assert.doesNotMatch(await render({ ...archived, fulfillment_type: 'takeaway', delivery_id: null }, staff), /8 rue Test|Sonner deux fois/)
+  assert.match(await render({ ...archived, clientProfile: { ...profile, loyalty: { available: 0 } } }, staff), /0 point fidélité/)
+  for (const clientProfile of [null, { ...profile, loyalty: null }, { ...profile, customer: { ...profile.customer, shopId: 8 } }]) {
+    assert.doesNotMatch(await render({ ...archived, clientProfile }, staff), /point.*fidélité/)
+  }
+  assert.doesNotMatch(await render(archived, { ...staff, shopid: 8 }), /order-customer-contact/)
+  assert.doesNotMatch(await render(archived, { ...staff, session_subject: 'service_point' }), /order-customer-contact/)
+  assert.doesNotMatch(await render(archived, staff, false), /order-customer-contact/)
+})
+
+test('the Nuxt Vue 2 template transpiler accepts order contact views', () => {
+  const compiler = require('vue-template-compiler')
+  const transpile = require('vue-template-es2015-compiler')
+  for (const relative of ['pages/orders/detail/_id.vue', 'pages/history/index.vue', 'components/orders/OrderCustomerContact.vue']) {
+    const source = fs.readFileSync(path.join(root, relative), 'utf8')
+    const compiled = compiler.compile(compiler.parseComponent(source).template.content)
+    assert.deepEqual(compiled.errors, [], relative)
+    assert.doesNotThrow(() => transpile(`function render() {${compiled.render}}`), relative)
+  }
+})
+
+test('paid staff details retain the order contact name and fall back to the linked fiche', async () => {
   const source = fs.readFileSync(path.join(root, 'pages/orders/detail/_id.vue'), 'utf8')
-  const template = source.match(/<v-card v-if="clientProfile"[\s\S]*?<\/v-card>/)[0]
+  const template = source.match(/<div class="order-detail-customer__name"[\s\S]*?<\/div>/)[0]
   const compiled = require('vue-template-compiler').compile(template)
   assert.deepEqual(compiled.errors, [])
   const options = load('pages/orders/detail/_id.vue').default
   const renderer = require('vue-server-renderer').createRenderer()
-  for (const archived of [false, true]) {
-    for (const hasContact of [false, true]) {
-      const profile = { customer: { id: '12', shopId: 7, name: hasContact ? 'Canonical name' : '', phone: hasContact ? '+33611111111' : '', email: 'contact@example.invalid' }, loyalty: null }
-      const before = JSON.stringify(profile)
-      const order = { shopid: 7, customer: 'Order contact', phone: '+33622222222', payment_status: 'paid', archived, clientProfile: profile }
-      const store = { state: { authenticated: true, users: { user: { shopid: 7, access: 4, session_subject: 'staff' } } } }
-      const page = new Vue({ data: () => ({ orderSummary: order }), computed: { clientProfile: options.computed.clientProfile },
-        beforeCreate() { this.$store = store }, render: vm.compileFunction(compiled.render, []), staticRenderFns: compiled.staticRenderFns.map(code => vm.compileFunction(code, [])) })
-      const html = await renderer.renderToString(page)
-      assert(html.includes(hasContact ? 'Canonical name' : 'Order contact'))
-      assert(html.includes(hasContact ? '+33611111111' : '+33622222222'))
-      assert(html.includes('contact@example.invalid'))
-      assert.equal(JSON.stringify(profile), before, 'display fallbacks do not update the canonical profile')
-      page.$destroy()
-    }
+  for (const name of ['Order contact', '']) {
+    const profile = { customer: { ...member.customer, name: 'Canonical name' }, loyalty: null }
+    const order = { shopid: 7, customer: name, payment_status: 'paid', clientProfile: profile }
+    const store = { state: { authenticated: true, users: { user: { shopid: 7, access: 4, session_subject: 'staff' } } } }
+    const { clientProfile, orderCustomerName } = options.computed
+    const page = new Vue({ data: () => ({ orderSummary: order }), computed: { clientProfile, orderCustomerName },
+      beforeCreate() { this.$store = store }, render: vm.compileFunction(compiled.render, []), staticRenderFns: compiled.staticRenderFns.map(code => vm.compileFunction(code, [])) })
+    const html = await renderer.renderToString(page)
+    assert(html.includes(name || profile.customer.name))
+    page.$destroy()
   }
 })
 test('client lookup is never persisted and old caches are sanitized', () => {
@@ -177,7 +240,10 @@ test('QR loyalty explicitly enrolls the checkout number without another number f
   assert.equal(ctx.joined, true)
   const source = fs.readFileSync(path.join(root, 'components/loyalty/LoyaltyCheckout.vue'), 'utf8')
   assert.match(source, /LoyaltyPhoneAccess v-if="phone == null/)
-  assert.match(source, /v-if="!hidePoints"/)
+  assert.match(source, /{{ loyalty\.member\.available }} points disponibles/)
+  const { hasPhoneAccess } = options.computed
+  assert.ok(!hasPhoneAccess.call({ shopId: 7, loyalty: { phoneSession: { shopId: 6 }, member: { available: 37 } } }))
+  assert.ok(hasPhoneAccess.call({ shopId: 7, loyalty: { phoneSession: { shopId: 7 }, member: { available: 37 } } }))
 })
 test('QR metadata never adopts a previous member cookie and ignores a restaurant change', async () => {
   const options = load('components/loyalty/LoyaltyCheckout.vue').default
@@ -259,9 +325,56 @@ test('real Vue QR input invalidates immediately and a shop switch cannot publish
   assert.equal(input.clientPhonePoints, null); assert.equal(store.state.clientPhone.result, null)
   input.$destroy()
 })
-test('main navigation keeps Clients et fidélité and hides legacy loyalty, stock and product internals', () => {
+test('same-table bearer rotation preserves the checkout phone proof and reward', () => {
+  const loyalty = load('store/loyalty.js')
+  const clientPhone = load('store/clientPhone.js')
+  const page = load('pages/cart.vue').default
+  const { phoneLookupMixin } = load('helpers/clientPhone.js', { setTimeout: () => 1, clearTimeout() {} })
+  const store = new Vuex.Store({ state: { authenticated: true }, modules: {
+    users: { state: { user: { shopid: 7, service_point_id: 31, access: 2, session_subject: 'service_point', order_source: 'table_qr', token: 'first', qrSessionReady: true } } },
+    clientPhone: { ...clientPhone, state: clientPhone.state() },
+    loyalty: { ...loyalty, state: loyalty.state() },
+  } })
+  const input = new Vue({
+    mixins: [phoneLookupMixin],
+    data: () => ({ formuser: { phone: '0612345678' }, loyaltyReward: { rewardId: 'reward' } }),
+    computed: { phoneLookupInput: page.computed.phoneLookupInput, phoneLookupEnabled: page.computed.phoneLookupEnabled, checkoutShopId: () => 7 },
+    beforeCreate() { this.$store = store },
+    methods: { invalidatePhoneLoyalty: page.methods.invalidatePhoneLoyalty },
+  })
+  store.commit('loyalty/PHONE_RESULT', { member: { id: 'member' }, session: { shopId: 7, memberId: 'member' } })
+  store.state.users.user.token = 'second'
+  assert.equal(store.state.loyalty.phoneSession.memberId, 'member')
+  assert.equal(input.loyaltyReward.rewardId, 'reward')
+
+  store.state.users.user.service_point_id = 32
+  assert.equal(store.state.loyalty.phoneSession, null)
+  assert.equal(input.loyaltyReward, null)
+  input.$destroy()
+})
+test('an in-flight QR loyalty enrollment survives only a refresh for its own table', async () => {
+  const loyalty = load('store/loyalty.js')
+  for (const otherTable of [false, true]) {
+    const pending = deferred()
+    const store = new Vuex.Store({ state: { authenticated: true }, modules: {
+      users: { state: { user: { shopid: 7, service_point_id: 31, access: 2, session_subject: 'service_point', order_source: 'table_qr', token: 'first' } } },
+      loyalty: { ...loyalty, state: loyalty.state() },
+    } })
+    store.$customerApi = { request: () => pending.promise }
+    const request = store.dispatch('loyalty/enrollPhone', { shopId: 7, phone: '0612345678' })
+    store.state.users.user.token = 'second'
+    if (otherTable) store.state.users.user.service_point_id = 32
+    pending.finish({ member: { id: 'member' }, session: { subject: 'loyalty', shopId: 7, memberId: 'member' } })
+    await request
+    assert.equal(store.state.loyalty.busy, false)
+    assert.equal(store.state.loyalty.phoneSession?.memberId || null, otherTable ? null : 'member')
+  }
+})
+test('main navigation keeps Clients and hides legacy loyalty, stock and product internals', () => {
   const list = load('helpers/listdashboard.js').default.computed.list.call({ shopId: 7, shop_name: 'Restaurant' })
   for (const routeName of ['fidelite', 'stocks', 'categories', 'customizations']) assert.equal(list.find(row => row.routeName === routeName).hiddenFromMainNavigation, true)
-  assert.equal(list.find(row => row.routeName === 'clients').hiddenFromMainNavigation, undefined)
+  const clients = list.find(row => row.routeName === 'clients')
+  assert.equal(clients.title, 'Clients')
+  assert.equal(clients.hiddenFromMainNavigation, undefined)
   assert.match(fs.readFileSync(path.join(root, 'pages/fidelite.vue'), 'utf8'), /\/clients\?tab=programme/)
 })

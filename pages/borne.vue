@@ -241,7 +241,7 @@
               type="warning"
               dense
             >
-              TPE indisponible : aucun TPE Stripe actif n'est affecté à cette borne.
+              TPE indisponible : aucun {{ selectedTerminalProvider === 'mollie' ? 'TPE Mollie' : 'TPE Stripe' }} actif n'est affecté à cette borne.
             </v-alert>
             <div
               v-if="kioskStep === 'payment' && !terminalPaymentInProgress"
@@ -585,7 +585,7 @@
 
 <script>
 import price from '@/helpers/price'
-import { terminalReaderLabel } from '@/helpers/stripeTerminal'
+import { terminalReaderLabel, terminalProvider, terminalPaymentMethod, terminalPaymentReference } from '@/helpers/stripeTerminal'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
 import LoyaltyKiosk from '@/components/loyalty/LoyaltyKiosk.vue'
 import { applyServerQuoteToCart } from '@/helpers/customizations'
@@ -653,9 +653,12 @@ export default {
       repriceConfirmation: false,
       confirmation: null,
       kioskTerminalReader: null,
+      kioskTerminalReaderRequest: 0,
       kioskTerminalPayment: null,
+      kioskTerminalAttemptProvider: null,
       kioskTerminalPollingTimer: null,
       kioskTerminalSessionTimer: null,
+      kioskTerminalTimedOut: false,
       terminalClientOrderToken: null,
       keyboardUppercase: true,
       exitDialog: false,
@@ -690,6 +693,12 @@ export default {
     },
     servicePointId() {
       return Number(this.currentUser.service_point_id) || null
+    },
+    kioskTerminalStorageKey() {
+      const shopId = Number(this.currentUser.shopid)
+      const pointId = this.servicePointId
+      return Number.isSafeInteger(shopId) && shopId > 0 && Number.isSafeInteger(pointId) && pointId > 0
+        ? `kiosk-terminal:${shopId}:${pointId}` : null
     },
     servicePointError() {
       return this.servicePointId
@@ -819,9 +828,16 @@ export default {
     },
     loyaltyTotal() { return this.loyaltySelection && this.loyaltySelection.confirmed ? this.loyaltySelection.totalCents / 100 : this.total },
     loyaltyIsFree() { return !!(this.loyaltySelection && this.loyaltySelection.confirmed && this.loyaltySelection.totalCents === 0) },
+    activeTerminalProvider() {
+      return terminalProvider(this.$store.get('shop/active_payment_provider'))
+    },
+    selectedTerminalProvider() {
+      return this.kioskTerminalAttemptProvider || this.activeTerminalProvider
+    },
     terminalCardAvailable() {
       return Boolean(
         this.kioskTerminalReader &&
+          terminalProvider(this.kioskTerminalReader) === this.selectedTerminalProvider &&
           this.kioskTerminalReader.status === 'online'
       )
     },
@@ -859,13 +875,18 @@ export default {
       )
     },
   },
+  watch: {
+    selectedTerminalProvider() { this.loadKioskTerminalReader() },
+  },
   async mounted() {
+    const restoredPaymentId = this.restoreKioskTerminalPayment()
     await Promise.all([
       this.$store.dispatch('products/getProducts'),
       this.$store.dispatch('shop/getCurrentShopInfo'),
     ])
     this.activeCategory = this.categories[0] || ''
     this.startWelcomeAnimationRotation()
+    if (restoredPaymentId) await this.pollKioskTerminalPayment(restoredPaymentId)
     await this.loadKioskTerminalReader()
   },
   beforeDestroy() {
@@ -873,9 +894,31 @@ export default {
     this.clearExitDialogTimer()
     this.clearConfirmationReturnTimer()
     this.clearKioskTerminalSessionTimeout()
-    this.resetTerminalPaymentState()
+    this.resetTerminalPaymentState({ preserveRecovery: true })
   },
   methods: {
+    rememberKioskTerminalPayment(payment) {
+      const key = this.kioskTerminalStorageKey
+      if (!key || typeof sessionStorage === 'undefined') return
+      try {
+        if (payment) sessionStorage.setItem(key, JSON.stringify({ id: payment.id, provider: terminalProvider(payment) }))
+        else sessionStorage.removeItem(key)
+      } catch (_) {}
+    },
+    restoreKioskTerminalPayment() {
+      const key = this.kioskTerminalStorageKey
+      if (!key || typeof sessionStorage === 'undefined') return null
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(key))
+        if (!saved || !Number.isSafeInteger(saved.id) || saved.id < 1 || !['stripe', 'mollie'].includes(saved.provider)) return null
+        this.kioskTerminalPayment = { id: saved.id, provider: saved.provider, outcome: 'pending' }
+        this.kioskTerminalAttemptProvider = saved.provider
+        this.kioskStep = 'payment'
+        this.checkoutAlertType = 'info'
+        this.checkoutErrorMessage = 'Vérification du paiement sur le TPE.'
+        return saved.id
+      } catch (_) { return null }
+    },
     refreshKioskPage() {
       if (
         typeof window !== 'undefined' &&
@@ -906,14 +949,17 @@ export default {
       this.exitLoading = false
     },
     async loadKioskTerminalReader() {
+      const request = ++this.kioskTerminalReaderRequest
       if (!this.showStripePayment) {
         this.kioskTerminalReader = null
         return null
       }
-      const reader = await this.$store.dispatch(
-        'stripeTerminal/getKioskCurrentReader'
-      )
-      this.kioskTerminalReader = reader || null
+      const provider = this.selectedTerminalProvider
+      const reader = await this.$store.dispatch('stripeTerminal/getKioskCurrentReader',
+        provider === this.activeTerminalProvider ? undefined : provider)
+      if (request === this.kioskTerminalReaderRequest && provider === this.selectedTerminalProvider) {
+        this.kioskTerminalReader = reader || null
+      }
       return this.kioskTerminalReader
     },
     clearExitDialogTimer() {
@@ -1188,14 +1234,21 @@ export default {
       this.checkoutErrorMessage = ''
       this.checkoutAlertType = 'error'
       this.checkoutLoading = 'terminal'
+      const provider = this.selectedTerminalProvider
+      this.kioskTerminalAttemptProvider = provider
       try {
         const payment = await this.$store.dispatch(
           'stripeTerminal/startKioskPayment',
-          this.buildPayload('stripe_terminal', false, true)
+          {
+            ...this.buildPayload(terminalPaymentMethod(provider), false, true),
+            ...(provider === 'mollie' && { provider }),
+          }
         )
         if (!payment) {
+          const error = this.$store.get('stripeTerminal/error')
+          if (error?.code === 'PAYMENT_PROVIDER_CHANGED') this.resetTerminalPaymentState()
           this.handleCheckoutFailure(
-            this.$store.get('stripeTerminal/error'),
+            error,
             'Impossible de lancer le paiement sur le TPE.'
           )
           return
@@ -1213,11 +1266,16 @@ export default {
     async resolveTerminalPayment(payment) {
       if (!payment) return
       this.kioskTerminalPayment = payment
+      if (terminalProvider(payment) === 'mollie' && payment.outcome === 'canceled') {
+        return this.handleCanceledKioskTerminalPayment(payment)
+      }
       if (payment.outcome === 'pending') {
+        this.rememberKioskTerminalPayment(payment)
         this.scheduleKioskTerminalPolling(payment.id)
         this.scheduleKioskTerminalSessionTimeout(payment.id)
         this.checkoutAlertType = 'info'
-        this.checkoutErrorMessage = 'Paiement en attente sur le TPE Stripe.'
+        this.checkoutErrorMessage = terminalProvider(payment) === 'mollie'
+          ? 'Paiement en attente sur le TPE Mollie.' : 'Paiement en attente sur le TPE Stripe.'
         return
       }
       await this.finishTerminalPayment(payment)
@@ -1258,52 +1316,68 @@ export default {
 
       this.clearKioskTerminalPolling()
       this.clearKioskTerminalSessionTimeout()
+      this.kioskTerminalTimedOut = true
       this.checkoutLoading = 'terminal-timeout'
+      const reference = terminalPaymentReference(paymentId, this.kioskTerminalPayment)
+      let payment
       try {
-        const payment = await this.$store.dispatch(
+        payment = await this.$store.dispatch(
           'stripeTerminal/refreshKioskPayment',
-          paymentId
+          reference
         )
-        if (payment && payment.outcome !== 'pending') {
-          await this.finishTerminalPayment(payment)
-          this.checkoutLoading = null
-          await this.resetKiosk()
-          return
-        }
       } catch (error) {}
 
-      try {
-        const canceled = await this.$store.dispatch(
-          'stripeTerminal/cancelKioskPayment',
-          paymentId
-        )
-        if (canceled && canceled.outcome === 'canceled') {
-          await this.handleCanceledKioskTerminalPayment(canceled, {
-            preserveMessage: true,
-          })
-        }
-      } catch (error) {}
+      if (!payment || payment.outcome === 'pending') {
+        try {
+          payment = await this.$store.dispatch('stripeTerminal/cancelKioskPayment', reference)
+        } catch (error) {}
+      }
+
+      if (payment && payment.outcome !== 'pending') {
+        await this.finishExpiredKioskTerminalPayment(payment)
+        return
+      }
 
       this.checkoutAlertType = 'warning'
       this.checkoutErrorMessage =
-        'Session TPE expiree. Retour a une nouvelle commande.'
+        'Session TPE expirée. Annulation en attente de confirmation.'
+      this.checkoutLoading = null
+      this.scheduleKioskTerminalPolling(paymentId)
+    },
+    async finishExpiredKioskTerminalPayment(payment) {
+      if (payment.outcome === 'canceled') {
+        await this.handleCanceledKioskTerminalPayment(payment, { preserveMessage: true })
+      } else {
+        await this.finishTerminalPayment(payment)
+      }
       this.checkoutLoading = null
       await this.resetKiosk()
     },
     async pollKioskTerminalPayment(paymentId) {
-      if (!paymentId || this.checkoutFinalized) return
+      if (!paymentId || this.checkoutFinalized ||
+          (this.kioskTerminalPayment && this.kioskTerminalPayment.id !== paymentId)) return
       this.checkoutLoading = 'terminal-poll'
       try {
         const payment = await this.$store.dispatch(
           'stripeTerminal/refreshKioskPayment',
-          paymentId
+          terminalPaymentReference(paymentId, this.kioskTerminalPayment)
         )
-        if (payment) await this.resolveTerminalPayment(payment)
+        if (payment && this.kioskTerminalTimedOut && payment.outcome !== 'pending') {
+          await this.finishExpiredKioskTerminalPayment(payment)
+        } else if (payment && !this.kioskTerminalTimedOut) {
+          await this.resolveTerminalPayment(payment)
+        } else if (!payment && this.$store.get('stripeTerminal/error')?.code === 'TERMINAL_PAYMENT_NOT_FOUND') {
+          this.resetTerminalPaymentState()
+          this.kioskStep = 'welcome'
+        } else if (this.terminalPaymentInProgress) {
+          this.scheduleKioskTerminalPolling(paymentId)
+        }
       } finally {
         this.checkoutLoading = null
       }
     },
     async finishTerminalPayment(payment) {
+      this.rememberKioskTerminalPayment(null)
       this.clearKioskTerminalPolling()
       this.clearKioskTerminalSessionTimeout()
       this.kioskTerminalPayment = payment
@@ -1442,12 +1516,10 @@ export default {
           this.shopInfo.service_point_printer_ip || this.shopInfo.shop_printer_ip
         const orderPrinted = sendOrderTicket({
           payload: orderPayload,
-          smartPrint:
-            this.shopInfo.service_point_smart_print_app ||
-            this.shopInfo.smart_print_app,
-          printerIp:
-            this.shopInfo.service_point_printer_ip ||
-            this.shopInfo.shop_printer_ip,
+          smartPrint,
+          printerIp,
+          kitchenPrinterMode: this.$store.get('shop/kitchen_printer_mode'),
+          kitchenPrinterIp: this.$store.get('shop/kitchen_printer_ip'),
           dispatch: this.$store.dispatch,
         })
         if (outcome !== 'paid') return orderPrinted
@@ -1475,10 +1547,13 @@ export default {
         return false
       }
     },
-    resetTerminalPaymentState() {
+    resetTerminalPaymentState({ preserveRecovery = false } = {}) {
+      if (!preserveRecovery) this.rememberKioskTerminalPayment(null)
       this.clearKioskTerminalPolling()
       this.clearKioskTerminalSessionTimeout()
       this.kioskTerminalPayment = null
+      this.kioskTerminalAttemptProvider = null
+      this.kioskTerminalTimedOut = false
       this.terminalClientOrderToken = null
       this.$store.dispatch('stripeTerminal/resetPayment')
     },
@@ -1531,7 +1606,7 @@ export default {
       try {
         const payment = await this.$store.dispatch(
           'stripeTerminal/cancelKioskPayment',
-          paymentId
+          terminalPaymentReference(paymentId, this.kioskTerminalPayment)
         )
         if (!payment) {
           this.checkoutAlertType = 'error'

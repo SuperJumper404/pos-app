@@ -53,7 +53,7 @@
       </div>
     </section>
     <v-card v-if="!loadPage" ref="ordersCard" outlined class="orders-card full-width">
-      <v-app-bar flat color="white" light class="orders-toolbar">
+      <v-app-bar flat color="white" light class="orders-toolbar se-order-toolbar">
         <div class="orders-kitchen-control kitchen-toggle">
           <v-switch
             :input-value="isKitchenClosed"
@@ -104,7 +104,7 @@
           'items-per-page-options': [10, 15, 20, { text: 'ALL', value: -1 }],
           'items-per-page-text': 'Commandes par page',
         }"
-        class="orders-table"
+        class="orders-table se-order-table se-order-table--comfortable"
         show-select
         @click:row="openOrderDetail"
       >
@@ -112,11 +112,9 @@
           <div class="order-reference">
             <div class="order-reference__number">
               #{{ item.ordernumber }}
-              <v-chip v-if="item.fulfillment_type === 'delivery'" small color="warning" dark title="Livraison">
-                <v-icon x-small left>mdi-truck-delivery</v-icon>Livraison
-              </v-chip>
+              <DeliveryStatus v-if="isDeliveryOrder(item)" :value="item.delivery_status" order-reference />
               <v-chip
-                v-if="isTakeawayOrder(item)"
+                v-else-if="isTakeawayOrder(item)"
                 small
                 color="warning"
                 dark
@@ -136,43 +134,10 @@
           <div class="orders-total-cell">{{ formatCurrency(item.subtotal) }}</div>
         </template>
         <template #[`item.payment_status`]="{ item }">
-          <v-chip
-            dark
-            :color="paymentStatusColor(item)"
-            class="orders-data-chip"
-          >
-            {{ paymentStatusText(item) }}
-          </v-chip>
+          <OrderPaymentStatus :order="item" />
         </template>
         <template #[`item.status`]="{ item }">
-          <v-chip
-            v-if="item.status === 1"
-            color="grey"
-            class="orders-data-chip"
-          >
-            En attente
-          </v-chip>
-          <v-chip
-            v-if="item.status === 2"
-            color="success"
-            class="orders-data-chip"
-          >
-            En préparation
-          </v-chip>
-          <v-chip
-            v-if="item.status === 3"
-            color="primary"
-            class="orders-data-chip"
-          >
-            Terminée
-          </v-chip>
-          <v-chip
-            v-if="item.status === 4"
-            color="warning"
-            class="orders-data-chip"
-          >
-            Annulée
-          </v-chip>
+          <OrderPreparationStatus :value="item.status" />
         </template>
         <template #[`item.actions`]="{ item }">
           <div class="orders-actions">
@@ -181,7 +146,7 @@
                 outlined
                 small
                 color="success"
-                class="orders-action-btn orders-action-btn--approve text-none"
+                class="orders-action-btn orders-action-btn--approve se-order-action text-none"
                 @click.stop="btnApprove(item)"
                 >
                 Valider <v-icon small right>mdi-check-circle</v-icon>
@@ -192,7 +157,7 @@
                 outlined
                 small
                 color="primary"
-                class="orders-action-btn orders-action-btn--finish text-none"
+                class="orders-action-btn orders-action-btn--finish se-order-action text-none"
                 @click.stop="btnFinish(item.id)"
                 >Prête <v-icon small right>mdi-check-circle</v-icon>
               </v-btn>
@@ -202,7 +167,7 @@
                 outlined
                 small
                 color="default"
-                class="orders-action-btn orders-action-btn--details text-none"
+                class="orders-action-btn orders-action-btn--details se-order-action se-order-action--details text-none"
                 @click.stop="openOrderDetail(item)"
                 >Détails
                 <v-icon small right>mdi-information-outline</v-icon>
@@ -213,7 +178,7 @@
                 outlined
                 small
                 color="primaryPurple"
-                class="orders-action-btn orders-action-btn--print text-none"
+                class="orders-action-btn orders-action-btn--print se-order-action text-none"
                 :disabled="isOrderPrinting(item)"
                 :loading="isOrderPrinting(item)"
                 @click.stop="printOrderDetails(item)"
@@ -224,11 +189,10 @@
                 outlined
                 small
                 color="error"
-                class="orders-action-btn orders-action-btn--danger text-none"
+                class="orders-action-btn orders-action-btn--danger se-order-action text-none"
                 @click.stop="btnCancel(item)"
                 >{{
-                  item.payment_provider === 'stripe' &&
-                  item.payment_status === 'paid'
+                  isProviderRefundable(item)
                     ? 'Rembourser'
                     : 'Annuler'
                 }}
@@ -274,6 +238,7 @@
             <div class="orders-lane-order__main">
               <div class="orders-lane-order__number">
                 #{{ order.ordernumber }}
+                <DeliveryStatus v-if="isDeliveryOrder(order)" :value="order.delivery_status" order-reference />
               </div>
               <div class="orders-lane-order__meta">
                 {{ order.service_point_name || 'Sans table' }}
@@ -367,6 +332,9 @@
   </v-container>
 </template>
 <script>
+import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
+import OrderPaymentStatus from '@/components/orders/OrderPaymentStatus.vue'
+import OrderPreparationStatus from '@/components/orders/OrderPreparationStatus.vue'
 import formatdate from '@/helpers/formatdate'
 import moment from 'moment'
 import price from '@/helpers/price'
@@ -374,11 +342,9 @@ import {
   buildOrderTicketPayload,
   sendOrderTicket,
 } from '@/helpers/orderTicket'
-const {
-  getPaymentStatusText,
-  getPaymentStatusColor,
-} = require('@/helpers/paymentStatus')
+const { isProviderRefundable } = require('@/helpers/paymentStatus')
 export default {
+  components: { DeliveryStatus, OrderPaymentStatus, OrderPreparationStatus },
   mixins: [formatdate, price],
   middleware: 'auth',
   data() {
@@ -528,11 +494,7 @@ export default {
     },
     isPendingCancelRefund() {
       const item = this.pendingCancelOrder
-      return (
-        item &&
-        item.payment_provider === 'stripe' &&
-        item.payment_status === 'paid'
-      )
+      return isProviderRefundable(item)
     },
     cancelDialogTitle() {
       return this.isPendingCancelRefund ? 'Remboursement' : 'Annulation'
@@ -555,7 +517,7 @@ export default {
     this.loadPage = true
     Promise.all([
       this.$store.dispatch('orders/getAllOrder'),
-      this.$store.dispatch('shop/getShopInfo'),
+      this.$store.dispatch('shop/getCurrentShopInfo'),
     ]).finally(() => {
       this.loadPage = false
       this.$nextTick(this.applyFit)
@@ -573,6 +535,7 @@ export default {
     if (this.fitRaf) cancelAnimationFrame(this.fitRaf)
   },
   methods: {
+    isProviderRefundable,
     countOrdersByStatus(status) {
       return this.dataOrders.filter((order) => order.status === status).length
     },
@@ -605,7 +568,7 @@ export default {
     },
     openOrderDetail(item) {
       if (!item || !item.id) return
-      this.$router.push(`orders/detail/${item.id}`)
+      this.$router.push(`/orders/detail/${item.id}`)
     },
     isOrderPrinting(order) {
       return Boolean(order && this.printingOrderIds[order.id])
@@ -625,8 +588,10 @@ export default {
     unlockOrderPrint(order) {
       this.$delete(this.printingOrderIds, order.id)
     },
+    isDeliveryOrder(item) {
+      return item.fulfillment_type === 'delivery' || item.delivery_id != null
+    },
     isTakeawayOrder(item) {
-      if (item && item.fulfillment_type === 'delivery') return false
       return [true, 1, '1'].includes(item && item.is_takeaway)
     },
     async toggleKitchenClosed(value) {
@@ -655,20 +620,14 @@ export default {
           shopInfo: this.shopInfo,
         })
 
-        if (this.shopInfo.smart_print_app) {
-          sendOrderTicket({
-            payload,
-            smartPrint: true,
-            printerIp: this.shopInfo.shop_printer_ip,
-            dispatch: this.$store.dispatch,
-          })
-        } else {
-          sendOrderTicket({
-            payload,
-            smartPrint: false,
-            dispatch: this.$store.dispatch,
-          })
-        }
+        sendOrderTicket({
+          payload,
+          smartPrint: this.shopInfo.smart_print_app,
+          printerIp: this.shopInfo.shop_printer_ip,
+          kitchenPrinterMode: this.$store.get('shop/kitchen_printer_mode'),
+          kitchenPrinterIp: this.$store.get('shop/kitchen_printer_ip'),
+          dispatch: this.$store.dispatch,
+        })
       } catch (error) {
         this.$store.dispatch('notifications/error', {
           message: error.message || "L'impression a échoué.",
@@ -705,10 +664,15 @@ export default {
       this.$store.dispatch('orders/getAllOrder')
     },
     deleteSelectedOrders() {
+      const ordinaryOrders = this.selectedOrders.filter(order => !this.isDeliveryOrder(order))
+      if (ordinaryOrders.length !== this.selectedOrders.length) {
+        this.$store.dispatch('notifications/info', 'Les commandes en livraison s’annulent depuis le menu Livraison.')
+      }
+      if (!ordinaryOrders.length) return
       this.deleteLoading = true
 
       Promise.all(
-        this.selectedOrders.map((element) =>
+        ordinaryOrders.map((element) =>
           this.$store.dispatch('orders/deleteOrder', {
             id: element.id,
             notify: false,
@@ -718,7 +682,6 @@ export default {
         .then((results) => {
           const deletedOrders = results.filter(Boolean).length
           this.selectedOrders = []
-          this.deleteLoading = false
           if (deletedOrders) {
             this.$store.dispatch('notifications/success', {
               message:
@@ -729,6 +692,7 @@ export default {
           }
         })
         .finally(() => {
+          this.deleteLoading = false
           this.$store.dispatch('orders/getAllOrder')
         })
     },
@@ -777,14 +741,12 @@ export default {
       const item = this.pendingCancelOrder
       if (!item) return
       this.cancelLoading = true
-      if (
-        item.payment_provider === 'stripe' &&
-        item.payment_status === 'paid'
-      ) {
+      if (isProviderRefundable(item)) {
         const refunded = await this.$store.dispatch(
           'orders/refundStripeOrder',
           {
             id: item.id,
+            paymentProvider: item.payment_provider,
           }
         )
         if (refunded) {
@@ -867,12 +829,6 @@ export default {
         this.resizeObserver.observe(card)
         this.observing = true
       }
-    },
-    paymentStatusText(item) {
-      return getPaymentStatusText(item)
-    },
-    paymentStatusColor(item) {
-      return getPaymentStatusColor(item)
     },
     shouldAutoPrintOrderTickets() {
       return [true, 1, '1', 'true'].includes(
@@ -1428,6 +1384,7 @@ export default {
   align-items: center;
   color: var(--se-color-text);
   display: flex;
+  flex-wrap: wrap;
   font-size: var(--se-font-body);
   font-weight: var(--se-weight-bold);
   gap: 7px;
@@ -1527,10 +1484,6 @@ export default {
   margin-top: 20px;
 }
 
-.orders-toolbar {
-  border-bottom: 1px solid var(--se-color-border-soft) !important;
-}
-
 ::v-deep .orders-toolbar .v-toolbar__content {
   min-height: 64px;
   padding: 10px 14px !important;
@@ -1570,8 +1523,7 @@ export default {
   width: 560px !important;
 }
 
-.orders-bulk-delete,
-.orders-action-btn {
+.orders-bulk-delete {
   border-radius: var(--se-radius-sm) !important;
   font-weight: var(--se-weight-semibold);
   letter-spacing: 0;
@@ -1583,27 +1535,6 @@ export default {
 
 .orders-table {
   color: var(--se-color-text-body);
-}
-
-/* Bug connu Vuetify (#10164) : les entetes de v-data-table se desalignent
-   selon la largeur quand une cellule d'entete passe sur 2 lignes. On force le
-   non-retour a la ligne et un alignement vertical coherent entete/corps. */
-::v-deep .v-data-table-header th {
-  background: var(--se-color-surface-muted);
-  color: var(--se-color-text-muted) !important;
-  font-size: var(--se-font-caption) !important;
-  font-weight: var(--se-weight-bold) !important;
-  letter-spacing: 0;
-  white-space: nowrap;
-  vertical-align: middle;
-}
-
-::v-deep .v-data-table td {
-  border-bottom: 1px solid var(--se-color-border-soft) !important;
-  color: var(--se-color-text-body);
-  font-size: var(--se-font-small);
-  height: 64px;
-  vertical-align: middle;
 }
 
 ::v-deep .orders-table tbody tr {
@@ -1630,6 +1561,7 @@ export default {
   align-items: center;
   color: var(--se-color-text);
   display: flex;
+  flex-wrap: wrap;
   font-size: var(--se-font-title-sm);
   font-weight: var(--se-weight-bold);
   gap: 7px;
@@ -1674,10 +1606,6 @@ export default {
 
 .orders-action-btn {
   min-height: 32px;
-}
-
-.orders-action-btn--details {
-  color: var(--se-color-text-body) !important;
 }
 
 .orders-action-btn--danger {

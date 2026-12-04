@@ -15,7 +15,7 @@ assert.match(
 )
 assert.match(
   ordersSource,
-  /class="orders-toolbar"[\s\S]*?class="orders-toolbar__actions"/,
+  /class="orders-toolbar se-order-toolbar"[\s\S]*?class="orders-toolbar__actions"/,
   'orders page must expose a structured toolbar'
 )
 assert.match(
@@ -30,18 +30,21 @@ assert.match(
 )
 assert.match(
   ordersSource,
-  /class="orders-table"[\s\S]*?class="orders-actions"/,
+  /class="orders-table se-order-table se-order-table--comfortable"[\s\S]*?class="orders-actions"/,
   'orders data table must use premium table and grouped row actions'
 )
 assert.match(
   ordersSource,
-  /v-if="item\.status === 1"[\s\S]*?color="grey"[\s\S]*?En attente[\s\S]*?v-if="item\.status === 2"[\s\S]*?color="success"[\s\S]*?En préparation[\s\S]*?v-if="item\.status === 3"[\s\S]*?color="primary"[\s\S]*?Terminée[\s\S]*?v-if="item\.status === 4"[\s\S]*?color="warning"[\s\S]*?Annulée/,
-  'order status chips must keep the original status colors'
+  /<OrderPreparationStatus :value="item\.status"\s*\/>/,
+  'order preparation uses the same chip as delivery'
 )
+const { component: preparationChip } = require('./helpers/vue-component')('components/orders/OrderPreparationStatus.vue')
+assert.deepStrictEqual([1, 2, 3, 4].map(value => preparationChip.computed.display.call({ value }).color),
+  ['grey', 'success', 'primary', 'warning'], 'order status chips keep the original status colors')
 assert.match(
   ordersSource,
-  /:color="paymentStatusColor\(item\)"[\s\S]*?class="orders-data-chip"/,
-  'order payment chips must keep the original chip class'
+  /<OrderPaymentStatus :order="item"\s*\/>/,
+  'order payments must use the same chip as delivery payments'
 )
 assert.match(
   ordersSource,
@@ -70,7 +73,7 @@ assert.match(
 )
 assert.match(
   ordersSource,
-  /openOrderDetail\(item\)[\s\S]*?\$router\.push\(`orders\/detail\/\$\{item\.id\}`\)/,
+  /openOrderDetail\(item\)[\s\S]*?\$router\.push\(`\/orders\/detail\/\$\{item\.id\}`\)/,
   'orders row click handler must route to the order detail page'
 )
 assert.match(
@@ -90,12 +93,12 @@ assert.doesNotMatch(
 )
 assert.match(
   ordersSource,
-  /class="orders-table"[\s\S]*?class="orders-lanes"[\s\S]*?v-for="lane in orderLanes"[\s\S]*?'orders-lane-card'/,
+  /class="orders-table se-order-table se-order-table--comfortable"[\s\S]*?class="orders-lanes"[\s\S]*?v-for="lane in orderLanes"[\s\S]*?'orders-lane-card'/,
   'orders workflow mode must expose status lanes below the table'
 )
 assert.match(
   ordersSource,
-  /orderLanes\(\)[\s\S]*?label: 'En attente'[\s\S]*?label: 'En preparation'[\s\S]*?label: 'Terminees \/ Annulees'[\s\S]*?laneOrders\(lane\)[\s\S]*?waiting: \(order\) => order\.status === 1[\s\S]*?preparing: \(order\) => order\.status === 2[\s\S]*?closed: \(order\) => \[3, 4\]\.includes\(order\.status\)/,
+  /orderLanes\(\)[\s\S]*?label: 'En attente'[\s\S]*?label: 'En préparation'[\s\S]*?label: 'Terminees \/ Annulees'[\s\S]*?laneOrders\(lane\)[\s\S]*?waiting: \(order\) => order\.status === 1[\s\S]*?preparing: \(order\) => order\.status === 2[\s\S]*?closed: \(order\) => \[3, 4\]\.includes\(order\.status\)/,
   'orders workflow mode must compute lane groups by status'
 )
 assert.doesNotMatch(

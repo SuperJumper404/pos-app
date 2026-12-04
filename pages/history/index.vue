@@ -77,15 +77,22 @@
         </template>
         <template #[`item.ordernumber`]="{ item }">
           <template v-if="item.entryType === 'terminal_payment'">
-            <div class="history-terminal-label"><v-icon small color="primary">mdi-contactless-payment</v-icon><strong>Paiement TPE</strong></div>
+            <div class="history-terminal-label"><v-icon small color="primary">mdi-contactless-payment</v-icon><strong>Paiement TPE{{ item.terminalPayment.provider === 'mollie' ? ' Mollie' : '' }}</strong></div>
             <div class="text-caption">{{ item.ordernumber || `TPE #${item.id}` }} · {{ item.readerLabel || `Terminal #${item.terminalPayment.readerId}` }}</div>
           </template>
           <div v-else-if="item.entryType === 'settlement'" class="font-weight-medium">
             Ticket groupé · {{ item.archivedOrders.map(order => '#' + (order.ordernumber || order.id)).join(', ') }}
           </div>
           <template v-else>
-            <div>#{{ item.ordernumber }}</div>
-            <TakeawayChip :value="item.is_takeaway" :fulfillment-type="item.fulfillment_type" />
+            <div class="history-order-reference">
+              <span>#{{ item.ordernumber }}</span>
+              <DeliveryStatus
+                v-if="isDeliveryOrder(item)"
+                :value="item.delivery_status || undefined"
+                :order-reference="!item.delivery_status"
+              />
+              <TakeawayChip v-else :value="item.is_takeaway" small show-icon :icon-size="12" />
+            </div>
           </template>
         </template>
         <template #expanded-item="{ item }">
@@ -108,6 +115,7 @@
           <td v-if="item.entryType === 'order'" :colspan="headers.length + 1">
             <v-progress-linear v-if="detailsLoadingIds.includes(item.id)" indeterminate color="primary" aria-label="Chargement des détails de commande" />
             <v-alert v-if="detailsErrorIds.includes(item.id)" type="error" text dense>Les détails de cette commande sont indisponibles. <v-btn small text @click="loadOrderDetails(item)">Réessayer</v-btn></v-alert>
+            <OrderCustomerContact :order="getArchivedOrderDetailsByOrderId(item.id)[0] || item" class="my-3" />
             <v-card
               v-for="(itm, i) in getArchivedOrderDetailsByOrderId(item.id)"
               :key="i"
@@ -322,6 +330,8 @@
 </template>
 <script>
 import TakeawayChip from '@/components/orders/TakeawayChip'
+import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
+import OrderCustomerContact from '@/components/orders/OrderCustomerContact.vue'
 import VatBreakdown from '@/components/orders/VatBreakdown'
 import TerminalPaymentAttachments from '@/components/history/TerminalPaymentAttachments.vue'
 import formatdate from '@/helpers/formatdate'
@@ -334,7 +344,7 @@ const {
 } = require('@/helpers/paymentStatus')
 const { attemptStorageKey, positiveId, terminalStatusText, terminalStatusColor } = require('@/helpers/standaloneTerminal')
 export default {
-  components: { TakeawayChip, VatBreakdown, TerminalPaymentAttachments },
+  components: { TakeawayChip, DeliveryStatus, VatBreakdown, TerminalPaymentAttachments, OrderCustomerContact },
   mixins: [formatdate, price],
   middleware: 'auth',
   data() {
@@ -460,6 +470,9 @@ export default {
   },
 
   methods: {
+    isDeliveryOrder(item) {
+      return item.fulfillment_type === 'delivery' || item.delivery_id != null || Boolean(item.delivery_status)
+    },
     queueEntries() {
       if (!this.historyReady) return
       if (this.searchTimer) clearTimeout(this.searchTimer)
@@ -574,6 +587,11 @@ export default {
 .history-action-button { max-width: 100%; letter-spacing: normal; }
 .history-attachments-button { padding-right: 10px !important; padding-left: 10px !important; }
 @media (max-width: 600px) { .history-action-button { min-height: 44px; } }
+.history-order-reference { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.history-order-reference > span { white-space: nowrap; }
+@media (min-width: 1264px) {
+  .history-order-reference { flex-wrap: nowrap; min-width: max-content; }
+}
 .history-terminal-status.v-chip { background-color: var(--se-color-surface-muted) !important; color: var(--se-color-text) !important; }
 .history-terminal-status--succeeded.v-chip { background-color: var(--se-color-success-soft) !important; }
 .history-terminal-status--failed.v-chip { background-color: var(--se-color-danger-soft) !important; }

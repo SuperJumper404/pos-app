@@ -8,6 +8,17 @@
     <v-card v-if="loadPage" outlined class="orders-loading-card">
       <Loading />
     </v-card>
+    <v-alert v-if="unlistedReceipt" type="success" text role="status">
+      Commande reçue<span v-if="unlistedReceipt.orderNumber"> · n° {{ unlistedReceipt.orderNumber }}</span><span v-else> · Réf. {{ unlistedReceipt.orderId }}</span>.
+    </v-alert>
+    <v-alert v-if="ordersLoadFailed" type="warning" text role="status">
+      Le suivi des commandes est momentanément indisponible.
+      <v-btn small text class="text-none" :loading="loadPage" @click="refreshOrders(true)">Réessayer</v-btn>
+    </v-alert>
+    <v-alert v-if="tableAttemptPending" type="info" text role="status">
+      Une tentative est encore à vérifier.
+      <v-btn small text class="text-none" to="/cart">Reprendre le panier</v-btn>
+    </v-alert>
 
     <div
       v-if="dataOrdersFilteredByOrdersSent.length > 0"
@@ -126,7 +137,7 @@
       </v-card>
     </div>
 
-    <div v-else-if="!loadPage" class="orders-empty-state">
+    <div v-else-if="ordersLoaded && !loadPage && !ordersLoadFailed && !unlistedReceipt && !tableAttemptPending" class="orders-empty-state">
       <v-icon size="86" color="primary">mdi-room-service-outline</v-icon>
       <strong>Votre assiette est vide !</strong>
       <span>Vos commandes apparaîtront ici dès qu'elles seront envoyées.</span>
@@ -170,6 +181,8 @@ const {
   getPaymentStatusColor,
 } = require('@/helpers/paymentStatus')
 
+const { tableCheckoutIdentity, sameTableCheckout } = require('@/helpers/qrCheckoutRecovery')
+
 export default {
   components: { TakeawayChip },
   mixins: [formatdate, price],
@@ -182,6 +195,9 @@ export default {
   data() {
     return {
       loadPage: false,
+      ordersRefreshPending: false,
+      ordersLoaded: false,
+      ordersLoadFailed: false,
       deleteLoading: false,
       errMsg: false,
       polling: null,
@@ -265,7 +281,19 @@ export default {
       return this.$store.get('cart/allOrdersSent')
     },
     dataOrders() {
+      const scope = tableCheckoutIdentity(this.user)
+      const loadedScope = this.$store.get('orders/tableOrdersScope')
+      if ((scope || loadedScope) && !sameTableCheckout(scope, loadedScope)) return []
       return this.$store.get('orders/dataOrdersByUserId') || []
+    },
+    unlistedReceipt() {
+      if (!sameTableCheckout(tableCheckoutIdentity(this.user), this.$store.get('cart/tableCheckoutScope'))) return null
+      const receipt = this.$store.get('cart/tableCheckoutReceipt')
+      return receipt && !this.dataOrdersFilteredByOrdersSent.some(order => Number(order.id) === Number(receipt.orderId)) ? receipt : null
+    },
+    tableAttemptPending() {
+      return sameTableCheckout(tableCheckoutIdentity(this.user), this.$store.get('cart/tableCheckoutScope')) &&
+        ['pending', 'uncertain', 'accepted', 'stripe_prepared'].includes(this.$store.get('cart/clientOrderStatus'))
     },
     dataOrdersFilteredByOrdersSent() {
       const sentOrders = this.dataOrders.filter(this.orderIsSent)
@@ -318,28 +346,32 @@ export default {
     },
   },
   mounted() {
-    this.loadPage = true
     this.$store.dispatch('cart/hydrateOrdersSent')
+    this.refreshOrders(true)
     this.pollData()
-    this.$store
-      .dispatch('orders/getOrdersByUserId', {
-        servicePointId: this.clientServicePointId,
-      })
-      .finally(() => {
-        this.loadPage = false
-      })
   },
   beforeDestroy() {
     if (this.polling) clearInterval(this.polling)
   },
   methods: {
+    async refreshOrders(showLoading = false) {
+      if (this.ordersRefreshPending) return
+      this.ordersRefreshPending = true
+      this.loadPage = showLoading
+      try {
+        const loaded = await this.$store.dispatch('orders/getOrdersByUserId', { servicePointId: this.clientServicePointId })
+        this.ordersLoadFailed = loaded !== true
+        if (loaded === true) {
+          this.ordersLoaded = true
+          this.lastUpdate = moment(new Date())
+        }
+      } finally {
+        this.loadPage = false
+        this.ordersRefreshPending = false
+      }
+    },
     pollData() {
-      this.polling = setInterval(() => {
-        this.$store.dispatch('orders/getOrdersByUserId', {
-          servicePointId: this.clientServicePointId,
-        })
-        this.lastUpdate = moment(new Date())
-      }, 15000)
+      this.polling = setInterval(() => this.refreshOrders(), 15000)
     },
     orderTime(time) {
       return moment(new Date(time)).format('DD/MM à HH:mm')

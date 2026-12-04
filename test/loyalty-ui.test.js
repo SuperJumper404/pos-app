@@ -67,6 +67,24 @@ test('phone enrolment is absent on the kiosk and late replies cannot restore ano
   assert.equal(await pending, null); assert.equal(f.state.member, null)
 })
 
+test('a card with accrued points retries enrollment with the verified customer session', async () => {
+  const f = fixture(request => {
+    if (!request.csrfToken) throw Object.assign(new Error('Verification required'), { code: 'LOYALTY_PHONE_VERIFICATION_REQUIRED', status: 403 })
+    return { member: { id: phoneSession.memberId, balance: 30 }, program: { enabled: true }, session: phoneSession }
+  })
+  const originalSession = f.rootState.customer.session
+  f.rootState.customer.session = null
+  f.rootState.users.user = { shopid: 7, session_subject: 'service_point', order_source: 'table_qr', token: 'signed-table' }
+  const payload = { shopId: 7, phone: '06 12 34 56 78' }
+  assert.equal(await f.dispatch('enrollPhone', payload), null)
+  assert.equal(f.state.phoneToVerify, '+33612345678')
+  assert.equal(f.state.member, null)
+  f.rootState.customer.session = originalSession
+  assert.equal((await f.dispatch('enrollPhone', payload)).balance, 30)
+  assert.equal(f.calls.at(-1).csrfToken, originalSession.csrfToken)
+  assert.equal(f.state.phoneToVerify, '')
+})
+
 test('phone entry is the sole enrolment form in loyalty screens and submits no email or code', async () => {
   const file = path.join(root, 'components/loyalty/LoyaltyPhoneAccess.vue'); assert(fs.existsSync(file))
   const options = load('components/loyalty/LoyaltyPhoneAccess.vue').default; const calls = []

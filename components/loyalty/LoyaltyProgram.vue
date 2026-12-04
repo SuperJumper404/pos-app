@@ -6,8 +6,7 @@
       <v-alert v-if="saved" type="success" text role="status">Programme enregistré.</v-alert>
       <v-skeleton-loader v-if="opening" type="heading, paragraph, actions" />
       <template v-else-if="draft">
-        <v-tabs v-model="tab" class="mb-5" show-arrows><v-tab class="text-none">Programme et offres</v-tab><v-tab class="text-none">Carte Wallet</v-tab><v-tab class="text-none">Notifications</v-tab></v-tabs>
-        <v-form v-if="tab === 0" ref="programForm" @submit.prevent="save">
+        <v-form v-if="section === 'programme'" ref="programForm" @submit.prevent="save">
           <v-card outlined class="pa-5 mb-4">
             <h2 class="text-h6 mb-3">Règles de points</h2>
             <v-switch v-model="draft.enabled" label="Activer le programme de fidélité" :disabled="loyalty.busy" />
@@ -27,8 +26,8 @@
           </v-card>
           <v-btn type="submit" color="primary" class="text-none" :loading="loyalty.busy">Enregistrer le programme</v-btn>
         </v-form>
-        <LoyaltyCardEditor v-if="tab === 1" :program="draft" @saved="draft = $event" />
-        <LoyaltyCampaigns v-if="tab === 2" :recipient="recipient" @clear-recipient="$emit('clear-recipient')" />
+        <LoyaltyCardEditor v-else-if="section === 'wallet'" :program="draft" @saved="draft = $event" />
+        <LoyaltyCampaigns v-else-if="section === 'notifications'" :recipient="recipient" @clear-recipient="$emit('clear-recipient')" />
       </template>
       <v-alert v-else-if="!loyalty.error" type="info" text>Le programme n’a pas pu être chargé. <v-btn text class="text-none" :disabled="loyalty.busy" @click="load">Réessayer</v-btn></v-alert>
     </template>
@@ -40,8 +39,11 @@ import LoyaltyCampaigns from '@/components/loyalty/LoyaltyCampaigns.vue'
 const { isDeliveryAdmin } = require('@/helpers/staffRoles')
 export default {
   components: { LoyaltyCardEditor, LoyaltyCampaigns },
-  props: { recipient: { type: Object, default: null } },
-  data() { return { opening: true, draft: null, saved: false, loadingVersion: 0, tab: this.recipient ? 2 : 0,
+  props: {
+    section: { type: String, default: 'programme' },
+    recipient: { type: Object, default: null },
+  },
+  data() { return { opening: true, draft: null, saved: false, loadingVersion: 0,
     roundings: [{ text: 'Inférieur', value: 'floor' }, { text: 'Au plus proche', value: 'nearest' }, { text: 'Supérieur', value: 'ceil' }],
     rewardTypes: [{ text: 'Produit offert', value: 'product' }, { text: 'Réduction fixe', value: 'fixed' }, { text: 'Pourcentage', value: 'percent' }],
   } },
@@ -52,8 +54,7 @@ export default {
     staffScope() { const user = this.$store.state.users.user; return JSON.stringify([user.id, user.shopid, user.access, user.module_permissions, user.session_subject]) },
   },
   watch: {
-    staffScope() { this.$store.dispatch('loyalty/reset'); this.draft = null; this.tab = 0; this.load() },
-    recipient(value) { if (value) this.tab = 2 },
+    staffScope() { this.$store.dispatch('loyalty/reset'); this.draft = null; this.load() },
   },
   mounted() { this.load() },
   activated() { if (!this.draft && !this.loyalty.busy) return this.load() },

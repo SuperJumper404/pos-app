@@ -57,7 +57,50 @@ test('the shared directory renders accounts, historical clients, purchases and o
   assert.match(html, /40/)
   assert.match(html, /Sans carte/)
   assert.match(html, /Rechercher/)
+  assert.match(html, /Créer un client/)
+  assert.match(html, /aria-keyshortcuts="\/"/)
+  assert.match(html, /aria-pressed="true"[^>]*>Tous les clients/)
+  assert.doesNotMatch(html, /Actualiser/)
+  assert.doesNotMatch(html, /Rapprocher l’historique/)
   app.$destroy()
+})
+test('Enter searches the new query before opening its only matching customer', () => {
+  const { store, vuetify } = fixture()
+  store.state.clients.items = [store.state.clients.items[0]]
+  store.state.clients.total = 1
+  const Directory = load('components/clients/ClientDirectory.vue').default
+  const directory = new Vue({ ...Directory, store, vuetify })
+  const searches = []
+  directory.firstPage = () => { searches.push(directory.search); return Promise.resolve() }
+  directory.search = 'Martin'
+  directory.submitSearch()
+  assert.deepEqual(searches, ['Martin'])
+  assert.equal(directory.selectedId, null)
+  store.state.clients.query.q = 'Martin'
+  directory.submitSearch()
+  assert.equal(directory.selectedId, '1')
+  directory.$destroy()
+})
+test('manual client creation sends one canonical phone and the selected address proof', async () => {
+  const { store, vuetify } = fixture()
+  const requests = []
+  store.dispatch = (action, data) => { requests.push({ action, data }); return Promise.resolve({ id: '42', created: false }) }
+  const Dialog = load('components/clients/ClientCreateDialog.vue').default
+  const dialog = new Vue({ ...Dialog, store, vuetify, propsData: { value: true } })
+  let selected
+  dialog.$on('saved', result => { selected = result.id })
+  dialog.name = ' Test '
+  dialog.phone = '06 12 34 56 78'
+  dialog.toggleAddress()
+  await dialog.save()
+  assert.equal(requests.length, 0)
+  dialog.resolution = { addressResolutionToken: 'verified-address', addressSnapshot: { complement: 'Porte B' } }
+  await dialog.save()
+  assert.deepEqual(JSON.parse(JSON.stringify(requests)), [{ action: 'clients/create', data: {
+    name: 'Test', phone: '+33612345678', addressResolutionToken: 'verified-address', complement: 'Porte B', instructions: '',
+  } }])
+  assert.equal(selected, '42')
+  dialog.$destroy()
 })
 test('non-administrators do not receive program or reconciliation controls', async () => {
   const { store, vuetify } = fixture(false)
@@ -111,8 +154,6 @@ test('merged clients retain Wallet design, campaign access and the selected memb
   const Program = load('components/loyalty/LoyaltyProgram.vue').default
   assert.ok(Program.components && Program.components.LoyaltyCardEditor, 'existing Wallet card editor stays reachable')
   assert.ok(Program.components.LoyaltyCampaigns, 'existing notification composer stays reachable')
-  const panel = new Vue({ ...Program, store, vuetify, propsData: { recipient: { id: 'member-1', name: 'Alice' } } })
-  assert.equal(panel.tab, 2, 'a selected card opens the notification tab')
   const Detail = load('components/clients/ClientDetail.vue').default
   store.state.clients.selected = { client: data(true).items[0], orders: [], candidates: [] }
   const detail = new Vue({ ...Detail, store, vuetify, propsData: { id: '1', value: false } })
@@ -124,8 +165,8 @@ test('merged clients retain Wallet design, campaign access and the selected memb
   const Page = load('pages/clients.vue').default
   const page = new Vue({ ...Page, store, vuetify })
   page.notifyMember(recipient)
-  assert.equal(page.tab, 1)
+  assert.equal(page.tab, 3, 'a selected card opens the top-level Notifications tab')
   assert.equal(page.campaignRecipient.id, 'member-1')
   assert.equal(page.campaignRecipient.name, 'Alice Martin')
-  page.$destroy(); detail.$destroy(); panel.$destroy()
+  page.$destroy(); detail.$destroy()
 })

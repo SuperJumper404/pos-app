@@ -390,14 +390,56 @@ const runAsyncAssertions = async () => {
   assert.ok(!cashRegisterTemplate.includes('Encaisser toute la table'))
   assert.ok(!cashRegisterTemplate.includes('@click="goToTablePayout(table)"'))
   assert.ok(cashRegisterTemplate.includes('@click="goToPayout(table)"'))
+  assert.ok(cashRegisterTemplate.includes('Autres actions'))
+
+  pageInstance.setOrderSelection(7, [{ ids: [33], hasAmountDue: true }])
+  const clickCollect = { tableId: 7, pointType: 'click_collect', finished: [
+    { ...refreshedOrders[2], payment_status: 'paid', payment_provider: 'counter', payment: 'Paiement au comptoir' },
+  ] }
+  assert.ok(pageInstance.canStartSplit(clickCollect))
+  assert.ok(!pageInstance.canStartSplit({ ...clickCollect, finished: [
+    { ...clickCollect.finished[0], payment: 'Carte bancaire' },
+  ] }))
+  const splitDialog = loadModule(path.join(root, 'components/cashregister/SplitPaymentDialog.vue')).default
+  let assignedReader = null
+  let submittedPart
+  const dialog = {
+    ...splitDialog.data(),
+    amount: '5,25',
+    snapshot: { remainingCents: 1250 },
+    $store: {
+      get: key => ({
+        'users/user': { id: 21, shopid: 7 },
+        'shop/active_payment_provider': 'stripe',
+        'shop/shop_payment_methods': ['Carte bancaire'],
+      }[key]),
+      dispatch: async () => assignedReader,
+    },
+    addPart: part => { submittedPart = part },
+  }
+  for (const [name, getter] of Object.entries(splitDialog.computed)) {
+    Object.defineProperty(dialog, name, { get: getter.bind(dialog) })
+  }
+  await splitDialog.methods.loadReader.call(dialog)
+  assert.match(dialog.readerNotice, /Aucun TPE Stripe actif/)
+  assert.strictEqual(dialog.methods[0].text, 'Carte bancaire · TPE externe')
+  assignedReader = { provider: 'stripe', assignedUserId: 21, status: 'online', isActive: true, label: 'Comptoir' }
+  await splitDialog.methods.loadReader.call(dialog)
+  assert.strictEqual(dialog.method, 'TPE Stripe')
+  splitDialog.methods.submit.call(dialog)
+  assert.strictEqual(submittedPart.amountCents, 525)
+  assert.strictEqual(submittedPart.paymentMethod, 'TPE Stripe')
 
   pageInstance.setOrderSelection(7, [
-    { ids: [31], hasAmountDue: true }, { ids: [35], hasAmountDue: true },
+    { ids: [31], hasAmountDue: true }, { ids: [33], hasAmountDue: true },
   ])
-  pageInstance.goToGroupedPayout({ tableId: 7, tableName: 'Terrasse' })
+  const counter = { tableId: 7, tableName: 'Comptoir #1', pointType: 'counter', finished: refreshedOrders }
+  pageInstance.goToGroupedPayout(counter)
   const groupedRoute = navigationCalls[1]
+  assert.strictEqual(groupedRoute.path, '/cashregister/payout/Comptoir%20%231')
   assert.strictEqual(groupedRoute.query.mode, 'selection')
-  assert.deepStrictEqual(Array.from(groupedRoute.query.orders), [31, 35])
+  assert.deepStrictEqual(Array.from(groupedRoute.query.orders), [31, 33])
+  pageInstance.goToGroupedPayout({ ...counter, finished: refreshedOrders.map(order => order.id === 33 ? { ...order, delivery_id: '13' } : order) })
   pageInstance.goToGroupedPayout({ tableId: 8, tableName: 'Salle' })
   assert.strictEqual(navigationCalls.length, 2)
 
@@ -573,7 +615,7 @@ const runAsyncAssertions = async () => {
     path.join(__dirname, '../store/orders.js'),
     'utf8'
   )
-  assert.match(ordersStoreSource, /servicePointId=\$\{params\.servicePointId\}/)
+  assert.match(ordersStoreSource, /servicePointId=\$\{encodeURIComponent\(expected\?\.servicePointId \|\| params\.servicePointId\)\}/)
   assert.ok(
     !cashRegisterSource.includes(
       'x.access === 2 || x.access === 0 || x.access === 3'

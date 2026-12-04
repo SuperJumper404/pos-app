@@ -26,6 +26,7 @@
           <div>
             <div class="history-ticket-header__meta">
               <TakeawayChip :value="dataArchivedOrder.is_takeaway" :fulfillment-type="dataArchivedOrder.fulfillment_type" />
+              <DeliveryStatus v-if="dataArchivedOrder.delivery_status" :value="dataArchivedOrder.delivery_status" />
               <span>{{ currentDate }}</span>
             </div>
             <h1>Ticket #{{ receiptPayload.orderNumber }}</h1>
@@ -61,8 +62,15 @@
             <v-icon left small>{{ printModeIcon }}</v-icon>
             {{ printActionLabel }}
           </v-btn>
+          <v-btn outlined color="primary" class="text-none" @click="receiptSmsOpen = true">
+            <v-icon left small>mdi-message-text-outline</v-icon>
+            Envoyer la facture
+          </v-btn>
         </div>
       </header>
+      <ReceiptSmsDialog v-if="receiptSmsOpen" :archive-id="orderId"
+        :initial-phone="receiptSmsPhone"
+        @close="receiptSmsOpen = false" />
 
       <section class="history-ticket-kpis" aria-label="Résumé du ticket">
         <article
@@ -181,25 +189,20 @@
 </template>
 <script>
 import TakeawayChip from '@/components/orders/TakeawayChip'
+import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
+import ReceiptSmsDialog from '@/components/receipt/ReceiptSmsDialog.vue'
 // import formatdate from '@/helpers/formatdate'
 import price from '@/helpers/price'
 // import moment from 'moment'
 import moment from 'moment'
-import { jsPDF as JSPDF } from 'jspdf'
-import QRCode from 'qrcode-js-package/qrcode.js'
+import { buildCashierTicketPdf } from '@/helpers/cashierTicketPdf'
 import {
   buildCashierReceiptPayload,
-  formatReceiptProductHeader,
-  formatReceiptProductLine,
-  receiptHeaderLines,
-  receiptOrderLines,
-  receiptDeliveryLines,
 } from '@/helpers/cashierReceipt'
 import {
-  CARD_TICKET_TITLE,
   buildCardTicketPayload,
-  cardTicketLines,
 } from '@/helpers/cardTicket'
+import { isTerminalMethod } from '@/helpers/stripeTerminal'
 import {
   buildReceiptBundle,
   sendReceiptBundle,
@@ -219,13 +222,14 @@ const parseCardReceiptDetails = (value) => {
 }
 
 export default {
-  components: { TakeawayChip },
+  components: { TakeawayChip, DeliveryStatus, ReceiptSmsDialog },
   mixins: [price],
   data() {
     return {
       orderId: this.$route.params.id,
       loadPage: '',
       urlPDF: '',
+      receiptSmsOpen: false,
       printLoading: false,
       printFeedback: 'idle',
       printFeedbackTimer: null,
@@ -295,6 +299,10 @@ export default {
         shopInfo: this.shopInfo,
       })
     },
+    receiptSmsPhone() {
+      const order = this.dataArchivedOrder || {}
+      return String(order.phone || order.customer_phone || this.detailArchivedOrder?.[0]?.phone || '')
+    },
     paymentLabel() {
       return this.receiptPayload.paymentMethod || 'Paiement non renseigné'
     },
@@ -302,7 +310,7 @@ export default {
       const order = this.dataArchivedOrder || {}
       const paymentId = Number(order.stripe_terminal_payment_id)
       return (
-        order.payment_provider === 'stripe_terminal' &&
+        isTerminalMethod(order.payment_provider) &&
         Number.isSafeInteger(paymentId) &&
         paymentId > 0
       )
@@ -488,8 +496,7 @@ export default {
     generateReceiptPdf() {
       if (!this.dataArchivedOrder) return
       if (!this.detailArchivedOrder.length) return
-      const size = this.generateCleanTicketPDF(0)
-      this.generateCleanTicketPDF(size)
+      this.urlPDF = URL.createObjectURL(buildCashierTicketPdf(this.receiptPayload, this.receiptBundleTickets))
     },
     lockReceiptPrint() {
       if (this.printLoading) {
@@ -733,183 +740,6 @@ export default {
       return String(value)
     },
 
-    generateCleanTicketPDF(size) {
-      if (!this.dataArchivedOrder) return 0
-      const payload = this.receiptPayload
-      const doc = new JSPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: [58, size > 0 ? size + 10 : 500], // Format ticket thermique
-      })
-
-      const center = 29
-      const left = 3
-      const right = 55
-      let y = 5
-      const write = (value, { align = 'left', x = left, fontSize = 8, style = 'normal', gap = 3 } = {}) => {
-        const text = this.safePdfText(value)
-        if (!text) return
-        doc.setFont('courier', style)
-        doc.setFontSize(fontSize)
-        doc.splitTextToSize(text, doc.internal.pageSize.getWidth() - left - 2).forEach(line => {
-          y += gap
-          doc.text(line, x, y, { align })
-        })
-      }
-      const drawLine = () => {
-        this.drawDashLine(doc, (y += 3), 52, '-', 8, 58)
-      }
-
-      write(this.shopInfo.shop_name, {
-        align: 'center',
-        x: center,
-        fontSize: 10,
-        style: 'bold',
-      })
-      write(payload.ticketTitle || 'Ticket de caisse', {
-        align: 'center',
-        x: center,
-        fontSize: 8,
-        style: 'bold',
-      })
-
-      receiptHeaderLines(payload).forEach((lineText) => {
-        write(lineText, { align: 'center', x: center, fontSize: 7.5 })
-      })
-      write(payload.table, { style: 'bold' })
-      write(`Commande n° ${payload.orderNumber}`)
-      write(`Date : ${payload.currentDate}`)
-      receiptOrderLines(payload).forEach((lineText) => write(lineText))
-
-      write(formatReceiptProductHeader(payload.isTvaActive), { fontSize: 7.5 })
-      drawLine()
-      payload.details.forEach((item) => {
-        write(`${formatReceiptProductLine(item, payload.isTvaActive)} €`, {
-          fontSize: 7.5,
-          gap: 3,
-        })
-      })
-      receiptDeliveryLines(payload).forEach(lineText => write(lineText, { fontSize: 7.5 }))
-      drawLine()
-
-      if (payload.discountAmount > 0) {
-        write(
-          `SOUS-TOTAL : ${this.formatTicketNumber(payload.subtotalBeforeDiscount)} €`,
-          { align: 'right', x: right }
-        )
-        write(
-          `REMISE : -${this.formatTicketNumber(payload.discountAmount)} €`,
-          { align: 'right', x: right }
-        )
-      }
-
-      if (payload.isTvaActive) {
-        payload.vatBreakdown.forEach((item) => {
-          write(
-            `HT (${this.formatVatRate(item.vatRate)}) : ${this.formatTicketNumber(item.totalHt)} €`,
-            { align: 'right', x: right }
-          )
-          write(
-            `TVA (${this.formatVatRate(item.vatRate)}) : ${this.formatTicketNumber(item.totalVat)} €`,
-            { align: 'right', x: right }
-          )
-        })
-      }
-
-      write(
-        `TOTAL${payload.isTvaActive ? ' TTC' : '*'} : ${this.formatTicketNumber(payload.totalAmount)} €`,
-        { align: 'right', x: right, fontSize: 10, style: 'bold', gap: 4 }
-      )
-      write(`Paiement : ${payload.paymentMethod}`, {
-        align: 'right',
-        x: right,
-        gap: 4,
-      })
-      drawLine()
-
-      const qrUrl = this.safePdfText(payload.shopInfo.receipt_review_qr_url).trim()
-      if (qrUrl) {
-        write(payload.shopInfo.receipt_review_qr_label || 'Votre avis nous intéresse', {
-          align: 'center',
-          x: center,
-          fontSize: 7.5,
-          gap: 4,
-        })
-        y = this.addReviewQrCode(doc, qrUrl, center, y + 1)
-      }
-
-      write('À très bientôt !', { align: 'center', x: center, gap: 4 })
-      write(this.shopInfo.shop_name, { align: 'center', x: center })
-      write('Made with smarteat.fr', { align: 'center', x: center })
-
-      if (!payload.isTvaActive) {
-        write('* TVA non applicable, art. 293 B du CGI', {
-          align: 'center',
-          x: center,
-          fontSize: 6,
-          gap: 4,
-        })
-      }
-
-      this.receiptBundleTickets
-        .filter((ticket) => ticket.kind === 'card_ticket')
-        .forEach((ticket) => {
-          y += 6
-          drawLine()
-          write(CARD_TICKET_TITLE, {
-            align: 'center', x: center, fontSize: 8, style: 'bold', gap: 4,
-          })
-          cardTicketLines(ticket.payload)
-            .filter((line) => this.safePdfText(line[1]).trim())
-            .forEach(([label, value]) => write(`${label} : ${value}`, { fontSize: 7.5 }))
-          drawLine()
-          write('Paiement accepté', {
-            align: 'center',
-            x: center,
-            fontSize: 8,
-            style: 'bold',
-            gap: 4,
-          })
-        })
-
-      const blob = doc.output('blob')
-      this.urlPDF = URL.createObjectURL(blob)
-      return y
-    },
-    addReviewQrCode(doc, value, center, topY) {
-      if (typeof document === 'undefined') return topY
-
-      const container = document.createElement('div')
-      container.style.position = 'fixed'
-      container.style.left = '-10000px'
-      container.style.top = '0'
-      document.body.appendChild(container)
-
-      try {
-        const qrCode = new QRCode(container, {
-          text: value,
-          width: 160,
-          height: 160,
-          colorDark: '#000000',
-          colorLight: '#ffffff',
-          correctLevel: QRCode.CorrectLevel.H,
-        })
-        const canvas = container.querySelector('canvas')
-        const image = container.querySelector('img')
-        const imageData = canvas
-          ? canvas.toDataURL('image/png')
-          : image && image.src
-        if (!qrCode || !imageData) return topY
-
-        const size = 22
-        doc.addImage(imageData, 'PNG', center - size / 2, topY, size, size)
-        return topY + size + 3
-      } catch (error) {
-        return topY
-      } finally {
-        container.remove()
-      }
-    },
     textWithBoldPart(doc, normalText, boldText, x, y, options = {}) {
       const safeNormalText = this.safePdfText(normalText)
       const safeBoldText = this.safePdfText(boldText)
@@ -935,26 +765,6 @@ export default {
       doc.setFont('courier', 'bold')
       doc.text(safeBoldText, offsetX + normalWidth + 0.5, y) // +0.5mm d’espace
     },
-    drawDashLine(
-      doc,
-      y,
-      lineWidth = 50,
-      char = '-',
-      fontSize = 8,
-      pageWidth = 58
-    ) {
-      doc.setFont('courier', 'normal')
-      doc.setFontSize(fontSize)
-
-      const charWidth = doc.getTextWidth(char)
-      const count = Math.floor(lineWidth / charWidth)
-      const dashLine = char.repeat(count)
-
-      const centerX = pageWidth / 2
-
-      doc.text(dashLine, centerX, y, { align: 'center' })
-    },
-
     splitByWords(text, maxLen = 30) {
       const words = this.safePdfText(text).split(' ')
       const lines = []

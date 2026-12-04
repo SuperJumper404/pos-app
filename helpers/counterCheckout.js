@@ -17,7 +17,11 @@ const buildCheckoutIntentSignature = (params = {}) => {
     ...(params.loyaltyMemberId ? { loyaltyMemberId: params.loyaltyMemberId, loyaltyExpectedDiscountCents: params.loyaltyExpectedDiscountCents,
       loyaltyExpectedPointsCost: params.loyaltyExpectedPointsCost, loyaltyProgramVersion: params.loyaltyProgramVersion } : {}),
   }) : base
-  if (params.fulfillmentType !== 'delivery') return legacy
+  if (params.fulfillmentType !== 'delivery') {
+    return params.mollieBankMethod
+      ? JSON.stringify({ legacy, mollieBankMethod: params.mollieBankMethod })
+      : legacy
+  }
   return JSON.stringify({ legacy, fulfillmentType: 'delivery',
     addressResolutionToken: params.addressResolutionToken,
     deliveryQuoteToken: params.deliveryQuoteToken,

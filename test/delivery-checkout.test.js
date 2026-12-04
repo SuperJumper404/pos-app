@@ -106,7 +106,8 @@ function fixture(reply = () => null, { fetchBoundary = false } = {}) {
     customer: { ...customer, state: customer.state() },
     clientPhone: { ...clientPhone, state: clientPhone.state() },
     cart: { ...cartModule, namespaced: true, state: cartModule.state() },
-    users: { namespaced: true, state: { user: { shopid: 7, session_subject: 'staff', order_source: 'pos' } } },
+    users: { namespaced: true, state: { user: { shopid: 7, session_subject: 'staff', order_source: 'pos' } },
+      actions: { ensureTableCheckoutSession: () => ({ ready: true }) } },
     shop: { namespaced: true, state: { shop_name: 'Staff shop' }, actions: { getCurrentShopInfo() {} } },
     orderEdit: { namespaced: true, state: { active: false } },
     servicePoints: { namespaced: true, state: { items: [] }, actions: { getAll() {} } },
@@ -157,6 +158,7 @@ async function mountCheckout(f, { site = false } = {}) {
   f.store.state.users.user.order_source = site ? 'web' : 'pos'
   const options = compiledComponent('pages/cart.vue', { '@stripe/stripe-js': { loadStripe: () => Promise.resolve(stripe) } })
   options.components.Loading = { functional: true, render: h => h('div') }
+  options.components.CustomerCodeLogin = compiledComponent('components/customer/CustomerCodeLogin.vue')
   const checkout = compiledComponent('components/delivery/DeliveryCheckout.vue')
   checkout.components.DeliveryAddressInput = compiledComponent('components/delivery/DeliveryAddressInput.vue')
   const page = new Vue({ ...options, store: f.store,
@@ -425,6 +427,111 @@ test('Google staff actor changes cancel old address reads and clear checkout pri
   } finally { late.resolve({ data: proof('private') }); checkout.$destroy() }
 })
 
+test('staff phone lookup loads only the latest customer addresses and preserves a manually entered delivery address', async () => {
+  const first = deferred()
+  const f = fixture(call => call.path.endsWith('/61/addresses') ? first.promise
+    : call.path.endsWith('/62/addresses') ? { data: [{ id: '72', label: 'Adresse 1' }] } : null)
+  await f.dispatch('resetForShop', 7)
+  const checkout = f.component({ value: 'delivery' })
+  try {
+    const manual = proof('manual-entry')
+    checkout.resolution = manual
+    const addressContext = checkout.addressContext
+    const stale = checkout.applyPhoneProfile({ id: '61' })
+    await checkout.applyPhoneProfile({ id: '62' })
+    assert.deepEqual(copy(checkout.addresses), [{ id: '72', label: 'Adresse 1' }])
+    first.resolve({ data: [{ id: '71', label: 'Autre client' }] })
+    await stale
+    assert.equal(checkout.profileId, '62')
+    assert.equal(checkout.addresses[0].id, '72')
+    assert.equal(checkout.addressContext, addressContext)
+    assert.equal(checkout.resolution, manual)
+    checkout.applyPhoneProfile(null)
+    assert.equal(checkout.profileId, null)
+    assert.deepEqual(copy(checkout.addresses), [])
+  } finally { first.resolve({ data: [] }); checkout.$destroy() }
+})
+
+test('a verified web profile fills empty contact fields and clears only its own suggestions on logout', () => {
+  const { selectVerifiedProfile } = load('pages/cart.vue').default.methods
+  const page = {
+    isSiteCheckout: true, deliveryAttemptLocked: false, checkoutShopId: 7,
+    verifiedProfileFields: {}, formuser: { customer: '', phone: '06 23 45 67 89' },
+  }
+  selectVerifiedProfile.call(page, { shopId: 8, name: 'Other restaurant', contactPhone: '' })
+  assert.equal(page.formuser.customer, '')
+  selectVerifiedProfile.call(page, { shopId: 7, name: 'Client connu', contactPhone: '+33623456789' })
+  assert.equal(page.formuser.customer, 'Client connu')
+  assert.equal(page.formuser.phone, '06 23 45 67 89')
+  selectVerifiedProfile.call(page, null)
+  assert.equal(page.formuser.customer, '')
+  assert.equal(page.formuser.phone, '06 23 45 67 89')
+})
+
+test('web checkout verifies the entered number before it adopts the customer profile', async () => {
+  const f = fixture()
+  const requests = []
+  f.store.$customerApi = {
+    browserBinding: () => 'b'.repeat(64),
+    async request({ path, body }) {
+      requests.push({ path, body })
+      if (path.startsWith('/shopInfo')) return { shop_name: 'Fixture' }
+      if (path === '/customer-auth/channels') return { sms: true, email: true }
+      if (path === '/customer-auth/session') throw Object.assign(new Error('No session'), { status: 401 })
+      if (path === '/customer-auth/challenges') {
+        return { challengeId: '91', expiresAt: '2099-01-01T00:00:00Z', status: 'sent' }
+      }
+      if (path === '/customer-auth/verify') return personal
+      if (path === '/customer/profile') return { id: personal.customerId, shopId: 7, name: 'Client retrouvé', contactPhone: null }
+      if (path === '/customer/addresses') return [
+        { id: '92', label: 'Domicile', lastUsedAt: '2026-11-30T12:00:00Z', addressSnapshot: postal },
+        { id: '93', label: 'Bureau', isDefault: true, addressSnapshot: { ...postal, street: '8 rue Test' } },
+      ]
+      if (path === '/customer/address-resolutions') return proof('saved')
+      throw new Error(`Unexpected request: ${path}`)
+    },
+  }
+  await f.store.dispatch('cart/setTocart', copy(cart))
+  const { page } = await mountCheckout(f, { site: true })
+  try {
+    const child = name => page.$children.find(component => component.$vnode.componentOptions.tag === name)
+    const login = child('CustomerCodeLogin')
+    assert.equal(login.initialPhone, '+33700000000')
+    assert.deepEqual(login.availableChannels.map(channel => channel.value), ['sms'])
+    assert.equal(page.deliverySession, null)
+    assert.equal(requests.some(request => request.path === '/customer-auth/challenges' || request.path === '/customer/profile'), false)
+    await login.sendCode()
+    assert.equal(requests.find(request => request.path === '/customer-auth/challenges').body.destination, '+33700000000')
+    login.code = '123456'
+    await login.verify()
+    await drainVue()
+    assert.equal(page.formuser.customer, 'Client retrouvé')
+    assert.equal(page.formuser.phone, '0700000000')
+    assert.equal(page.deliverySession.customerId, personal.customerId)
+    page.fulfillmentType = 'delivery'
+    await drainVue()
+    assert.equal(child('DeliveryCheckout').addresses[0].id, '92')
+    assert.equal(child('DeliveryCheckout').selectedAddressId, '92')
+    page.formuser.phone = '0612345678'
+    await drainVue()
+    assert.equal(page.deliverySession, null)
+    assert.equal(page.formuser.customer, '')
+    assert.equal(child('DeliveryCheckout').addresses.length, 0)
+    assert.equal(child('CustomerCodeLogin').initialPhone, '+33612345678')
+    page.formuser.phone = '07 00 00 00 00'
+    await drainVue()
+    assert.equal(page.formuser.customer, 'Client retrouvé')
+    assert.equal(page.deliverySession.customerId, personal.customerId)
+    assert.equal(requests.filter(request => request.path === '/customer-auth/challenges').length, 1)
+    page.siteGuestPhone = page.siteCheckoutPhone
+    await drainVue()
+    assert.equal(page.deliverySession, null)
+    assert.equal(page.formuser.phone, '07 00 00 00 00')
+  } finally {
+    page.$destroy()
+  }
+})
+
 test('Google actual Vuetify preserves saved addresses on initialization', async () => {
   if (!process.env.GOOGLE_SAVED_VUETIFY_CHILD) {
     const env = { ...process.env, GOOGLE_SAVED_VUETIFY_CHILD: '1' }
@@ -640,14 +747,18 @@ test('phone loyalty checkout freezes its own identity, uses its CSRF and never f
 
 test('frozen QR loyalty remount restores only matching proof and actually retries the same checkout', async () => {
   const phone = { subject: 'loyalty', shopId: 7, customerId: '12', memberId: '00000000-0000-4000-8000-000000000012', csrfToken: 'a'.repeat(64) }
-  for (const scenario of ['matching', 'in-memory', 'stripe-prepared', 'old-cookie', 'edited', 'owner-changed']) {
-    const f = fixture(() => ({ lost: true }))
+  for (const scenario of ['matching', 'in-memory', 'stripe-prepared', 'old-cookie', 'edited', 'owner-changed', 'renewed']) {
+    const f = fixture(call => call.path.endsWith('/orders/checkout/qr-table')
+      ? { status: 404, data: { code: 'QR_CHECKOUT_NOT_FOUND' } }
+      : { lost: true })
     Object.assign(f.store.state.users.user, { shopid: 7, access: 2, session_subject: 'service_point', order_source: 'table_qr', service_point_id: 9, token: 'table' })
     const loyalty = load('store/loyalty.js', { imports: { './delivery': { buildDeliveryApi() {} } } })
     f.store.registerModule('loyalty', { ...loyalty, state: { ...loyalty.state(), phoneSession: phone, member: { id: phone.memberId, rewards: [] } } })
     await f.store.dispatch('cart/checkoutOrder', { customer: 'Phone guest', phone: '0612345678', total: 25, payment: 'cash', dataCart: cart, customerSession: phone, servicePointId: 9 })
     assert.equal(f.store.state.cart.clientOrderStatus, 'uncertain')
-    const original = copy(f.calls[0].body)
+    const posts = () => f.calls.filter(call => call.method === 'post')
+    const original = copy(posts()[0].body)
+    assert.equal(posts().length, 2)
     // A reload retains the frozen cart but intentionally does not persist private proof.
     if (scenario !== 'in-memory') f.store.commit('loyalty/RESET')
     else {
@@ -674,17 +785,19 @@ test('frozen QR loyalty remount restores only matching proof and actually retrie
       const page = load('pages/cart.vue').default
       page.methods.invalidatePhoneLoyalty.call({ $store: f.store, $refs: {}, phoneLookupEnabled: true, checkoutShopId: 7 })
     }
-    if (scenario === 'owner-changed') f.store.state.users.user.token = 'another-table-token'
+    if (scenario === 'owner-changed') f.store.state.users.user.service_point_id = 10
+    if (scenario === 'renewed') f.store.state.users.user.token = 'renewed-table-token'
     const restored = scenario === 'old-cookie' ? { ...phone, memberId: 'other-card' } : phone
     response.resolve({ member: { id: restored.memberId, rewards: [] }, session: restored, program: { enabled: true }, canEnroll: true })
     await drainVue()
     const result = await f.store.dispatch('cart/retryCheckout')
-    if (['matching', 'in-memory', 'stripe-prepared'].includes(scenario)) {
+    if (['matching', 'in-memory', 'stripe-prepared', 'renewed'].includes(scenario)) {
       assert.equal(f.store.state.loyalty.phoneSession.memberId, phone.memberId)
-      assert.equal(f.calls.length, 2, 'Matching frozen proof must allow the actual retry action to reach HTTP')
-      assert.deepEqual(f.calls[1].body, original)
+      assert.equal(posts().length, 3, 'Matching frozen proof must allow a replay after checking the attempt')
+      assert.deepEqual(posts()[2].body, original)
     } else {
-      assert.equal(result.error.code, 'CHECKOUT_ATTEMPT_UNRESOLVED'); assert.equal(f.calls.length, 1)
+      assert.equal(result.error.code, scenario === 'owner-changed' ? 'QR_TABLE_CHANGED' : 'QR_TABLE_CUSTOMER_REQUIRED')
+      assert.equal(posts().length, 2)
     }
     component.$destroy()
     f.restoredPage?.$destroy()
@@ -871,6 +984,40 @@ test('R3 one cent discount requires explicit new quote confirmation and blocks o
     assert.equal(f.calls.filter(call => /checkout|payment-intents/.test(call.path)).length, 0)
     checkout.confirmQuote()
     assert.equal(checkout.ready, true)
+  } finally { checkout.$destroy() }
+})
+
+test('cashier sees distance with an empty cart, can set a fee, and resets it for another address', async () => {
+  const f = fixture(call => {
+    if (call.path.endsWith('/address-preview')) return { data: { distanceMeters: 2800, inRange: true, suggestedFeeCents: 200, feeOptionsCents: [0, 200, 500] } }
+    if (call.path.endsWith('/quotes')) return { data: { ...quote(call.body.delivery_fee_override_cents ?? 200), suggestedFeeCents: 200 } }
+  })
+  await f.dispatch('resetForShop', 7)
+  await f.dispatch('loadSettings')
+  const checkout = f.component({ value: 'delivery', cashier: true, cart: [] })
+  try {
+    await checkout.onResolved(proof('one'))
+    await drainVue()
+    assert.match(checkout.distanceLabel, /^2,8 km/)
+    assert.match(checkout.feeChoices[0].text, /^2,00\s€ \(suggéré\)$/)
+    assert.ok(checkout.feeChoices.some(choice => choice.text === 'Gratuit' && choice.value === 0))
+    assert.equal(f.calls.some(call => call.path.endsWith('/quotes')), false)
+    checkout.cart = cart
+    await Vue.nextTick()
+    await checkout.selectFee(0)
+    assert.equal(checkout.currentQuote.deliveryFeeCents, 0)
+    await checkout.selectFee('custom')
+    checkout.editCustomFee('3,50')
+    await checkout.applyCustomFee()
+    assert.equal(checkout.currentQuote.grandTotalCents, 2850)
+    await checkout.onResolved(proof('two'))
+    assert.equal(checkout.feeSelection, 'auto')
+    assert.equal(checkout.currentQuote.deliveryFeeCents, 200)
+    assert.equal(f.calls.filter(call => call.path.endsWith('/quotes')).at(-1).body.delivery_fee_override_cents, undefined)
+    checkout.site = true
+    await checkout.selectFee(0)
+    assert.equal(checkout.canChooseFee, false)
+    assert.equal(checkout.currentQuote.deliveryFeeCents, 200)
   } finally { checkout.$destroy() }
 })
 
@@ -1197,6 +1344,8 @@ test('cashier delivery dialog shares Menu contacts and note, selects a profile a
   try {
     const dialog = page.$refs.expressDelivery
     const checkout = dialog.$refs.checkout
+    assert.doesNotMatch(checkout.$el.textContent, /Creer une fiche client|Confirmer ce total/)
+    assert.equal(checkout.addresses.length, 0)
     assert.equal(dialog.customer, 'Alice')
     assert.equal(dialog.phone, '0700000000')
     assert.equal(dialog.remark, 'Sans couverts')
@@ -1216,10 +1365,14 @@ test('cashier delivery dialog shares Menu contacts and note, selects a profile a
     assert.equal(page.expressRemark, 'Sans pain')
     await checkout.onResolved({ ...proof('dialog'), complement: 'Etage 2', instructions: 'Sonner B' })
     await drainVue()
-    assert.equal(dialog.canConfirm, false)
-    checkout.confirmQuote()
-    await drainVue()
+    assert.equal(checkout.ready, false)
     assert.equal(dialog.canConfirm, true)
+    assert.match(dialog.$el.textContent, /Total TTC/)
+    page.cartItem[0].qty = 2
+    dialog.confirm()
+    assert.equal(page.expressDeliveryDialog, true, 'A total calculated for a different cart cannot be confirmed')
+    page.cartItem[0].qty = 1
+    await drainVue()
     dialog.confirm()
     await drainVue()
     assert.equal(page.expressDeliveryDialog, false)
@@ -1263,8 +1416,7 @@ test('cashier delivery replaces a rejected quote only after unlocking and requir
     assert.equal(checkout.ready, false)
     assert.equal(page.expressDeliveryReady, false)
     assert.equal(page.expressDeliveryDialog, true)
-    checkout.confirmQuote()
-    await drainVue()
+    assert.equal(dialog.canConfirm, true)
     dialog.confirm()
     await drainVue()
     await page.submitExpressPayLater()
@@ -1456,13 +1608,21 @@ test('staff owned-address adapter remains bearer-scoped with a same-shop persona
   assert(f.calls.every(call => call.credentials === false))
 })
 
-test('explicit switch from delivery to takeaway retains matching customer CSRF context on existing site checkout', () => {
+test('explicit switch from delivery to takeaway retains the verified context for the same phone', async () => {
   const f = fixture()
+  f.store.$customerApi = { async request({ path }) {
+    assert.equal(path, '/customer/profile')
+    return { id: personal.customerId, shopId: 7, name: 'Client retrouvé', contactPhone: '+33700000000' }
+  } }
   f.store.state.users.user.order_source = 'web'
   f.store.commit('customer/RESET', 7)
   f.store.commit('customer/SESSION', personal)
   const page = new Vue({ ...load('pages/cart.vue').default, store: f.store })
   try {
+    assert.equal(page.buildOrderPayload('cash', false).customerSession, null)
+    page.formuser.phone = '07 00 00 00 00'
+    page.fulfillmentType = 'delivery'
+    await drainVue()
     page.fulfillmentType = 'takeaway'
     const payload = page.buildOrderPayload('cash', false)
     assert.equal(payload.customerSession.customerId, personal.customerId)

@@ -3,8 +3,8 @@ const fs = require('fs')
 const path = require('path')
 const Vue = require('vue')
 const load = require('./helpers/vue-component')
-const { component, template } = load('pages/history/index.vue', { TakeawayChip: {}, VatBreakdown: {},
-  TerminalPaymentAttachments: {}, formatdate: {}, price: {}, moment: require('moment'), groupCustomizationSelections: () => [] })
+const { component, template } = load('pages/history/index.vue', { DeliveryStatus: {}, TakeawayChip: {}, VatBreakdown: {},
+  TerminalPaymentAttachments: {}, OrderCustomerContact: {}, formatdate: {}, price: {}, moment: require('moment'), groupCustomizationSelections: () => [] })
 const payment = { id: 123, paymentKind: 'standalone', readerId: 7, status: 'succeeded', amountCents: 5000,
   currency: 'eur', createdAt: '2026-10-28T12:00:00Z', confirmedAt: '2026-10-28T12:01:00Z',
   failureCode: null, failureMessage: null, cardTicket: null, attachmentsCount: 0 }

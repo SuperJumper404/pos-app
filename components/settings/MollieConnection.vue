@@ -29,15 +29,97 @@
         </v-btn>
       </template>
 
+      <template v-if="canStartOnboarding">
+        <v-btn
+          v-if="!showOnboardingForm"
+          class="mt-3 mr-2 text-none"
+          color="primary"
+          :loading="busy === 'onboarding'"
+          :disabled="Boolean(busy)"
+          @click="openOnboarding"
+        >
+          {{ status.onboardingStarted ? 'Reprendre l’inscription Mollie' : 'Créer un compte Mollie' }}
+        </v-btn>
+
+        <v-form v-else class="mt-4" aria-label="Créer un compte Mollie" @submit.prevent="submitOnboarding()">
+          <v-text-field
+            v-model.trim="onboardingForm.name"
+            label="Nom légal de l’entreprise"
+            autocomplete="organization"
+            maxlength="255"
+            outlined
+            dense
+            required
+            :disabled="Boolean(busy)"
+          />
+          <v-row>
+            <v-col cols="12" sm="6" class="py-0">
+              <v-text-field
+                v-model.trim="onboardingForm.givenName"
+                label="Prénom du responsable"
+                autocomplete="given-name"
+                maxlength="100"
+                outlined
+                dense
+                required
+                :disabled="Boolean(busy)"
+              />
+            </v-col>
+            <v-col cols="12" sm="6" class="py-0">
+              <v-text-field
+                v-model.trim="onboardingForm.familyName"
+                label="Nom du responsable"
+                autocomplete="family-name"
+                maxlength="100"
+                outlined
+                dense
+                required
+                :disabled="Boolean(busy)"
+              />
+            </v-col>
+          </v-row>
+          <v-text-field
+            v-model.trim="onboardingForm.email"
+            label="E-mail du responsable"
+            type="email"
+            autocomplete="email"
+            maxlength="254"
+            outlined
+            dense
+            required
+            :disabled="Boolean(busy)"
+          />
+          <v-btn
+            type="submit"
+            class="text-none"
+            color="primary"
+            :loading="busy === 'onboarding'"
+            :disabled="Boolean(busy)"
+          >
+            Continuer chez Mollie
+          </v-btn>
+          <v-btn
+            type="button"
+            text
+            class="text-none"
+            :disabled="Boolean(busy)"
+            @click="showOnboardingForm = false"
+          >
+            Annuler
+          </v-btn>
+        </v-form>
+      </template>
+
       <v-btn
+        v-if="!canStartOnboarding || !showOnboardingForm"
         class="mt-3 text-none"
-        :text="Boolean(status.pending || status.connection)"
+        :text="canStartOnboarding || Boolean(status.pending || status.connection)"
         color="primary"
         :loading="busy === 'authorize'"
         :disabled="Boolean(busy)"
         @click="openMollie"
       >
-        {{ status.pending || status.connection ? 'Relancer la connexion' : 'Connecter Mollie' }}
+        {{ existingAccountLabel }}
       </v-btn>
     </template>
   </section>
@@ -55,7 +137,18 @@ export default {
     status: { available: false, connection: null, pending: null },
     busy: '',
     message: '',
+    showOnboardingForm: false,
+    onboardingForm: { name: '', givenName: '', familyName: '', email: '' },
   }),
+  computed: {
+    canStartOnboarding() {
+      return this.status.accountCreationAvailable && !this.status.connection && !this.status.pending
+    },
+    existingAccountLabel() {
+      if (this.status.pending || this.status.connection) return 'Relancer la connexion'
+      return this.canStartOnboarding ? 'Associer un compte existant' : 'Connecter Mollie'
+    },
+  },
   async mounted() {
     const { mollie, ...query } = this.$route.query
     if (typeof mollie === 'string') {
@@ -85,6 +178,33 @@ export default {
       const { data } = await this.$axios.get('/baseurl/api/v1/mollie/connect/status', this.requestOptions())
       this.status = data.data
     },
+    openOnboarding() {
+      if (this.status.onboardingStarted) return this.submitOnboarding({})
+      this.message = ''
+      this.onboardingForm.name ||= this.$store.get('shop/shop_name') || ''
+      this.onboardingForm.email ||= this.$store.get('shop/shop_mail') || ''
+      this.showOnboardingForm = true
+    },
+    async submitOnboarding(details = this.onboardingForm) {
+      this.busy = 'onboarding'
+      this.message = ''
+      try {
+        const { data } = await this.$axios.post(
+          '/baseurl/api/v1/mollie/connect/onboarding-link',
+          details,
+          this.requestOptions()
+        )
+        window.location.assign(data.data.url)
+      } catch (error) {
+        const status = error.response?.status
+        if (status === 409 || status === 422) {
+          await this.loadStatus().catch(() => {})
+          if (status === 422 && !this.status.onboardingStarted) this.openOnboarding()
+        }
+        this.message = error.response?.data?.message || 'Impossible d’ouvrir l’inscription Mollie. Réessayez.'
+        this.busy = ''
+      }
+    },
     async openMollie() {
       this.busy = 'authorize'
       this.message = ''
@@ -104,6 +224,7 @@ export default {
       try {
         await this.$axios.post('/baseurl/api/v1/mollie/connect/confirm', { pendingId }, this.requestOptions())
         await this.loadStatus()
+        this.$emit('connection-changed')
       } catch (error) {
         this.message = error.response?.data?.message || 'Impossible de vérifier l’association du compte Mollie.'
       } finally {

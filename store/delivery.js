@@ -4,7 +4,7 @@ import buildURL from 'axios/lib/helpers/buildURL'
 const { v4: operatorKey } = require('uuid')
 const { buildCheckoutItems } = require('../helpers/customizations')
 const { canOperateDelivery, isDeliveryAdmin } = require('../helpers/staffRoles')
-const operatorState = () => ({ identity: null, sequence: 0, missions: [], couriers: [], holders: [], settings: null,
+const operatorState = () => ({ identity: null, sequence: 0, missions: [], missionsLoaded: false, couriers: [], holders: [], settings: null,
   balances: {}, eligibility: {}, eligibilityChecks: {}, pending: {}, reads: {}, error: null, loading: 0 })
 
 export const namespaced = true
@@ -49,11 +49,14 @@ const asError = failure => {
   const messages = {
     DELIVERY_GEOCODING_UNAVAILABLE: 'La recherche d\'adresse est indisponible. Reessayez.',
     DELIVERY_GEOCODING_RATE_LIMITED: 'La recherche d\'adresse est occupee. Patientez puis reessayez.',
+    DELIVERY_ORIGIN_UNAVAILABLE: 'L’adresse de départ du restaurant est temporairement indisponible.',
     DELIVERY_DISABLED: 'La livraison est suspendue. Votre panier est conserve.',
     DELIVERY_OUT_OF_RANGE: 'Cette adresse est hors du rayon de livraison. Corrigez l\'adresse ou choisissez un autre mode.',
     DELIVERY_MINIMUM_NOT_MET: 'Le minimum de produits pour la livraison n\'est pas atteint. Votre panier est conserve.',
     DELIVERY_ADDRESS_INVALID: 'Validez une adresse postale precise avant de continuer.',
+    DELIVERY_MONEY_INVALID: 'Saisissez des frais de livraison valides.',
     DELIVERY_VERSION_CONFLICT: 'Le dossier a change. Relisez son etat actuel puis confirmez a nouveau.',
+    DELIVERY_CANCELLATION_NOT_ALLOWED: 'Seules les livraisons qui n’ont pas été récupérées peuvent être annulées ici.',
     COURIER_CASH_VERSION_CONFLICT: 'Le solde a change. Verifiez le nouvel attendu avant de confirmer.',
     DELIVERY_REFUND_CUSTODY_INSUFFICIENT: 'La source ne detient plus assez d\'especes pour cette restitution complete. Verifiez le solde ; une restitution par la caisse reste distincte.',
     DELIVERY_REFUND_NOT_ALLOWED: 'Ce paiement ne permet pas ce remboursement manuel. Relisez le paiement actuel.',
@@ -120,6 +123,8 @@ export const mutations = {
   },
   OPERATOR_DATA(state, { resource, result, courierId, deliveryId }) {
     const operator = state.operator
+    if (resource === 'missions') operator.missionsLoaded = true
+    if (resource === 'settings' && operator.settings && result?.revision < operator.settings.revision) return
     if (resource === 'balance') operator.balances = { ...operator.balances, [courierId]: result }
     else if (resource === 'eligibility') operator.eligibility = { ...operator.eligibility, [deliveryId]: result }
     else if (resource === 'detail') {
@@ -130,6 +135,16 @@ export const mutations = {
 }
 
 export const actions = {
+  async readActiveCount({ rootState }) {
+    const identity = operatorIdentity(rootState)
+    try {
+      assertOperator(rootState)
+      const result = unwrap(await api(this).request({ path: '/delivery/active-count' }))
+      return identity === operatorIdentity(rootState) && Number.isSafeInteger(result?.count) && result.count >= 0 ? result.count : null
+    } catch (_) {
+      return null
+    }
+  },
   operatorInitialize({ state, rootState, commit }) {
     const identity = rootState.authenticated !== false && canOperateDelivery(operatorUser(rootState)) ? operatorIdentity(rootState) : null
     if (state.operator.identity !== identity) commit('OPERATOR_RESET', identity)
@@ -191,9 +206,10 @@ export const actions = {
       const mission = operator.missions.find(row => row.id === deliveryId)
       const body = { idempotencyKey: operatorKey() }
       let path
-      if (['assign', 'reportIssue', 'resolveIssue', 'correctTerminal'].includes(operation)) {
+      if (['assign', 'cancel', 'reportIssue', 'resolveIssue', 'correctTerminal'].includes(operation)) {
         if (!mission || !validId(deliveryId)) return null
         if (operation !== 'correctTerminal' && !mission.allowedActions.includes(operation)) return null
+        if (operation === 'cancel' && mission.version !== input.expectedVersion) return null
         if (operation === 'correctTerminal' && !['delivered', 'failed', 'canceled'].includes(mission.deliveryStatus)) return null
         Object.assign(body, { expectedVersion: mission.version })
         if (operation !== 'assign') body.reason = input.reason
@@ -203,7 +219,7 @@ export const actions = {
           if (input.action === 'retry') body.courierId = input.courierId
           body.physicalTransferConfirmed = input.physicalTransferConfirmed === true
         }
-        path = `/deliveries/${deliveryId}/${{ assign: 'assign', reportIssue: 'report-issue', resolveIssue: 'resolve-issue', correctTerminal: 'correct-terminal' }[operation]}`
+        path = `/deliveries/${deliveryId}/${{ assign: 'assign', cancel: 'cancel', reportIssue: 'report-issue', resolveIssue: 'resolve-issue', correctTerminal: 'correct-terminal' }[operation]}`
       } else if (operation === 'remit') {
         const balance = operator.balances[courierId]
         if (!balance || !Number.isSafeInteger(input.receivedCents) || input.receivedCents < 0 || Number(operatorUser(rootState).id) === courierId) return null
@@ -220,7 +236,7 @@ export const actions = {
         Object.assign(body, { collectionId: input.collectionId || null, remittanceId: input.remittanceId || null, deltaDueCents: input.deltaDueCents, reason: input.reason })
         path = `/delivery/couriers/${courierId}/adjustments`
       } else throw new Error('Commande livraison invalide.')
-      if (['refund', 'adjust', 'reportIssue', 'resolveIssue', 'correctTerminal'].includes(operation) &&
+      if (['refund', 'adjust', 'cancel', 'reportIssue', 'resolveIssue', 'correctTerminal'].includes(operation) &&
         (typeof body.reason !== 'string' || !body.reason.trim() || body.reason.length > 2000)) return null
       pending = { path, body: clone(body), status: 'sending', originalCourierId: operation === 'refund' ? operator.eligibility[deliveryId].originalCourierId : null }
       if (operation === 'refund') commit('OPERATOR_ELIGIBILITY_CHECK', { deliveryId, check: { ...operator.eligibilityChecks[deliveryId], status: 'consumed' } })
@@ -250,8 +266,9 @@ export const actions = {
       if (!current()) return null
       if (!result) throw new Error('Confirmation serveur indisponible.')
       commit('OPERATOR_PENDING', { slot, pending: null })
-      await refresh()
+      const reloaded = await refresh()
       if (!current()) return null
+      if (!reloaded && operation === 'cancel') commit('OPERATOR_DATA', { resource: 'detail', deliveryId, result })
       return operation === 'refund' ? { ...result, originalCourierId: pending.originalCourierId, originalHolderBalance } : result
     } catch (failure) {
       if (!current()) return null
@@ -286,6 +303,7 @@ export const actions = {
     const sequence = state.operator.sequence
     const body = { ...clone(settings), expectedRevision: settings.revision }
     delete body.shopId
+    commit('OPERATOR_ERROR', null)
     try {
       const result = unwrap(await api(this).request({ method: 'put', path: '/delivery/settings', body }))
       if (sequence !== state.operator.sequence || identity !== operatorIdentity(rootState)) return null
@@ -321,7 +339,9 @@ export const actions = {
     const { epoch, shopId } = state
     const identity = operatorIdentity(rootState)
     try {
-      const result = unwrap(await api(this).request({ method: 'post', path: '/delivery/address-suggestions', body: { input: payload.input, sessionToken: payload.sessionToken } }))
+      const result = unwrap(await api(this).request({ method: 'post', path: '/delivery/address-suggestions', body: {
+        input: payload.input, sessionToken: payload.sessionToken, ...(payload.includeDistance && { includeDistance: true }),
+      } }))
       return epoch === state.epoch && shopId === state.shopId && identity === operatorIdentity(rootState) ? result : null
     } catch (failure) {
       if (epoch !== state.epoch || shopId !== state.shopId || identity !== operatorIdentity(rootState)) return null
@@ -350,12 +370,24 @@ export const actions = {
     } catch (failure) { if (!scope.current()) return null; throw asError(failure) }
     finally { scope.stop() }
   },
-  async quote({ state, commit }, { cart, resolution, discount = { type: 'none', value: 0 } }) {
+  async previewAddress({ state, rootState }, { addressResolutionToken }) {
+    const scope = addressScope(this, state, rootState)
+    try {
+      const result = unwrap(await api(this).request({ method: 'post', path: '/delivery/address-preview', body: {
+        address_resolution_token: addressResolutionToken,
+      } }))
+      return scope.current() && result && Number.isFinite(result.distanceMeters) && typeof result.inRange === 'boolean'
+        && Array.isArray(result.feeOptionsCents) ? result : null
+    } catch (failure) { if (scope.current()) throw asError(failure); return null }
+    finally { scope.stop() }
+  },
+  async quote({ state, commit }, { cart, resolution, discount = { type: 'none', value: 0 }, deliveryFeeOverrideCents }) {
     commit('QUOTE_START')
     const { epoch, quoteSequence } = state
     try {
       const result = unwrap(await api(this).request({ method: 'post', path: '/delivery/quotes', body: {
         items: buildCheckoutItems(cart), address_resolution_token: resolution.addressResolutionToken, discount,
+        ...(deliveryFeeOverrideCents !== undefined && { delivery_fee_override_cents: deliveryFeeOverrideCents }),
       } }))
       if (epoch !== state.epoch || quoteSequence !== state.quoteSequence) return null
       if (!result || result.shopId !== state.shopId || !Number.isSafeInteger(result.grandTotalCents)) throw new Error('Devis invalide.')

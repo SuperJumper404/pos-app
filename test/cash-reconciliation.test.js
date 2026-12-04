@@ -25,3 +25,12 @@ test('reports preserve separate TPE and online Stripe payment labels', () => {
   assert.deepEqual(normalizePaymentSummary([{ payment: 'TPE Stripe', total: 10 }, { payment: 'Stripe', total: 20 }]),
     [{ payment: 'TPE Stripe', total: 10 }, { payment: 'Stripe', total: 20 }])
 })
+
+
+test('reports keep online Mollie payments separate from the Mollie terminal', () => {
+  const rows = normalizePaymentSummary([
+    { payment: 'TPE Mollie', total: 10 }, { payment: 'Mollie', total: 20 },
+    { payment: 'Apple Pay', payment_provider: 'mollie', total: 5 },
+  ])
+  assert.deepEqual(rows, [{ payment: 'TPE Mollie', total: 10 }, { payment: 'Mollie', total: 25 }])
+})

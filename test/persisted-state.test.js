@@ -208,6 +208,47 @@ try {
       assert.strictEqual(Object.prototype.hasOwnProperty.call(persisted.state, namespace), false)
     }
   })
+
+  values.clear()
+  const table = { shopId: 11, servicePointId: 21 }
+  const tableUser = { session_subject: 'service_point', order_source: 'table_qr', shopid: 11, service_point_id: 21 }
+  const tab = () => {
+    const store = new Vuex.Store({
+      state: { authenticated: true, users: { user: tableUser } },
+      modules: {
+        orders: moduleWithMutation(),
+        cart: { namespaced: true, state: {
+          tableCheckoutScope: table, dataCart: null, totalCart: 0, clientOrderToken: null, clientOrderStatus: 'idle',
+        }, mutations: {
+          dataCart(state, value) { state.dataCart = value },
+          clientOrderToken(state, token) { state.clientOrderToken = token },
+          clientOrderStatus(state, status) { state.clientOrderStatus = status },
+          FINALIZE_TABLE_CHECKOUT(state, receipt) {
+            state.dataCart = null; state.clientOrderToken = null; state.clientOrderStatus = 'idle'; state.tableCheckoutReceipt = receipt
+          },
+        } },
+      },
+    })
+    pluginFactory(createPersistedState, require)({ store })
+    return store
+  }
+  const activeCart = tab()
+  const oldTrackingTab = tab()
+  activeCart.commit('cart/dataCart', [{ id: 5, qty: 1 }])
+  activeCart.commit('cart/clientOrderToken', 'recovery-fixture')
+  activeCart.commit('cart/clientOrderStatus', 'stripe_prepared')
+  oldTrackingTab.commit('orders/CHANGE')
+  const bankReturn = tab()
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(bankReturn.state.cart.dataCart)), [{ id: 5, qty: 1 }])
+  assert.strictEqual(bankReturn.state.cart.clientOrderToken, 'recovery-fixture')
+  assert.strictEqual(bankReturn.state.cart.clientOrderStatus, 'stripe_prepared')
+
+  bankReturn.commit('cart/FINALIZE_TABLE_CHECKOUT', { orderId: 17, orderNumber: '0042' })
+  oldTrackingTab.commit('orders/CHANGE')
+  const confirmed = tab()
+  assert.strictEqual(confirmed.state.cart.dataCart, null)
+  assert.strictEqual(confirmed.state.cart.clientOrderToken, null)
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(confirmed.state.cart.tableCheckoutReceipt)), { orderId: 17, orderNumber: '0042' })
 } finally {
   Date.now = originalNow
   global.window = originalWindow

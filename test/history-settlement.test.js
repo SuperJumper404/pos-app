@@ -6,6 +6,7 @@ const babel = require('@babel/core')
 const compiler = require('vue-template-compiler')
 const { normalizeArchivedHistory } = require('../helpers/history')
 const { buildArchivedClientRows } = require('../helpers/clients')
+const { buildCashierSettlementPdf } = require('../helpers/cashierTicketPdf')
 const {
   buildCashierSettlementReceiptPayload,
 } = require('../helpers/cashierSettlementReceipt')
@@ -252,9 +253,9 @@ const run = async () => {
   assert.match(source, /history\/getCashRegisterSettlement/)
   assert.match(source, /cashRegisterSettlementStatus/)
   assert.match(source, /Encaissement introuvable/)
-  assert.match(source, /Acces non autorise/)
+  assert.match(source, /Accès non autorisé/)
   assert.match(source, /Impossible de charger l'encaissement/)
-  assert.match(source, /Reessayer/)
+  assert.match(source, /Réessayer/)
   assert.match(source, /buildCashierSettlementReceiptPayload/)
   assert.match(source, /sendCashierSettlementReceipt/)
   assert.match(source, /receiptPayload\.orders/)
@@ -262,12 +263,16 @@ const run = async () => {
   assert.match(source, /orderPaymentStatusLabel\(order\)/)
   assert.match(source, /:to="`\/history\/ticket\/\$\{order\.id\}`"/)
   assert.match(source, /generateSettlementPdf/)
-  assert.match(source, /const size = this\.createSettlementPdf\(0\)/)
-  assert.match(source, /this\.createSettlementPdf\(size\)/)
-  assert.match(source, /payload\.subtotalBeforeDiscount/)
-  assert.match(source, /payload\.discountAmount/)
-  assert.match(source, /payload\.totalAmount/)
-  assert.match(source, /payload\.vatBreakdown/)
+  assert.match(source, /buildCashierSettlementPdf\(this\.receiptPayload\)/)
+  assert.match(source, /<ReceiptSmsDialog v-if="receiptSmsOpen" :settlement-id="settlement\.id"/)
+  const groupedPdf = await buildCashierSettlementPdf(buildCashierSettlementReceiptPayload({
+    id: 901, subtotalBeforeDiscount: 34, discountAmount: 4, totalAmount: 30,
+    archivedOrders: [{ id: 1, ordernumber: 'A101', details: [] }, { id: 2, ordernumber: 'A102', details: [] }],
+    vatBreakdown: [{ vatRate: 10, totalHt: 27.27, totalVat: 2.73 }],
+  }, { shop_name: 'SmartEat', activate_tva: true })).text()
+  for (const text of ['%PDF', 'A101', 'A102', 'SOUS-TOTAL : 34 EUR', 'REMISE : -4 EUR', 'TOTAL TTC : 30 EUR', 'TVA']) {
+    assert.ok(groupedPdf.includes(text), text)
+  }
   assert.doesNotMatch(source, /@click="[^"]*refund|Rembourser (?:tout|l'encaissement)/i)
 
   const printCalls = []

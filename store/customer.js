@@ -125,6 +125,13 @@ export const actions = {
       request => request('get', '/customer-auth/channels', undefined, false),
       channels => context.commit('CHANNELS', channels), { busy: false })
   },
+  loadProfile(context) {
+    if (!context.state.session) return null
+    return scoped(this.$customerApi, context, async (request, { session }) => {
+      const profile = await request('get', '/customer/profile')
+      return profile && profile.id === session.customerId && Number(profile.shopId) === session.shopId ? profile : null
+    }, null, { busy: false, reportError: false })
+  },
   clearChallenge({ commit }) {
     commit('CHALLENGE', null)
     commit('ERROR', null)
@@ -196,7 +203,9 @@ export const actions = {
   },
   suggestAddresses(context, payload) {
     if (!context.state.session) return null
-    return scoped(this.$customerApi, context, request => request('post', '/customer/address-suggestions', { input: payload.input, sessionToken: payload.sessionToken }), null,
+    return scoped(this.$customerApi, context, request => request('post', '/customer/address-suggestions', {
+      input: payload.input, sessionToken: payload.sessionToken, ...(payload.includeDistance && { includeDistance: true }),
+    }), null,
       { busy: false, propagate: true, reportError: false })
   },
   async displayAddress(context, payload) {

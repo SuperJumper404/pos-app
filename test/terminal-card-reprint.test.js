@@ -14,7 +14,7 @@ const pdfLines = async url => {
 
 test('standalone PDF preserves its payment heading, seven fields and acceptance', async () => {
   const Vue = require('vue')
-  const { component } = require('./helpers/vue-component')('pages/history/terminal-ticket/_id.vue')
+  const { component } = require('./helpers/vue-component')('pages/history/terminal-ticket/_id.vue', { ReceiptSmsDialog: {} })
   const values = { 'shop/shop_name': 'Le Comptoir' }
   const instance = new Vue({ ...component, beforeCreate() { this.$store = { get: key => values[key] } } })
   try {
@@ -56,7 +56,7 @@ test('all card renderers include card type and a masked PAN without exposing a f
   assert.doesNotMatch(JSON.stringify(buildCardTicketData(invalid)), /4242424242424242/)
 })
 
-test('archived order reprints recover card data while retaining the amount allocated to the order', async () => {
+const checkArchivedCardReprint = async provider => {
   const fs = require('fs')
   const path = require('path')
   const vm = require('vm')
@@ -66,12 +66,13 @@ test('archived order reprints recover card data while retaining the amount alloc
     .replace(/import\s+[\s\S]*?from\s+['"][^'"]+['"]/g, '').replace('export default', 'return')
   const priceFile = path.join(__dirname, '../helpers/price.js')
   const price = vm.compileFunction(fs.readFileSync(priceFile, 'utf8').replace(/^export.*$/gm, '') + '\nreturn price', ['require'])(require('module').createRequire(priceFile))
-  const bindings = { TakeawayChip: {}, price, moment: require('moment'),
-    JSPDF: require('jspdf').jsPDF, QRCode: null,
+  const bindings = { TakeawayChip: {}, DeliveryStatus: {}, ReceiptSmsDialog: {}, price, moment: require('moment'),
+    ...require('../helpers/cashierTicketPdf'),
+    ...require('../helpers/stripeTerminal'),
     ...require('../helpers/cashierReceipt'), ...require('../helpers/cardTicket'), ...require('../helpers/receiptBundle') }
   const component = vm.compileFunction(script, Object.keys(bindings))(...Object.values(bindings))
   const order = { id: 42, ordernumber: 'A42', created: '2026-10-28T12:00:00Z', subtotal: 12,
-    payment_provider: 'stripe_terminal', stripe_terminal_payment_id: 81, stripe_terminal_amount_cents: 1200 }
+    payment_provider: provider, stripe_terminal_payment_id: 81, stripe_terminal_amount_cents: 1200 }
   const values = { 'history/dataArchivedOrders': [order], 'history/detailArchivedOrder': [{ name: 'Menu', qty: 1, total: 12 }],
     'shop/shop_name': 'Le Comptoir' }
   const calls = []
@@ -102,4 +103,9 @@ test('archived order reprints recover card data while retaining the amount alloc
     assert.match(job.requete, /PAN : \*{12}4242/)
     assert.match(job.requete, /Type : Débit/)
   } finally { if (instance.urlPDF) URL.revokeObjectURL(instance.urlPDF); instance.$destroy() }
+}
+
+test('archived Stripe and Mollie reprints retain their order allocation', async () => {
+  await checkArchivedCardReprint('stripe_terminal')
+  await checkArchivedCardReprint('mollie_terminal')
 })

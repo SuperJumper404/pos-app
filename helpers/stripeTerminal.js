@@ -3,8 +3,19 @@ const isTerminalMethod = (method) => {
     ? method.payment_provider || method.value || method.payment_method
     : method
   return typeof value === 'string' &&
-    ['stripe_terminal', 'terminal', 'stripe terminal'].includes(value.trim().toLowerCase())
+    ['stripe_terminal', 'mollie_terminal', 'terminal', 'stripe terminal', 'mollie terminal'].includes(value.trim().toLowerCase())
 }
+
+const terminalProvider = (source) => {
+  const value = source && typeof source === 'object'
+    ? source.provider || source.terminal_provider || source.payment_provider
+    : source
+  return value === 'mollie' || value === 'mollie_terminal' ? 'mollie' : 'stripe'
+}
+
+const terminalPaymentMethod = (source) => `${terminalProvider(source)}_terminal`
+const terminalPaymentReference = (id, source) =>
+  terminalProvider(source) === 'mollie' ? { id, provider: 'mollie' } : id
 
 const isTerminalPaymentPending = (payment) =>
   Boolean(payment && ['creating', 'processing'].includes(payment.status))
@@ -71,6 +82,14 @@ const TERMINAL_ERROR_MESSAGES = {
   TERMINAL_RECOVERY_REQUIRED: 'Ce paiement doit etre verifie avant une nouvelle tentative.',
   TERMINAL_PAYMENT_FAILED: 'Le paiement sur le terminal a echoue.',
   TERMINAL_STRIPE_ERROR: 'Le service Stripe est indisponible.',
+  TERMINAL_MOLLIE_NOT_READY: 'Le compte Mollie du restaurant ne permet pas les paiements.',
+  MOLLIE_REAUTHORIZE: 'Relancez la connexion Mollie de cet établissement.',
+  MOLLIE_UNAVAILABLE: 'Le service Mollie est indisponible.',
+  MOLLIE_UNREACHABLE: 'Mollie ne répond pas. Vérifiez le dernier état du paiement.',
+  MOLLIE_REFRESH_FAILED: 'Impossible de renouveler la connexion Mollie.',
+  MOLLIE_RESPONSE_INVALID: 'La réponse de Mollie est invalide.',
+  MOLLIE_API_ERROR: 'Mollie a refusé la demande. Vérifiez le paiement avant de réessayer.',
+  PAYMENT_PROVIDER_CHANGED: 'Le prestataire de paiement a changé. Actualisez cette page.',
   TERMINAL_CLEANUP_FAILED: 'Une verification du terminal est necessaire.',
   TERMINAL_INTERNAL_ERROR: 'Impossible de gerer le terminal.',
   TERMINAL_INVALID_RESPONSE: 'Reponse du terminal invalide.',
@@ -84,6 +103,9 @@ const terminalErrorMessage = (code) =>
 
 module.exports = {
   terminalReaderLabel,
+  terminalProvider,
+  terminalPaymentMethod,
+  terminalPaymentReference,
   terminalErrorMessage,
   isTerminalMethod,
   isTerminalPaymentPending,

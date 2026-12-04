@@ -419,11 +419,16 @@ export default {
       if (steps.length === 0) return
 
       for (const step of steps) {
+        const minimum = step.default_minimum_choices ?? 0
+        const maximum =
+          step.default_maximum_choices ??
+          Math.max(1, (step.choices || []).length)
         this.localValue.push({
           step_id: Number(step.id),
           position: this.localValue.length,
-          minimum_choices: 0,
-          maximum_choices: Math.max(1, (step.choices || []).length),
+          minimum_choices: minimum,
+          maximum_choices: maximum,
+          initial_choice_limits: { minimum, maximum },
           active: true,
           choices: (step.choices || []).map((choice, choiceIndex) => ({
             step_choice_id: Number(choice.id),

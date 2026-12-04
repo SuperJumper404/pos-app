@@ -177,13 +177,6 @@
 
         <v-card-actions class="cashregister-actions">
           <v-btn
-            v-if="canGroupOrders(table)"
-            outlined color="primary" class="text-none"
-            @click="goToGroupedPayout(table)"
-          >
-            Regrouper sur un seul ticket
-          </v-btn>
-          <v-btn
             color="primary"
             class="cashregister-action-main text-none"
             depressed
@@ -197,8 +190,25 @@
                   : 'mdi-check-circle'
               }}
             </v-icon>
-            {{ currentSelectedTable === table.tableId && selectedOrders.length > 1 && selectedRowsHaveAmountDue() ? 'Encaisser · tickets séparés' : selectedRowsHaveAmountDue() ? 'Encaisser' : 'Clôturer' }}
+            {{ checkoutLabel(table) }}
           </v-btn>
+          <v-menu v-if="canGroupOrders(table) || canStartSplit(table)" offset-y>
+            <template #activator="{ on, attrs }">
+              <v-btn outlined color="primary" class="cashregister-action-secondary text-none" v-bind="attrs" v-on="on">
+                Autres actions <v-icon small right>mdi-chevron-down</v-icon>
+              </v-btn>
+            </template>
+            <v-list dense>
+              <v-list-item v-if="canGroupOrders(table)" @click="goToGroupedPayout(table)">
+                <v-list-item-icon><v-icon small>mdi-receipt-text-outline</v-icon></v-list-item-icon>
+                <v-list-item-title>Regrouper sur un seul ticket</v-list-item-title>
+              </v-list-item>
+              <v-list-item v-if="canStartSplit(table)" @click="splitOrder = splitOrderFor(table)">
+                <v-list-item-icon><v-icon small>mdi-call-split</v-icon></v-list-item-icon>
+                <v-list-item-title>Diviser</v-list-item-title>
+              </v-list-item>
+            </v-list>
+          </v-menu>
           <v-btn
             outlined
             color="primary"
@@ -211,6 +221,7 @@
         </v-card-actions>
       </v-card>
     </v-row>
+    <SplitPaymentDialog v-if="splitOrder" :order="splitOrder" @close="closeSplitPayment" @finished="showSplitReceipt" />
   </v-container>
 </template>
 
@@ -218,15 +229,19 @@
 import moment from 'moment'
 import price from '@/helpers/price'
 import { v4 as uuidv4 } from 'uuid'
+import SplitPaymentDialog from '@/components/cashregister/SplitPaymentDialog.vue'
 
 const {
   buildCashRegisterCustomerRows,
   buildTableSettlementCandidate,
   getCashRegisterPaymentSummary,
+  isCashRegisterOrderArchivable,
+  isCashRegisterOrderPaid,
 } = require('@/helpers/cashRegister')
 const { sendCashDrawerOpen } = require('@/helpers/cashDrawer')
 
 export default {
+  components: { SplitPaymentDialog },
   mixins: [price],
   layout() {
     return parseInt(localStorage.getItem('access')) === 0
@@ -237,6 +252,7 @@ export default {
   data() {
     return {
       selectedOrders: [],
+      splitOrder: null,
       currentSelectedTable: null,
       headers: [
         { text: 'Commande', value: 'orderNumber' },
@@ -369,6 +385,7 @@ export default {
         const customerTotalArray = finishedOrders.flatMap(order =>
           buildCashRegisterCustomerRows([order]).map(row => ({
             ...row, orderId: order.id, orderNumber: '#' + (order.ordernumber || order.id),
+            hasCashSplit: Number(order.has_cash_split) === 1,
           }))
         )
         const paymentSummary = getCashRegisterPaymentSummary(finishedOrders)
@@ -395,8 +412,16 @@ export default {
       return (
         this.currentSelectedTable === table.tableId &&
         this.selectedOrders &&
-        this.selectedOrders.length > 0
+        this.selectedOrders.length > 0 &&
+        !(this.selectedOrders.length > 1 && this.selectedOrders.some(row => row.hasCashSplit))
       )
+    },
+    checkoutLabel(table) {
+      if (this.currentSelectedTable === table.tableId) {
+        if (this.selectedOrders.some(row => row.hasCashSplit)) return 'Reprendre le paiement'
+        if (this.selectedOrders.length > 1 && this.selectedRowsHaveAmountDue()) return 'Encaisser · tickets séparés'
+      }
+      return this.selectedRowsHaveAmountDue() ? 'Encaisser' : 'Clôturer'
     },
     tableHasEligibleOrders(table) {
       return buildTableSettlementCandidate(table.finished).hasEligibleOrders
@@ -406,19 +431,54 @@ export default {
       this.selectedOrders = rows
     },
     canGroupOrders(table) {
-      return (!table.pointType || table.pointType === 'table') && this.canCheckoutTable(table) &&
-        this.selectedOrders.length > 1 && this.selectedOrders.every(row => row.hasAmountDue)
+      if (!this.canCheckoutTable(table) || this.selectedOrders.length < 2) return false
+      const selectedIds = new Set(this.selectedOrders.flatMap(row => row.ids).map(Number))
+      const groupedOrders = table.finished.filter(order => selectedIds.has(Number(order.id)) &&
+        order.delivery_id == null && order.fulfillment_type !== 'delivery' && Number(order.subtotal) > 0)
+      return groupedOrders.length === selectedIds.size && groupedOrders.length >= 2 &&
+        buildTableSettlementCandidate(groupedOrders).orderIds.length === selectedIds.size
+    },
+    splitOrderFor(table) {
+      if (!this.canCheckoutTable(table) || this.selectedOrders.length !== 1) return null
+      const [row] = this.selectedOrders
+      if (row.ids.length !== 1 || !row.hasAmountDue) return null
+      return table.finished.find(order => Number(order.id) === Number(row.ids[0]) &&
+        ['unpaid', 'requires_payment', 'paid'].includes(order.payment_status) &&
+        (order.payment_provider == null || order.payment_provider === 'counter') &&
+        isCashRegisterOrderArchivable(order) && !isCashRegisterOrderPaid(order) &&
+        order.delivery_id == null && order.fulfillment_type !== 'delivery' &&
+        order.stripe_payment_intent_id == null && order.stripe_terminal_payment_id == null &&
+        Number(order.subtotal) > 0) || null
+    },
+    canStartSplit(table) {
+      const order = this.splitOrderFor(table)
+      return order && !Number(order.has_cash_split) && order.pending_terminal_payment_id == null
+    },
+    async closeSplitPayment() {
+      this.splitOrder = null
+      await this.$store.dispatch('orders/getAllOrder')
+      this.loadTableData()
+      this.selectedOrders = []
+    },
+    showSplitReceipt(id) {
+      this.splitOrder = null
+      this.$router.push(`/history/settlement/${id}`)
     },
     goToGroupedPayout(table) {
       if (!this.canGroupOrders(table)) return
       this.$router.push({
-        path: `/cashregister/payout/${table.tableName}`,
+        path: `/cashregister/payout/${encodeURIComponent(table.tableName)}`,
         query: { modals: 'true', mode: 'selection', tableId: table.tableId,
           orders: this.OrderIdsToArchives(), settlementKey: uuidv4() },
       })
     },
     goToPayout(table) {
       if (!this.canCheckoutTable(table)) return
+      const selected = this.splitOrderFor(table)
+      if (selected && Number(selected.has_cash_split) === 1) {
+        this.splitOrder = selected
+        return
+      }
       this.$router.push({
         path: `/cashregister/payout/${table.tableName}?modals=true`,
         query: { orders: this.OrderIdsToArchives() },

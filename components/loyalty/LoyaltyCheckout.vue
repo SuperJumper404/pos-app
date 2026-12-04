@@ -11,13 +11,14 @@
       <template v-else-if="phone != null && identifying && loyalty.program && loyalty.canEnroll">
         <p class="mt-2 mb-2">Utilisez le numéro de téléphone renseigné dans votre commande pour {{ loyalty.program.enabled ? 'rejoindre la fidélité ou retrouver votre carte' : 'retrouver votre carte' }}.</p>
         <v-checkbox v-if="loyalty.program.enabled" v-model="marketingConsent" label="Recevoir les offres du restaurant dans Wallet (facultatif)" :disabled="disabled || submitting || loyalty.busy" />
-        <v-btn color="primary" class="text-none" :loading="submitting" :disabled="disabled || loyalty.busy || !completeCheckoutPhone" @click="enrollCheckoutPhone">{{ loyalty.program.enabled ? 'Rejoindre ou retrouver ma carte' : 'Retrouver ma carte' }}</v-btn>
+        <LoyaltyPhoneVerification v-if="phoneToVerify" :key="phoneToVerify" :shop-id="shopId" :phone="phoneToVerify" :disabled="disabled" @verified="enrollCheckoutPhone" />
+        <v-btn v-else color="primary" class="text-none" :loading="submitting" :disabled="disabled || loyalty.busy || !completeCheckoutPhone" @click="enrollCheckoutPhone">{{ loyalty.program.enabled ? 'Rejoindre ou retrouver ma carte' : 'Retrouver ma carte' }}</v-btn>
       </template>
       <p v-else-if="identifying && !loyalty.busy" class="mt-2 text--secondary">{{ loyalty.program && !loyalty.program.enabled ? 'Le restaurant n’a pas activé son programme de fidélité.' : 'Scannez le QR de votre table pour rejoindre la fidélité.' }}</p>
     </template>
     <template v-else>
       <v-alert v-if="joined" type="success" text dense>Votre carte est créée. Vous pouvez maintenant l’ajouter à Apple Wallet.</v-alert>
-      <p v-if="!hidePoints" class="mt-2 mb-1"><strong>{{ loyalty.member.available }} points disponibles</strong></p>
+      <p class="mt-2 mb-1"><strong>{{ loyalty.member.available }} points disponibles</strong></p>
       <p class="mb-2 text--secondary">Vos points seront attribués après confirmation du paiement.</p>
       <template v-if="usableRewards.length">
         <v-select v-model="rewardId" :items="usableRewards" item-text="label" item-value="id" outlined dense label="Utiliser une récompense" :disabled="disabled || loyalty.busy" clearable @change="rewardChanged" />
@@ -32,14 +33,19 @@
 </template>
 <script>
 import LoyaltyPhoneAccess from '@/components/loyalty/LoyaltyPhoneAccess.vue'
+import LoyaltyPhoneVerification from '@/components/loyalty/LoyaltyPhoneVerification.vue'
 import { completePhone, phoneOwner, matchingFrozenPhoneSession } from '@/helpers/clientPhone'
 export default {
-  components: { LoyaltyPhoneAccess },
-  props: { shopId: { type: Number, required: true }, disabled: { type: Boolean, default: false }, phone: { type: String, default: null }, hidePoints: { type: Boolean, default: false } },
+  components: { LoyaltyPhoneAccess, LoyaltyPhoneVerification },
+  props: { shopId: { type: Number, required: true }, disabled: { type: Boolean, default: false }, phone: { type: String, default: null } },
   data: () => ({ identifying: false, guest: false, rewardId: null, confirming: false, confirmedReward: null, joined: false, marketingConsent: false, submitting: false, initialization: 0, enrollmentSequence: 0 }),
   computed: {
     loyalty() { return this.$store.state.loyalty },
     completeCheckoutPhone() { return completePhone(this.phone) },
+    phoneToVerify() {
+      const phone = this.loyalty.phoneToVerify
+      return phone && phone === this.completeCheckoutPhone ? phone : ''
+    },
     hasPhoneAccess() { return this.loyalty.phoneSession && this.loyalty.phoneSession.shopId === this.shopId && this.loyalty.member },
     phoneIdentity() { return this.loyalty.phoneSession ? `${this.loyalty.phoneSession.shopId}:${this.loyalty.phoneSession.memberId}` : '' },
     usableRewards() { return this.loyalty.member ? this.loyalty.member.rewards.filter(row => row.available).map(row => ({ ...row, label: `${row.name} · ${row.points} points` })) : [] },

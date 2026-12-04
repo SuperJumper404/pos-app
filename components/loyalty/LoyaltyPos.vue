@@ -5,10 +5,11 @@
       <v-alert v-if="loyalty.error" type="error" dense text>{{ loyalty.error }}</v-alert>
       <form @submit.prevent="lookup">
         <v-select v-model="kind" :items="searchModes" outlined dense label="Rechercher avec" :disabled="loyalty.busy" @change="clearMember" />
-        <v-text-field v-model="qr" outlined dense :type="kind === 'phone' ? 'tel' : 'text'" :label="kind === 'phone' ? 'Numéro de téléphone' : kind === 'card' ? 'Numéro de carte' : 'Scanner le QR de fidélité'" hint="Retrouvez une carte existante pour cette commande." persistent-hint autocomplete="off" :disabled="loyalty.busy" />
-        <v-btn type="submit" outlined class="text-none mt-2" :loading="loyalty.busy" :disabled="!qr.trim()">Retrouver la carte</v-btn>
+        <v-text-field v-model="qr" outlined dense :type="kind === 'phone' ? 'tel' : 'text'" :label="kind === 'phone' ? 'Numéro de téléphone' : kind === 'card' ? 'Numéro de carte' : 'Scanner le QR de fidélité'" autocomplete="off" :disabled="loyalty.busy || attached" />
+        <v-btn v-if="kind !== 'phone'" type="submit" outlined class="text-none mt-2" :loading="loyalty.busy" :disabled="!qr.trim()">Retrouver la carte</v-btn>
       </form>
-      <p v-if="loyalty.error" class="text-body-2 mt-3">Pour rejoindre le programme, le client doit scanner le QR de sa table sur son téléphone.</p>
+      <p v-if="clientPhoneMessage" class="text-body-2" role="status">{{ clientPhoneMessage }}</p>
+      <p v-else-if="clientPhoneResult && clientPhoneResult.customer && !clientPhoneResult.loyalty" class="text-body-2" role="status">{{ clientPhoneResult.customer.name || 'Fiche client retrouvée' }} · Aucune carte de fidélité</p>
       <template v-if="member">
         <p class="mt-4"><strong>{{ member.program.name }} · {{ member.available }} points disponibles</strong></p>
         <v-btn v-if="!attached" color="primary" class="text-none" :loading="loyalty.busy" @click="attach">Associer à la vente</v-btn>
@@ -27,21 +28,40 @@
   </v-card>
 </template>
 <script>
+import { phoneLookupMixin } from '@/helpers/clientPhone'
+
 export default {
+  mixins: [phoneLookupMixin],
   props: { orderId: { type: [Number, String], required: true } },
   data: () => ({ kind: 'phone', searchModes: [{ text: 'Téléphone', value: 'phone' }, { text: 'Numéro de carte', value: 'card' }, { text: 'QR de fidélité', value: 'qr' }], qr: '', member: null, attached: false, rewardId: null, confirming: false, reservation: null, sequence: 0 }),
   computed: {
     loyalty() { return this.$store.state.loyalty },
+    phoneLookupInput() { return this.kind === 'phone' ? this.qr : '' },
+    phoneLookupEnabled() { return this.kind === 'phone' && !this.attached },
     staffScope() { const user = this.$store.state.users.user; return JSON.stringify([user.id, user.shopid, user.access, user.module_permissions, user.session_subject]) },
     availableRewards() { return this.member ? this.member.rewards.filter(row => row.available).map(row => ({ ...row, label: `${row.name} · ${row.points} points` })) : [] },
     chosenReward() { return this.availableRewards.find(row => row.id === this.rewardId) },
   },
-  watch: { orderId() { this.reset() }, staffScope() { this.reset() } },
+  watch: {
+    orderId() { this.reset() },
+    staffScope() { this.reset() },
+    qr() {
+      if (this.kind === 'phone' && !this.attached) {
+        this.sequence++
+        this.member = null
+        this.$store.dispatch('loyalty/reset')
+      }
+    },
+  },
   beforeDestroy() { this.sequence++ },
   methods: {
     clearMember() { this.reset(); this.qr = '' },
     reset() { this.sequence++; Object.assign(this, { member: null, attached: false, rewardId: null, confirming: false, reservation: null, qr: '' }); this.$store.dispatch('loyalty/reset') },
+    onClientPhoneResolved(result) {
+      if (result?.loyalty) return this.lookup()
+    },
     async lookup() {
+      if (this.kind === 'phone' && !this.clientPhoneResult?.loyalty) return
       const sequence = ++this.sequence
       this.attached = false
       this.reservation = null

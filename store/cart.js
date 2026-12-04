@@ -16,6 +16,10 @@ const {
   deliveryDetails,
 } = require('../helpers/counterCheckout')
 const { roundPrice } = require('../helpers/price-functions')
+const { qrPaymentEndpoint, qrProvider } = require('../helpers/mollieQr')
+const { tableCheckoutIdentity, sameTableCheckout, qrCheckoutError, hasOrderId,
+  isTableSessionError, createQrCheckoutTransport, recoverQrCheckout } = require('../helpers/qrCheckoutRecovery')
+const { tableCheckoutDraftFields, loadTableCheckoutDraft } = require('../helpers/tableCheckoutDraft')
 
 const readStoredOrdersSent = () => {
   if (typeof localStorage === 'undefined') return []
@@ -37,6 +41,9 @@ const writeStoredOrdersSent = (ordersSent) => {
 const CHECKOUT_ATTEMPT_UNRESOLVED = 'CHECKOUT_ATTEMPT_UNRESOLVED'
 // A remount shares this live guard; persisted/reloaded attempts have no surviving request.
 const liveDeliveryCheckouts = new WeakSet()
+const liveTableCheckouts = new WeakSet()
+const tableDraftFields = [...tableCheckoutDraftFields, 'clientOrderAuthRedirect']
+const tableKey = ({ shopId, servicePointId }) => `${shopId}:${servicePointId}`
 const deliveryConfirmations = new WeakMap()
 const deliveryTrackingResults = new WeakMap()
 const trackingIdentity = (root, state) => [root.cart || state, root.users?.user?.shopid,
@@ -94,6 +101,7 @@ const SAFE_PREWRITE_ERROR_CODES = new Set([
   'PRODUCT_NOT_FOUND',
   'PRODUCT_UNAVAILABLE',
   'SHOP_NOT_FOUND',
+  'MOLLIE_NOT_CONNECTED', 'MOLLIE_QR_SESSION_REJECTED', 'MOLLIE_QR_CONFIGURATION', 'MOLLIE_AMOUNT_INVALID', 'PAYMENT_PROVIDER_CHANGED',
   'STRIPE_CONNECT_INCOMPLETE',
   'STRIPE_PAYMENT_DISABLED',
   'DELIVERY_DISABLED',
@@ -147,6 +155,7 @@ const buildCheckoutPayload = (params, clientOrderToken) => ({
     ? { service_point_id: params.servicePointId || params.service_point_id }
     : { customerID: params.customerID }),
   payment: params.payment,
+  ...(params.mollieBankMethod && { mollie_bank_method: params.mollieBankMethod }),
   is_takeaway: params.isTakeaway === true,
   remark: params.remark,
   phone: params.phone,
@@ -170,6 +179,8 @@ const buildCheckoutAttemptPayload = (params, publicPayload) => ({
   ...publicPayload,
   dataCart: cloneCheckoutCart(params.dataCart),
   stripe: params.stripe === true,
+  ...(params.tableCheckout === true && { tableCheckoutProtocol: 1 }),
+  ...(params.qrPaymentProvider ? { qrPaymentProvider: params.qrPaymentProvider } : {}),
   ...(params.fulfillmentType === 'delivery' && params.deliveryAddressSnapshot ? { deliveryAddressSnapshot: {
     street: params.deliveryAddressSnapshot.street, postalCode: params.deliveryAddressSnapshot.postalCode,
     city: params.deliveryAddressSnapshot.city, country: params.deliveryAddressSnapshot.country,
@@ -180,7 +191,7 @@ const buildCheckoutAttemptPayload = (params, publicPayload) => ({
 })
 
 const publicAttemptPayload = (payload) => {
-  const { dataCart, stripe, customerContextId, customerContextShopId, customerContextSubject, loyaltyContextMemberId, deliveryAddressSnapshot, ...body } = payload
+  const { dataCart, stripe, tableCheckoutProtocol, qrPaymentProvider, customerContextId, customerContextShopId, customerContextSubject, loyaltyContextMemberId, deliveryAddressSnapshot, ...body } = payload
   return JSON.parse(JSON.stringify(body))
 }
 
@@ -193,7 +204,7 @@ const buildCheckoutError = (error) => {
 
   return {
     status: error?.response?.status || responseData?.code || null,
-    code: domainData.code || null,
+    code: domainData.code || error?.code || null,
     message:
       responseData?.message ||
       error?.message ||
@@ -223,6 +234,12 @@ const unresolvedCheckoutResult = (state) => ({
   },
 })
 
+const tableTransport = (dispatch, rootState, expected, current) => createQrCheckoutTransport({
+  ensure: options => dispatch('users/ensureTableCheckoutSession', { expected, ...options }, { root: true }),
+  readToken: () => rootState.users?.user?.token,
+  current,
+})
+
 // Fonction pour supprimer les commandes qui ne sont pas du jour
 const removeOldOrders = () => {
   const todayOrders = filterTodayOrderEntries(readStoredOrdersSent())
@@ -245,6 +262,9 @@ export const state = () => ({
   clientOrderOrderId: null,
   clientOrderAuthRedirect: false,
   clientOrderStatus: 'idle',
+  tableCheckoutScope: null,
+  tableCheckoutDrafts: {},
+  tableCheckoutReceipt: null,
   deliveryTrackingGeneration: 0,
 })
 
@@ -257,6 +277,30 @@ export const mutations = {
   MARK_CHECKOUT_AUTH_REDIRECT(currentState, active) {
     currentState.clientOrderAuthRedirect = active === true
   },
+  BIND_TABLE_CHECKOUT(state, { shopId, servicePointId, previous, savedDraft }) {
+    const next = { shopId: Number(shopId), servicePointId: Number(servicePointId) }
+    if (![next.shopId, next.servicePointId].every(id => Number.isSafeInteger(id) && id > 0)) return
+    const current = state.tableCheckoutScope || previous
+    if (!sameTableCheckout(current, next)) {
+      const drafts = { ...state.tableCheckoutDrafts }
+      if (current && (state.dataCart?.length || state.clientOrderToken || state.tableCheckoutReceipt)) {
+        drafts[tableKey(current)] = Object.fromEntries(tableDraftFields.map(field => [field, state[field]]))
+      }
+      const key = tableKey(next)
+      const draft = savedDraft || drafts[key]
+      const defaults = initialCartState()
+      for (const field of tableDraftFields) state[field] = draft?.[field] ?? defaults[field]
+      delete drafts[key]
+      state.tableCheckoutDrafts = drafts
+    }
+    // Keep the object identity stable across renewal so an active request can finish.
+    if (!sameTableCheckout(state.tableCheckoutScope, next)) state.tableCheckoutScope = next
+  },
+  FINALIZE_TABLE_CHECKOUT(state, receipt) {
+    const defaults = initialCartState()
+    for (const field of tableDraftFields) state[field] = defaults[field]
+    state.tableCheckoutReceipt = receipt
+  },
   HYDRATE_ORDERS_SENT(state) {
     state.allOrdersSent = getOrderIds(removeOldOrders())
   },
@@ -268,8 +312,35 @@ export const mutations = {
   },
 }
 
+const initialCartState = state
+
 export const plugins = [EasyAccess()]
 export const actions = {
+  bindTableCheckout({ commit }, scope) {
+    const savedDraft = typeof localStorage === 'undefined' ? null : loadTableCheckoutDraft(localStorage, scope)
+    commit('BIND_TABLE_CHECKOUT', { ...scope, savedDraft })
+  },
+  finalizeTableCheckout({ state, rootState, commit }, { orderId, orderNumber, token }) {
+    if (!hasOrderId(orderId) || !token || token !== state.clientOrderToken ||
+        (state.clientOrderOrderId && Number(state.clientOrderOrderId) !== Number(orderId)) ||
+        !sameTableCheckout(state.tableCheckoutScope, tableCheckoutIdentity(rootState.users?.user))) return false
+    commit('FINALIZE_TABLE_CHECKOUT', { orderId, ...(orderNumber && { orderNumber }) })
+    commit('ADD_ORDER_SENT', orderId)
+    return true
+  },
+  qrPaymentRequest({ state, rootState, dispatch }, { path, method = 'get', payload = null }) {
+    const expected = tableCheckoutIdentity(rootState.users?.user)
+    const scope = state.tableCheckoutScope || expected
+    const token = state.clientOrderToken
+    const current = () => Boolean(token && token === state.clientOrderToken && sameTableCheckout(scope, expected) &&
+      sameTableCheckout(expected, tableCheckoutIdentity(rootState.users?.user)) &&
+      (!state.tableCheckoutScope || sameTableCheckout(scope, state.tableCheckoutScope)))
+    const request = tableTransport(dispatch, rootState, scope, current)
+    return request(options => {
+      const config = { ...options, headers: { ...options.headers, 'X-Checkout-Token': token } }
+      return method === 'get' ? this.$axios.get(path, config) : this.$axios.post(path, payload, config)
+    })
+  },
   hasDeliveryTrackingConfirmation({ state, rootState, commit }) {
     return Boolean(trackingConfirmation(this, rootState, state, trackingRecord(this, state, rootState, commit)))
   },
@@ -323,6 +394,22 @@ export const actions = {
     const previousAttemptStatus = state.clientOrderStatus || 'idle'
     const previousOrderId = state.clientOrderOrderId
     const deliveryAttempt = params.fulfillmentType === 'delivery' || state.clientOrderPayload?.fulfillment_type === 'delivery'
+    const table = !deliveryAttempt && tableCheckoutIdentity(rootState.users?.user)
+    const isTableReplay = Boolean(table && (params.retryOriginal === true ||
+      ['uncertain', 'pending', 'accepted'].includes(previousAttemptStatus)))
+    if (params.tableCheckout === true && !table) {
+      return { ok: false, data: null, error: buildCheckoutError(
+        qrCheckoutError('QR_TABLE_REQUIRED', 'Reconnectez-vous à votre table pour reprendre le panier.')) }
+    }
+    if (table) {
+      if (liveTableCheckouts.has(state)) return unresolvedCheckoutResult(state)
+      if (!state.tableCheckoutScope) commit('BIND_TABLE_CHECKOUT', { ...table, previous: table })
+      if (!sameTableCheckout(state.tableCheckoutScope, table) ||
+          (params.servicePointId != null && Number(params.servicePointId) !== table.servicePointId)) {
+        return { ok: false, data: null, error: buildCheckoutError(
+          qrCheckoutError('QR_TABLE_CHANGED', 'La table a changé. Retrouvez votre panier en rescannant son QR code.')) }
+      }
+    }
     const tracking = deliveryAttempt ? trackingRecord(this, state, rootState, commit) : null
     if (deliveryAttempt && (liveDeliveryCheckouts.has(state) ||
       (previousAttemptStatus === 'pending' && params.retryOriginal !== true))) return unresolvedCheckoutResult(state)
@@ -364,20 +451,20 @@ export const actions = {
     }
 
     const originalPayload = state.clientOrderPayload
+    if (isTableReplay && !originalPayload) return unresolvedCheckoutResult(state)
     const preserveDeliveryAttempt = originalPayload && originalPayload.fulfillment_type === 'delivery' &&
       !['idle', 'prewrite_rejected', 'reprice_required'].includes(previousAttemptStatus)
-    const payload = preserveDeliveryAttempt || params.retryOriginal === true
+    const payload = preserveDeliveryAttempt || params.retryOriginal === true || isTableReplay
       ? publicAttemptPayload(originalPayload)
-      : buildCheckoutPayload({ ...params, ...(params.fulfillmentType === 'delivery' ? {
+      : buildCheckoutPayload({ ...params, ...(table ? { servicePointId: table.servicePointId } : {}), ...(params.fulfillmentType === 'delivery' ? {
         deliveryConfirmationSecret: originalPayload && originalPayload.delivery_confirmation_secret || createDeliveryConfirmationSecret(),
       } : {}) }, clientOrderToken)
-    const endpoint = stripe
-      ? '/baseurl/api/v1/stripe/payment-intents/qr-table'
-      : '/baseurl/api/v1/orders/checkout'
+    const onlineProvider = qrProvider(originalPayload, params.qrPaymentProvider)
+    const endpoint = stripe ? qrPaymentEndpoint(onlineProvider) : '/baseurl/api/v1/orders/checkout'
 
     dispatch('set/clientOrderSignature', signature)
-    if (!preserveDeliveryAttempt && params.retryOriginal !== true) dispatch(
-      'set/clientOrderPayload', buildCheckoutAttemptPayload(params, payload))
+    if (!preserveDeliveryAttempt && params.retryOriginal !== true && !isTableReplay) dispatch(
+      'set/clientOrderPayload', buildCheckoutAttemptPayload({ ...params, ...(table && { tableCheckout: true }) }, payload))
     if (payload.fulfillment_type === 'delivery') liveDeliveryCheckouts.add(state)
     dispatch('set/clientOrderAuthRedirect', false)
     dispatch('set/clientOrderStatus', 'pending')
@@ -390,11 +477,41 @@ export const actions = {
     if (tracking) { tracking.pending = trackingFrame; tracking.customerAuthority = customerAuthority }
     const currentTracking = () => tracking && trackingFrameCurrent(this, rootState, state, tracking, trackingFrame) &&
       state.clientOrderToken === trackingFrame.token && state.clientOrderPayload === trackingFrame.payload
-
+    const tableScope = state.tableCheckoutScope
+    const currentTable = () => state.tableCheckoutScope === tableScope &&
+      state.clientOrderToken === clientOrderToken && sameTableCheckout(table, tableCheckoutIdentity(rootState.users?.user))
+    if (table) liveTableCheckouts.add(state)
     try {
+      if (table) {
+        const request = tableTransport(dispatch, rootState, table, currentTable)
+        const attemptConfigs = options => ({ ...options,
+          headers: { ...options.headers, 'X-Checkout-Token': clientOrderToken } })
+        const loyalty = params.customerSession
+        const data = await recoverQrCheckout({
+          reconcileFirst: isTableReplay,
+          provider: stripe ? onlineProvider : 'counter',
+          canReplay: !originalPayload?.customerContextId || Boolean(loyalty),
+          canReplayMissing: !isTableReplay || originalPayload.tableCheckoutProtocol === 1,
+          lookup: () => request(options => this.$axios.get('/baseurl/api/v1/orders/checkout/qr-table', attemptConfigs(options))),
+          post: () => request(options => {
+            const config = attemptConfigs(options)
+            if (loyalty) {
+              config.withCredentials = true
+              config.headers['X-CSRF-Token'] = loyalty.csrfToken
+            }
+            return this.$axios.post(endpoint, payload, config)
+          }),
+          resumeMollie: orderId => request(options => this.$axios.get(`${qrPaymentEndpoint('mollie')}/${orderId}`, attemptConfigs(options))),
+        })
+        if (!currentTable()) return { ok: false, data: null, error: null }
+        dispatch('set/clientOrderOrderId', data.orderId)
+        dispatch('set/clientOrderStatus', ['accepted', 'paid', 'counter'].includes(data.state) ? 'accepted' : 'stripe_prepared')
+        return { ok: true, data, error: null }
+      }
       const response = payload.fulfillment_type === 'delivery' || params.customerSession
         ? await dispatch('delivery/checkoutRequest', { endpoint, payload, customerSession: params.customerSession }, { root: true })
         : await this.$axios.post(endpoint, payload, {
+        ...(payload.mollie_bank_method && { skipGlobalErrorNotification: true }),
         headers: {
           Authorization: `Bearer ${readAuthToken()}`,
         },
@@ -418,7 +535,9 @@ export const actions = {
           data = financialData
         }
       }
-      if (data && data.orderId) commit('ADD_ORDER_SENT', data.orderId)
+      if (data && data.orderId && (!payload.mollie_bank_method || data.state === 'paid')) {
+        commit('ADD_ORDER_SENT', data.orderId)
+      }
       dispatch('set/message', response?.data?.message || '')
       if (stripe) {
         if (data && data.orderId) {
@@ -437,6 +556,18 @@ export const actions = {
       if (tracking) tracking.pending = null
       const checkoutError = buildCheckoutError(error)
       if (!checkoutError.code && typeof error?.response?.data?.error === 'string') checkoutError.code = error.response.data.error
+      if (table) {
+        if (!currentTable()) return { ok: false, data: null, error: null }
+        const canEdit = !previousOrderId && ((!isTableReplay && !error.qrRecoveryAttempted) || error.qrCheckoutVerifiedMissing)
+        const reprice = canEdit && checkoutError.code === 'ORDER_REPRICE_REQUIRED'
+        const rejected = canEdit && isSafePrewriteErrorCode(checkoutError.code)
+        const status = reprice ? 'reprice_required' : rejected ? 'prewrite_rejected' : previousOrderId ? 'stripe_prepared' : 'uncertain'
+        dispatch('set/clientOrderStatus', status)
+        if (!reprice && !rejected && !checkoutError.status && !isTableSessionError(checkoutError)) {
+          checkoutError.message = 'La commande n’a pas pu être confirmée. Votre panier est conservé.'
+        }
+        return { ok: false, data: null, error: checkoutError }
+      }
       if (payload.fulfillment_type === 'delivery' && checkoutError.checkout_resolved === true && checkoutError.orderId &&
         ['paid', 'refunded'].includes(checkoutError.payment_status)) {
         commit('ADD_ORDER_SENT', checkoutError.orderId)
@@ -476,12 +607,15 @@ export const actions = {
       return { ok: false, data: null, error: checkoutError }
     } finally {
       liveDeliveryCheckouts.delete(state)
+      if (table) liveTableCheckouts.delete(state)
     }
   },
   retryCheckout({ state, rootState, dispatch }) {
     const payload = state.clientOrderPayload
+    const table = tableCheckoutIdentity(rootState.users?.user) && payload?.fulfillment_type !== 'delivery'
     if (!payload || !state.clientOrderToken || liveDeliveryCheckouts.has(state) ||
-      (state.clientOrderStatus === 'pending' && payload.fulfillment_type !== 'delivery')) return unresolvedCheckoutResult(state)
+      liveTableCheckouts.has(state) ||
+      (!table && state.clientOrderStatus === 'pending' && payload.fulfillment_type !== 'delivery')) return unresolvedCheckoutResult(state)
     const customer = rootState.customer
     let session = null
     if (payload.customerContextId) {
@@ -490,9 +624,12 @@ export const actions = {
       session = subject === 'loyalty' ? rootState.loyalty && rootState.loyalty.phoneSession : customer && customer.shopId === shopId ? customer.session : null
       if (!session || session.subject !== subject || session.shopId !== shopId || payload.customerContextShopId !== shopId ||
         (subject === 'loyalty' && session.memberId !== payload.loyaltyContextMemberId) ||
-        session.customerId !== payload.customerContextId || !session.csrfToken) return unresolvedCheckoutResult(state)
+        session.customerId !== payload.customerContextId || !session.csrfToken) {
+        if (!table) return unresolvedCheckoutResult(state)
+        session = null
+      }
     }
-    return dispatch('checkoutOrder', { retryOriginal: true, stripe: payload.stripe === true, customerSession: session })
+    return dispatch('checkoutOrder', { retryOriginal: true, stripe: payload.stripe === true, customerSession: session, tableCheckout: Boolean(table) })
   },
   checkoutCounterPayBefore({ dispatch }, params = {}) {
     return dispatch('checkoutOrder', {
@@ -523,7 +660,8 @@ export const actions = {
     clearCheckoutAttempt(dispatch)
     return { ok: true, data: null, error: null }
   },
-  async cancelStripeCheckout({ dispatch }, orderId) {
+  async cancelStripeCheckout({ dispatch, state, rootState }, input) {
+    const { orderId, onlyUnprocessed = false } = typeof input === 'object' && input !== null ? input : { orderId: input }
     if (!orderId) {
       return {
         ok: false,
@@ -536,17 +674,27 @@ export const actions = {
     }
 
     try {
-      const response = await this.$axios.post(
-        `/baseurl/api/v1/stripe/payment-intents/qr-table/${orderId}/cancel`,
-        {},
+      const provider = qrProvider(state?.clientOrderPayload)
+      const path = `${qrPaymentEndpoint(provider)}/${orderId}/cancel`
+      const payload = onlyUnprocessed ? { onlyUnprocessed } : {}
+      const response = tableCheckoutIdentity(rootState?.users?.user)
+        ? await dispatch('qrPaymentRequest', { path, payload, method: 'post' })
+        : await this.$axios.post(path, payload,
         {
-          headers: { Authorization: `Bearer ${readAuthToken()}` },
+          skipGlobalErrorNotification: true,
+          headers: { Authorization: `Bearer ${readAuthToken()}`, ...(state?.clientOrderToken && { 'X-Checkout-Token': state.clientOrderToken }) },
         }
       )
+      const data = response?.data?.data
+      const canceled = provider === 'mollie' ? data?.state === 'canceled' : data?.canceled === true
+      const table = tableCheckoutIdentity(rootState?.users?.user)
+      if (!canceled || (table && (response?.data?.success !== true || Number(data.orderId) !== Number(orderId)))) {
+        return { ok: false, data: null, error: { message: 'L’annulation du paiement reste à vérifier.' } }
+      }
       dispatch('set/message', response?.data?.message || '')
       return {
         ok: true,
-        data: response && response.data ? response.data.data : null,
+        data,
         error: null,
       }
     } catch (error) {
@@ -622,18 +770,29 @@ export const actions = {
         return null
       })
   },
-  markStripeOrderPayAtCounter({ dispatch, commit }, orderId) {
-    return this.$axios
-      .post(
-        `/baseurl/api/v1/stripe/payment-intents/qr-table/${orderId}/pay-at-counter`,
-        {},
+  markStripeOrderPayAtCounter({ dispatch, commit, state, rootState }, orderId) {
+    const path = `${qrPaymentEndpoint(qrProvider(state?.clientOrderPayload))}/${orderId}/pay-at-counter`
+    const table = tableCheckoutIdentity(rootState?.users?.user)
+    const request = table ? dispatch('qrPaymentRequest', { path, payload: {}, method: 'post' })
+      : this.$axios.post(path, {},
         {
+          skipGlobalErrorNotification: true,
           headers: {
             Authorization: `Bearer ${localStorage.getItem('token')}`,
+            ...(state?.clientOrderToken && { 'X-Checkout-Token': state.clientOrderToken }),
           },
         }
       )
+    return request
       .then((response) => {
+        if (table) {
+          const data = response?.data?.data
+          if (response?.data?.success !== true || Number(data?.orderId) !== Number(orderId) ||
+              !['counter', 'paid', 'awaiting_payment', 'open', 'canceled'].includes(data.state)) {
+            return { error: 'La commande au comptoir reste à vérifier.' }
+          }
+          return data
+        }
         commit('ADD_ORDER_SENT', orderId)
         dispatch('set/message', response.data.message)
         dispatch(
@@ -644,13 +803,12 @@ export const actions = {
         return true
       })
       .catch((error) => {
-        dispatch('set/message', error.response?.data?.message)
-        dispatch(
-          'notifications/error',
-          error.response?.data?.message || 'Impossible d’envoyer la commande.',
-          { root: true }
-        )
-        return false
+        const result = error.response?.data
+        if (result?.data?.state && (!table || (Number(result.data.orderId) === Number(orderId) &&
+            ['awaiting_payment', 'open', 'paid'].includes(result.data.state)))) return result.data
+        const message = result?.message || 'Impossible d’envoyer la commande.'
+        dispatch('set/message', message)
+        return { error: message }
       })
   },
 }

@@ -29,18 +29,22 @@ const validStandalonePayment = payment => Boolean(payment && payment.paymentKind
 const attemptStorageKey = user => user && positiveId(Number(user.shopid)) && positiveId(Number(user.id))
   ? `standalone-terminal:${Number(user.shopid)}:${Number(user.id)}` : null
 const validAttempt = attempt => Boolean(attempt && validAttemptKey(attempt.attemptKey) && validAmount(attempt.amountCents) &&
+  (attempt.provider === undefined || ['stripe', 'mollie'].includes(attempt.provider)) &&
   (attempt.paymentId === null || positiveId(attempt.paymentId)))
+const storedAttempt = ({ attemptKey, amountCents, paymentId, provider }) => ({
+  attemptKey, amountCents, paymentId, ...(provider && { provider }),
+})
 const readAttempt = (storage, key) => {
   if (!storage || !key) return null
   try {
     const attempt = JSON.parse(storage.getItem(key))
-    return validAttempt(attempt) ? { attemptKey: attempt.attemptKey, amountCents: attempt.amountCents, paymentId: attempt.paymentId } : null
+    return validAttempt(attempt) ? storedAttempt(attempt) : null
   } catch (_) { return null }
 }
 const saveAttempt = (storage, key, attempt) => {
   if (!storage || !key || !validAttempt(attempt)) return false
   try {
-    storage.setItem(key, JSON.stringify({ attemptKey: attempt.attemptKey, amountCents: attempt.amountCents, paymentId: attempt.paymentId }))
+    storage.setItem(key, JSON.stringify(storedAttempt(attempt)))
     return true
   } catch (_) { return false }
 }
