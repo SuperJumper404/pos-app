@@ -36,18 +36,18 @@
           Le texte est difficile à lire avec ces couleurs.
         </v-alert>
 
-        <v-text-field
-          v-model="logoUrl"
-          outlined
-          dense
-          hide-details="auto"
-          label="Logo Google Wallet"
-          hint="URL HTTPS facultative"
-          persistent-hint
-          type="url"
-          :disabled="working"
-        />
-
+        <details class="wallet-logo-link">
+          <summary>Utiliser un lien pour le logo Google Wallet</summary>
+          <v-text-field
+            v-model="logoUrl"
+            outlined
+            dense
+            hide-details="auto"
+            label="URL HTTPS du logo"
+            type="url"
+            :disabled="working"
+          />
+        </details>
         <div class="wallet-style-actions">
           <v-btn
             type="submit"
@@ -120,7 +120,7 @@
 
     <section class="wallet-assets se-panel" aria-labelledby="wallet-assets-title">
       <header class="wallet-assets-heading">
-        <h2 id="wallet-assets-title">Visuels Apple Wallet</h2>
+        <h2 id="wallet-assets-title">Visuels Wallet</h2>
         <p class="wallet-hint">Importez et recadrez vos images, puis publiez les visuels prêts.</p>
       </header>
 
@@ -128,7 +128,7 @@
         <section v-for="asset in assets" :key="asset.kind" class="wallet-artwork">
           <header class="wallet-artwork-heading">
             <div class="wallet-artwork-icon" aria-hidden="true">
-              <img v-if="visibleArtwork[asset.kind]" :src="visibleArtwork[asset.kind]" alt="">
+              <img v-if="visibleArtwork[asset.kind]" :src="visibleArtwork[asset.kind]" referrerpolicy="no-referrer" alt="">
               <v-icon v-else color="primary">{{ asset.icon }}</v-icon>
             </div>
             <div>
@@ -190,10 +190,14 @@ const colorFields = [
   { key: 'backgroundColor', label: 'Couleur de fond', fallback: '#173A32' },
   { key: 'foregroundColor', label: 'Couleur du texte', fallback: '#FFFFFF' },
 ]
-const assets = [
+const appleAssets = [
   { kind: 'icon', label: 'Icône de notification', description: 'Icône des notifications Apple Wallet', format: 'Image carrée', icon: 'mdi-bell-outline', ratio: 1 },
   { kind: 'logo', label: 'Logo de la carte', description: 'Logo Apple Wallet', format: 'Logo horizontal', icon: 'mdi-image-outline', ratio: 160 / 50 },
   { kind: 'strip', label: 'Bannière', description: 'Bannière Apple Wallet', format: 'Image panoramique', icon: 'mdi-image-wide-outline', ratio: 375 / 144 },
+]
+const assets = [
+  ...appleAssets,
+  { kind: 'googleLogo', label: 'Logo Google Wallet', description: 'Logo Google Wallet', format: 'Image carrée · 660 × 660 px', icon: 'mdi-image-outline', ratio: 1 },
 ]
 const isHexColor = value => /^#[a-f0-9]{6}$/i.test(value)
 
@@ -215,10 +219,11 @@ export default {
       icon: null,
       logo: null,
       strip: null,
+      googleLogo: null,
       iconPreview: '',
       logoPreview: '',
       stripPreview: '',
-      draftPreviews: { icon: '', logo: '', strip: '' },
+      draftPreviews: { icon: '', logo: '', strip: '', googleLogo: '' },
       backgroundColor: this.program.backgroundColor || colorFields[0].fallback,
       foregroundColor: this.program.foregroundColor || colorFields[1].fallback,
       logoUrl: this.program.logoUrl || '',
@@ -251,7 +256,10 @@ export default {
       return (Math.max(...colors) + 0.05) / (Math.min(...colors) + 0.05) < 4.5
     },
     visibleArtwork() {
-      return Object.fromEntries(assets.map(({ kind }) => [kind, this.draftPreviews[kind] || this[`${kind}Preview`]]))
+      return {
+        ...Object.fromEntries(appleAssets.map(({ kind }) => [kind, this.draftPreviews[kind] || this[`${kind}Preview`]])),
+        googleLogo: this.draftPreviews.googleLogo || this.program.logoUrl || '',
+      }
     },
     pendingArtwork() { return assets.some(({ kind }) => this[kind]) },
   },
@@ -276,7 +284,7 @@ export default {
       this.error = ''
     },
     releasePreviews() {
-      for (const { kind } of assets) {
+      for (const { kind } of appleAssets) {
         const key = `${kind}Preview`
         if (this[key]) URL.revokeObjectURL(this[key])
         this[key] = ''
@@ -287,7 +295,7 @@ export default {
       this.releasePreviews()
       if (!this.program.walletAssetVersion) return
 
-      await Promise.all(assets.map(async ({ kind }) => {
+      await Promise.all(appleAssets.map(async ({ kind }) => {
         const blob = await this.$store.dispatch('loyalty/loadWalletAssetPreview', `/baseurl/api/v1/loyalty/wallet/assets/${this.program.walletAssetVersion}/${kind}.png`)
         if (blob && sequence === this.sequence && !this._isDestroyed) {
           this[`${kind}Preview`] = URL.createObjectURL(blob)
@@ -337,7 +345,12 @@ export default {
         if (result && !this._isDestroyed) {
           for (const { kind } of assets) this.setArtwork(kind, null)
           this.assetFormVersion++
-          this.$emit('saved', { ...this.program, walletAssetVersion: result.assetVersion })
+          if (result.googleLogoUrl) this.logoUrl = result.googleLogoUrl
+          this.$emit('saved', {
+            ...this.program,
+            walletAssetVersion: result.assetVersion,
+            ...(result.googleLogoUrl ? { logoUrl: result.googleLogoUrl } : {}),
+          })
           this.message = 'Visuel publié. La mise à jour des cartes est en attente.'
         }
       } catch (error) {
@@ -446,6 +459,19 @@ export default {
 
 .wallet-style-actions {
   margin-top: 20px;
+}
+
+.wallet-logo-link {
+  margin-top: 16px;
+  color: var(--se-color-text-muted);
+  font-size: var(--se-font-small);
+}
+
+.wallet-logo-link summary {
+  width: fit-content;
+  margin-bottom: 12px;
+  color: var(--se-color-primary-hover);
+  cursor: pointer;
 }
 
 .wallet-editor .wallet-action {
@@ -596,7 +622,7 @@ export default {
 
 .wallet-artwork-list {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 16px 0;
   border-block: 1px solid var(--se-color-border-soft);
 }
@@ -653,6 +679,21 @@ export default {
 @container (max-width: 704px) {
   .wallet-preview-stage {
     border-inline-start: 0;
+    border-block-start: 1px solid var(--se-color-border-soft);
+  }
+}
+
+@container (max-width: 780px) {
+  .wallet-artwork-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .wallet-artwork:nth-child(odd) {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+
+  .wallet-artwork:nth-child(n+3) {
     border-block-start: 1px solid var(--se-color-border-soft);
   }
 }

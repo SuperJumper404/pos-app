@@ -26,3 +26,17 @@ test('notification icon export produces three square PNGs at Apple icon sizes', 
   assert.deepEqual(await Promise.all(variants.map(async v => JSON.parse(await v.blob.text()))), [[38, 38], [76, 76], [114, 114]])
   assert(variants.every(v => v.blob.type === 'image/png'))
 })
+
+test('Google Wallet exports one 660px square PNG', async () => {
+  const [logo, extra] = await images.buildWalletImageVariants(new Blob(['logo']), { kind: 'googleLogo',
+    decodeImage: () => Promise.resolve({ width: 1200, height: 900 }),
+    createCanvas: () => ({
+      width: 0, height: 0, getContext: () => ({ drawImage() {} }),
+      toBlob(callback, mime) { callback(new Blob([JSON.stringify([this.width, this.height])], { type: mime })) },
+    }),
+  })
+  assert.equal(extra, undefined)
+  assert.equal(logo.name, 'googleLogo')
+  assert.equal(logo.blob.type, 'image/png')
+  assert.equal(await logo.blob.text(), '[660,660]')
+})
