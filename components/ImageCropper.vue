@@ -1,5 +1,5 @@
 <template>
-  <v-card outlined>
+  <v-card :outlined="!compact" :flat="compact" :class="{ 'image-cropper--compact': compact }">
     <v-file-input
       :id="inputId"
       ref="fileInput"
@@ -8,31 +8,35 @@
       accept="image/*"
       multiple
       class="d-none"
+      :disabled="disabled"
       @change="onPick"
     />
     <div
       v-if="!src && !previewUrlLocal"
-      class="d-flex justify-center flex-column align-center"
+      :class="{ 'd-flex justify-center flex-column align-center': !compact }"
     >
-      <v-hover v-slot="{ hover }">
-        <div class="placeholder">
-          <v-icon
-            size="140"
-            :class="['placeholder-icon', { 'placeholder-icon--hover': hover }]"
-            @click="$refs.fileInput.$el.querySelector('input').click()"
-          >
-            mdi-image-plus-outline
-          </v-icon>
-        </div>
-      </v-hover>
-      <v-btn
-        :loading="loadingBtnImg"
-        color="success"
-        class="text-none mt-5 mb-5"
-        @click="$refs.fileInput.$el.querySelector('input').click()"
-      >
-        <v-icon class="mr-1">mdi-cloud-upload</v-icon> Importer une image
-      </v-btn>
+      <slot name="empty" :pick="pickImage">
+        <v-hover v-slot="{ hover }">
+          <div class="placeholder">
+            <v-icon
+              size="140"
+              :class="['placeholder-icon', { 'placeholder-icon--hover': hover }]"
+              @click="pickImage"
+            >
+              mdi-image-plus-outline
+            </v-icon>
+          </div>
+        </v-hover>
+        <v-btn
+          :loading="loadingBtnImg"
+          :disabled="disabled"
+          color="success"
+          class="text-none mt-5 mb-5"
+          @click="pickImage"
+        >
+          <v-icon class="mr-1">mdi-cloud-upload</v-icon> Importer une image
+        </v-btn>
+      </slot>
     </div>
     <client-only>
       <div v-if="src && !previewUrl" class="stage">
@@ -45,7 +49,7 @@
         />
       </div>
     </client-only>
-    <div v-if="previewUrl" class="preview">
+    <div v-if="previewUrl && !compact" class="preview">
       <v-img
         :src="previewUrl"
         :aspect-ratio="ratioLocal"
@@ -59,20 +63,24 @@
         class="preview-image"
       />
     </div>
-    <div v-if="src || previewUrlLocal" class="d-flex justify-center">
+    <div v-if="src || previewUrlLocal" :class="['d-flex', compact ? 'compact-actions' : 'justify-center']">
       <v-btn
         v-if="!previewUrl && previewUrlLocal === null"
-        class="text-none ml-2 mr-2 mt-4 mb-4"
+        :class="compact ? 'text-none' : 'text-none ml-2 mr-2 mt-4 mb-4'"
         color="primary"
+        :disabled="disabled"
         @click="crop"
         >Valider <v-icon small right>mdi-check-circle</v-icon></v-btn
       >
       <v-btn
         v-if="!previewUrl || previewUrlLocal === null"
-        class="text-none ml-2 mr-2 mt-4 mb-4"
-        color="warning"
+        :class="compact ? 'text-none' : 'text-none ml-2 mr-2 mt-4 mb-4'"
+        :color="compact ? 'primary' : 'warning'"
+        :outlined="compact"
+        :disabled="disabled"
         @click="reset"
-        >Changer <v-icon small right>mdi-image-edit</v-icon></v-btn
+        >{{ compact ? (previewUrl ? 'Annuler la modification' : 'Annuler') : 'Changer' }}
+        <v-icon v-if="!compact" small right>mdi-image-edit</v-icon></v-btn
       >
     </div>
   </v-card>
@@ -88,6 +96,8 @@ export default {
 
   // Vue 2 v-model: prop = value, event = input
   props: {
+    compact: { type: Boolean, default: false },
+    disabled: { type: Boolean, default: false },
     outputMimeType: { type: String, default: 'image/webp', validator: value => ['image/webp', 'image/png', 'image/jpeg'].includes(value) },
     value: {
       type: [Blob, null],
@@ -146,6 +156,10 @@ export default {
     this.cleanup()
   },
   methods: {
+    pickImage() {
+      if (!this.disabled) this.$refs.fileInput.$el.querySelector('input').click()
+    },
+
     cleanup() {
       if (this.inputUrl) URL.revokeObjectURL(this.inputUrl)
       if (this.previewObjUrl) URL.revokeObjectURL(this.previewObjUrl)
@@ -223,6 +237,21 @@ export default {
   background: #eee;
   border-radius: 12px;
   overflow: hidden;
+}
+
+.image-cropper--compact .cropper {
+  height: 220px;
+}
+
+.compact-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.compact-actions .v-btn {
+  min-height: var(--se-touch-target);
+  letter-spacing: normal;
 }
 
 .preview {
