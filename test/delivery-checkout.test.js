@@ -777,7 +777,7 @@ test('frozen QR loyalty remount restores only matching proof and actually retrie
     if (scenario === 'stripe-prepared') f.store.state.cart.clientOrderStatus = 'stripe_prepared'
     const response = deferred()
     const options = load('components/loyalty/LoyaltyCheckout.vue').default
-    const component = new Vue({ ...options, store: f.store, propsData: { shopId: 7, phone: '0612345678', hidePoints: true },
+    const component = new Vue({ ...options, store: f.store, propsData: { shopId: 7, phone: '0612345678', hidePoints: true, quoteContext: {} },
       beforeCreate() { this.$customerApi = { request: () => response.promise } }, render: h => h('div') })
     component.$mount(document.createElement('div')); await drainVue()
     if (scenario === 'edited') {
@@ -1608,6 +1608,32 @@ test('staff owned-address adapter remains bearer-scoped with a same-shop persona
   assert(f.calls.every(call => call.credentials === false))
 })
 
+test('Click & Collect previews loyalty without an order and sends its exact quote on confirmation', async () => {
+  const reward = { rewardId: 'coffee', grossCents: 2500, discountCents: 700, totalCents: 1800, pointsCost: 30, programVersion: 4, eligible: true }
+  const f = fixture(call => ({
+    data: call.path.endsWith('/loyalty-preview') ? reward : { orderId: 42, total: 18 },
+  }))
+  f.store.state.users.user = { shopid: 7, session_subject: 'service_point', order_source: 'web', token: 'signed-web' }
+  const params = { customer: 'Client', phone: '0700000000', total: 25, dataCart: cart, fulfillmentType: 'takeaway',
+    customerSession: personal, loyaltyRewardId: reward.rewardId }
+  const preview = await f.store.dispatch('cart/previewLoyaltyReward', params)
+  assert.deepEqual(preview, reward)
+  assert.equal(f.store.state.cart.clientOrderToken, null)
+  assert.equal(f.calls[0].path, '/baseurl/api/v1/orders/checkout/loyalty-preview')
+  assert.equal(f.calls[0].credentials, true)
+  assert.equal(f.calls[0].headers['X-CSRF-Token'], personal.csrfToken)
+  assert.equal(f.calls[0].body.loyalty_confirmed, false)
+
+  const order = await f.store.dispatch('cart/checkoutOrder', { ...params, payment: 'Paiement au comptoir', loyaltyConfirmed: true,
+    loyaltyExpectedDiscountCents: preview.discountCents, loyaltyExpectedPointsCost: preview.pointsCost, loyaltyProgramVersion: preview.programVersion })
+  assert.equal(order.ok, true)
+  assert.equal(f.calls[1].body.expected_total, 25)
+  assert.equal(f.calls[1].body.loyalty_confirmed, true)
+  assert.equal(f.calls[1].body.loyalty_expected_discount_cents, 700)
+  assert.equal(f.calls[1].body.loyalty_expected_points_cost, 30)
+  assert.equal(f.calls[1].body.loyalty_program_version, 4)
+})
+
 test('explicit switch from delivery to takeaway retains the verified context for the same phone', async () => {
   const f = fixture()
   f.store.$customerApi = { async request({ path }) {
@@ -1615,6 +1641,7 @@ test('explicit switch from delivery to takeaway retains the verified context for
     return { id: personal.customerId, shopId: 7, name: 'Client retrouvé', contactPhone: '+33700000000' }
   } }
   f.store.state.users.user.order_source = 'web'
+  f.store.registerModule('loyalty', { namespaced: true, actions: { loadMember: () => null } })
   f.store.commit('customer/RESET', 7)
   f.store.commit('customer/SESSION', personal)
   const page = new Vue({ ...load('pages/cart.vue').default, store: f.store })

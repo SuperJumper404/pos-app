@@ -152,18 +152,36 @@ test('saving a displayed program never submits server-owned version metadata', a
   assert.equal(f.calls[0].body.version, undefined)
   assert.equal(f.calls[0].body.name, 'Restaurant')
 })
-test('checkout reward emits spending intent only after its explicit dialog confirmation', () => {
-  const { methods } = load('components/loyalty/LoyaltyCheckout.vue').default
+test('checkout reward emits spending intent only after pricing and explicit confirmation', async () => {
+  const { data, methods } = load('components/loyalty/LoyaltyRewardPicker.vue').default
   const events = []
-  const context = { confirming: false, disabled: false, chosenReward: { id: 'reward', points: 15 }, loyalty: { member: { program: { version: 3 } } }, $emit: (...event) => events.push(event) }
-  methods.confirmReward.call(context)
+  let resolveQuote
+  const quote = { rewardId: 'reward', grossCents: 500, discountCents: 100, totalCents: 400, pointsCost: 15, programVersion: 3 }
+  const context = { ...data(), disabled: false, rewards: [{ id: 'reward' }], quoteContext: {},
+    $emit: (...event) => events.push(event), $store: { dispatch: (action, input) => {
+      assert.equal(action, 'cart/previewLoyaltyReward')
+      assert.equal(input.loyaltyRewardId, 'reward')
+      return new Promise(resolve => { resolveQuote = resolve })
+    } },
+  }
+  context.clear = methods.clear.bind(context)
+  const pending = methods.preview.call(context, 'reward')
+  methods.confirm.call(context)
   assert.equal(events.length, 0)
-  context.confirming = true
-  methods.confirmReward.call(context)
-  assert.equal(events[0][0], 'reward')
-  assert.deepEqual(events[0][1], { rewardId: 'reward', confirmed: true, pointsCost: 15, programVersion: 3 })
-  methods.removeReward.call(context)
-  assert.equal(events[1][1], null)
+  resolveQuote(quote)
+  await pending
+  assert.equal(events.length, 0)
+  methods.confirm.call(context)
+  assert.deepEqual(events, [['change', quote]])
+  context.clear()
+  assert.deepEqual(events[1], ['change', null])
+
+  const stale = methods.preview.call(context, 'reward')
+  context.clear()
+  resolveQuote(quote)
+  await stale
+  assert.equal(context.quote, null)
+  assert.equal(events.length, 2)
 })
 test('unauthenticated personal request makes no loyalty call', async () => {
   const f = fixture()

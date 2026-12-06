@@ -738,8 +738,22 @@
                   prepend-inner-icon="mdi-phone-outline"
                 />
               </div>
-              <p v-if="clientPhonePoints !== null" class="mt-2 mb-2 text-body-2" role="status"><strong>{{ clientPhoneResult.created && !clientPhoneResult.knownFromHistory ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</p>
+              <p v-if="expressLoyaltyPoints !== null" class="mt-2 mb-2 text-body-2" role="status"><strong>{{ clientPhoneResult.created && !clientPhoneResult.knownFromHistory ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ expressLoyaltyPoints }} point{{ expressLoyaltyPoints > 1 ? 's' : '' }} disponible{{ expressLoyaltyPoints > 1 ? 's' : '' }}</p>
               <p v-else-if="clientPhoneMessage" class="mt-2 mb-2 text-body-2 text--secondary" role="status">{{ clientPhoneMessage }}</p>
+              <LoyaltyRewardPicker
+                v-if="expressLoyaltyQuoteContext"
+                :key="expressLoyaltyContextKey"
+                :member="staffLoyaltyMember"
+                :quote-context="expressLoyaltyQuoteContext"
+                :disabled="expressSubmitDisabled"
+                @change="setExpressLoyaltyReward"
+              />
+              <div v-if="staffLoyaltyError" class="d-flex align-center flex-wrap text-body-2" role="status">
+                {{ staffLoyaltyError }}
+                <v-btn text small color="primary" class="text-none" :disabled="expressSubmitDisabled" @click="refreshStaffLoyaltyMember">
+                  Réessayer
+                </v-btn>
+              </div>
               <v-textarea
                 v-model="expressRemark"
                 :disabled="expressIsDelivery && expressDeliveryLocked"
@@ -763,10 +777,10 @@
                 >
                   <span class="express-cashout-label">
                     <v-icon left>mdi-cash-register</v-icon>
-                    Encaisser
+                    {{ expressLoyaltyIsFree ? 'Valider la commande offerte' : 'Encaisser' }}
                   </span>
                   <span class="express-cashout-total">
-                    {{ formatCurrency(expressCheckoutTotal) }}
+                    {{ formatCurrency(expressPayableTotal) }}
                   </span>
                 </v-btn>
               </div>
@@ -889,7 +903,7 @@
           <div class="express-payment-total mb-4">
             <div class="d-flex justify-space-between">
               <span>Total à payer</span>
-              <strong>{{ formatCurrency(expressCheckoutTotal) }}</strong>
+              <strong>{{ formatCurrency(expressPayableTotal) }}</strong>
             </div>
             <div
               v-if="expressDiscountType !== 'none'"
@@ -900,8 +914,22 @@
                 - {{ formatCurrency(expressIsDelivery ? (expressDeliveryQuote && expressDeliveryQuote.itemsDiscountCents || 0) / 100 : total - expressCheckoutTotal) }}
               </strong>
             </div>
+            <div v-if="expressLoyaltyReward" class="d-flex justify-space-between">
+              <span>Remise fidélité</span>
+              <strong>− {{ formatCurrency(expressLoyaltyReward.discountCents / 100) }}</strong>
+            </div>
           </div>
-          <div class="express-payment-grid">
+          <v-btn
+            v-if="expressLoyaltyIsFree"
+            color="success"
+            class="text-none"
+            :disabled="expressSubmitDisabled"
+            depressed
+            @click="submitExpressPayment('loyalty_zero_total')"
+          >
+            Valider la commande offerte
+          </v-btn>
+          <div v-else class="express-payment-grid">
             <v-btn
               v-for="method in expressPaymentMethods"
               :key="method.value"
@@ -918,6 +946,7 @@
           </div>
           <div class="payment-picker-utilities">
             <v-btn
+              v-if="!expressLoyaltyIsFree"
               class="payment-picker-utility text-none"
               :disabled="expressSubmitDisabled"
               :loading="expressPaymentLoading === 'Paiement au comptoir'"
@@ -1226,7 +1255,10 @@ import {
 } from '@/helpers/receiptBundle'
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
 import { calculateDiscount } from '@/helpers/discount'
+import { buildCheckoutIntentSignature } from '@/helpers/counterCheckout'
+import { canUseStaffLoyalty, staffLoyaltyMixin } from '@/helpers/staffLoyalty'
 import DeliveryOrderDialog from '@/components/delivery/DeliveryOrderDialog.vue'
+import LoyaltyRewardPicker from '@/components/loyalty/LoyaltyRewardPicker.vue'
 import cashierDelivery from '@/mixins/cashierDelivery'
 import terminalCheckout from '@/mixins/terminalCheckout'
 import { phoneLookupMixin } from '@/helpers/clientPhone'
@@ -1238,8 +1270,9 @@ export default {
     Loading,
     ProductCustomizationWizard,
     DeliveryOrderDialog,
+    LoyaltyRewardPicker,
   },
-  mixins: [price, cashierDelivery, terminalCheckout, phoneLookupMixin],
+  mixins: [price, cashierDelivery, terminalCheckout, phoneLookupMixin, staffLoyaltyMixin],
   async beforeRouteLeave(to, from, next) {
     if (
       this.isOrderEditActive &&
@@ -1316,12 +1349,18 @@ export default {
     expressTableDialog: false,
     expressServiceDialog: false,
     pendingExpressPaymentMethod: null,
+    pendingExpressLoyaltyReward: null,
+    expressLoyaltyReward: null,
   }),
 
   computed: {
     phoneLookupInput() { return this.expressPhone },
     phoneLookupName() { return this.expressCustomer },
     phoneLookupEnabled() { return this.isAdminView && !this.isOrderEditActive },
+    staffLoyaltyEnabled() {
+      return this.phoneLookupEnabled && !this.expressIsDelivery && canUseStaffLoyalty(this.$store.get('users/user'))
+    },
+    expressLoyaltyPoints() { return this.staffLoyaltyMember?.available ?? this.clientPhonePoints },
     categories() {
       const items = this.dataProduct
         .map((x) => String(x.category || '').trim())
@@ -1478,9 +1517,9 @@ export default {
       return this.expressIsTakeaway ? 'À emporter' : 'Sur place'
     },
     expressPaymentMethods() {
-      return getPaymentMethodOptions(
-        this.$store.get('shop/shop_payment_methods'), this.checkoutTerminalReader
-      )
+      const terminalReader = this.expressLoyaltyReward && this.expressLoyaltyReward.totalCents < 50
+        ? null : this.checkoutTerminalReader
+      return getPaymentMethodOptions(this.$store.get('shop/shop_payment_methods'), terminalReader)
     },
     expressDiscountPercentages() {
       return (
@@ -1502,6 +1541,40 @@ export default {
         value: this.expressDiscountValue,
       }).total
     },
+    expressLoyaltyQuoteContext() {
+      if (!this.staffLoyaltyMember || !this.isLargeProductView || !this.expressSelectedTable || !this.cartItem.length) return null
+      return {
+        customer: String(this.expressCustomer || '').trim() || 'Client comptoir',
+        servicePointId: this.expressSelectedTable,
+        total: this.roundPrice(this.expressCheckoutTotal),
+        discountType: this.expressDiscountType,
+        discountValue: this.expressDiscountValue,
+        phone: String(this.expressPhone || '').trim(),
+        isTakeaway: this.expressIsTakeaway,
+        dataCart: this.cartItem,
+        loyaltyMemberId: this.staffLoyaltyMember.id,
+      }
+    },
+    expressLoyaltyContextKey() {
+      return this.expressLoyaltyQuoteContext ? buildCheckoutIntentSignature(this.expressLoyaltyQuoteContext) : null
+    },
+    expressLoyaltyIsFree() {
+      return this.expressLoyaltyReward?.totalCents === 0
+    },
+    expressPayableTotal() {
+      return this.expressLoyaltyReward ? this.expressLoyaltyReward.totalCents / 100 : this.expressCheckoutTotal
+    },
+    expressLoyaltyCheckoutPayload() {
+      const reward = this.expressLoyaltyReward
+      return reward && this.expressLoyaltyQuoteContext ? {
+        loyaltyMemberId: this.expressLoyaltyQuoteContext.loyaltyMemberId,
+        loyaltyRewardId: reward.rewardId,
+        loyaltyConfirmed: true,
+        loyaltyExpectedDiscountCents: reward.discountCents,
+        loyaltyExpectedPointsCost: reward.pointsCost,
+        loyaltyProgramVersion: reward.programVersion,
+      } : {}
+    },
     expressDiscountLabel() {
       if (this.expressDiscountType === 'percent') {
         return `Remise ${this.expressDiscountValue} %`
@@ -1522,6 +1595,7 @@ export default {
     },
   },
   watch: {
+    expressLoyaltyContextKey: { sync: true, handler() { this.expressLoyaltyReward = null } },
     dataTables(points) {
       if (!this.expressSelectedTable && Array.isArray(points)) {
         const counter = points.find((point) => point.system_key === 'counter')
@@ -1839,6 +1913,10 @@ export default {
     openExpressPaymentDialog() {
       if (this.isOrderEditActive) return
       if (this.expressSubmitDisabled) return
+      if (this.expressLoyaltyIsFree) {
+        this.submitExpressPayment('loyalty_zero_total')
+        return
+      }
       this.expressPaymentDialog = true
     },
     openExpressDiscountDialog() {
@@ -2085,17 +2163,31 @@ export default {
       this.$store.dispatch('cart/setIndex', 0)
       this.$store.dispatch('cart/setTocart', null)
     },
+    setExpressLoyaltyReward(reward) {
+      this.expressLoyaltyReward = this.expressLoyaltyQuoteContext ? reward : null
+    },
+    recoverExpressLoyalty(result) {
+      if (this.hasUnsafeCheckoutAttempt || !result?.error?.code?.startsWith('LOYALTY_')) return false
+      this.expressLoyaltyReward = null
+      this.refreshStaffLoyaltyMember()
+      this.showAlert('La récompense a changé ou n’est plus disponible. Vérifiez la carte et choisissez à nouveau.', 'warning')
+      return true
+    },
     submitExpressPayment(paymentMethod) {
       if (this.isOrderEditActive) return
       if (this.expressSubmitDisabled) return
+      if ((paymentMethod === 'loyalty_zero_total') !== this.expressLoyaltyIsFree) return
+      if (this.expressLoyaltyReward && this.expressLoyaltyReward.totalCents < 50 && this.isCheckoutTerminalMethod(paymentMethod)) return
       this.pendingExpressPaymentMethod = paymentMethod
+      this.pendingExpressLoyaltyReward = this.expressLoyaltyReward
       this.expressPaymentDialog = false
       this.expressReceiptDialog = true
     },
     async submitExpressPayLater() {
       if (this.isOrderEditActive) return
       if (this.expressIsDelivery && !this.validateExpressDelivery()) return
-      if (this.expressSubmitDisabled) return
+      if (this.expressSubmitDisabled || this.expressLoyaltyIsFree) return
+      const hasLoyaltyReward = Boolean(this.expressLoyaltyReward)
       const paymentMethod = 'Paiement au comptoir'
       const deliveryPayload = this.buildExpressDeliveryPayload()
       const checkoutContext = this.beginExpressCheckout()
@@ -2114,10 +2206,12 @@ export default {
         dataCart: this.cartItem,
         stripe: false,
         ...deliveryPayload,
+        ...this.expressLoyaltyCheckoutPayload,
       })
       if (!this.isExpressCheckoutCurrent(checkoutContext)) return
       this.expressPaymentLoading = null
       if (!result || !result.ok) {
+        if (hasLoyaltyReward && this.recoverExpressLoyalty(result)) return
         await this.recoverExpressDelivery(result)
         if (!this.isExpressCheckoutCurrent(checkoutContext)) return
         const message =
@@ -2169,7 +2263,7 @@ export default {
         order,
         details: this.$store.get('orders/detailOrder') || [],
         shopInfo: this.shopInfo,
-        fallbackPaymentMethod: paymentMethod,
+        fallbackPaymentMethod: paymentMethod === 'loyalty_zero_total' ? 'Récompense fidélité' : paymentMethod,
         fallbackCustomer:
           String(this.expressCustomer || '').trim() || 'Client comptoir',
         fallbackTable: this.selectedExpressTableName,
@@ -2187,11 +2281,13 @@ export default {
       if (this.isOrderEditActive) return
       if (this.expressReceiptPrinting) return
       const paymentMethod = this.pendingExpressPaymentMethod
+      const pendingReward = this.pendingExpressLoyaltyReward
       if (wantsReceipt) {
         this.expressReceiptPrinting = true
       }
       this.expressReceiptDialog = false
       this.pendingExpressPaymentMethod = null
+      this.pendingExpressLoyaltyReward = null
       if (this.expressIsDelivery && !this.validateExpressDelivery()) {
         this.expressReceiptPrinting = false
         return
@@ -2200,11 +2296,18 @@ export default {
         this.expressReceiptPrinting = false
         return
       }
+      const loyaltyReward = this.expressLoyaltyReward
+      const loyaltyOnly = paymentMethod === 'loyalty_zero_total'
+      if ((pendingReward || null) !== (loyaltyReward || null) || (loyaltyOnly && !this.expressLoyaltyIsFree)) {
+        this.expressReceiptPrinting = false
+        this.showAlert('Le total a changé. Vérifiez la commande avant de l’encaisser.', 'warning')
+        return
+      }
       const deliveryPayload = this.buildExpressDeliveryPayload()
       const checkoutContext = this.beginExpressCheckout()
       this.expressPaymentLoading = paymentMethod
       const terminal = this.isCheckoutTerminalMethod(paymentMethod)
-      const result = await this.$store.dispatch(terminal ? 'cart/checkoutOrder' : 'cart/checkoutCounterPayBefore', {
+      const result = await this.$store.dispatch(terminal || loyaltyOnly ? 'cart/checkoutOrder' : 'cart/checkoutCounterPayBefore', {
         customer: String(this.expressCustomer || '').trim() || 'Client comptoir',
         servicePointId: this.expressSelectedTable,
         total: this.roundPrice(this.expressCheckoutTotal),
@@ -2216,6 +2319,7 @@ export default {
         isTakeaway: this.expressIsTakeaway,
         dataCart: this.cartItem,
         ...deliveryPayload,
+        ...this.expressLoyaltyCheckoutPayload,
       })
       if (!this.isExpressCheckoutCurrent(checkoutContext)) return
       if (result && result.ok && wantsReceipt && !terminal) {
@@ -2224,6 +2328,7 @@ export default {
       this.expressPaymentLoading = null
       this.expressReceiptPrinting = false
       if (!result || !result.ok) {
+        if (loyaltyReward && this.recoverExpressLoyalty(result)) return
         await this.recoverExpressDelivery(result)
         if (!this.isExpressCheckoutCurrent(checkoutContext)) return
         const message =
@@ -2245,7 +2350,7 @@ export default {
       }
       this.$store.dispatch(
         'notifications/success',
-        'Commande encaissée et envoyée en attente.'
+        loyaltyOnly ? 'Commande offerte et envoyée en attente.' : 'Commande encaissée et envoyée en attente.'
       )
     },
     async btnCancel() {

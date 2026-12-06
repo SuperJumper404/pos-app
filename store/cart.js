@@ -134,12 +134,15 @@ const readAuthToken = () =>
   typeof localStorage === 'undefined' ? '' : localStorage.getItem('token')
 
 const buildCheckoutPayload = (params, clientOrderToken) => ({
-  ...(params.customerSession && params.customerSession.subject === 'loyalty' ? { loyalty_phone: true,
-    ...(params.loyaltyRewardId ? { loyalty_expected_points_cost: params.loyaltyExpectedPointsCost, loyalty_program_version: params.loyaltyProgramVersion } : {}) } : {}),
-  ...(params.loyaltyMemberId ? { loyalty_member_id: params.loyaltyMemberId,
-    ...(params.loyaltyRewardId ? { loyalty_expected_discount_cents: params.loyaltyExpectedDiscountCents,
-      loyalty_expected_points_cost: params.loyaltyExpectedPointsCost, loyalty_program_version: params.loyaltyProgramVersion } : {}) } : {}),
-  ...(params.loyaltyRewardId ? { loyalty_reward_id: params.loyaltyRewardId, loyalty_confirmed: params.loyaltyConfirmed === true } : {}),
+  ...(params.customerSession && params.customerSession.subject === 'loyalty' ? { loyalty_phone: true } : {}),
+  ...(params.loyaltyMemberId ? { loyalty_member_id: params.loyaltyMemberId } : {}),
+  ...(params.loyaltyRewardId ? {
+    loyalty_reward_id: params.loyaltyRewardId,
+    loyalty_confirmed: params.loyaltyConfirmed === true,
+    ...(params.loyaltyExpectedDiscountCents !== undefined && { loyalty_expected_discount_cents: params.loyaltyExpectedDiscountCents }),
+    ...(params.loyaltyExpectedPointsCost !== undefined && { loyalty_expected_points_cost: params.loyaltyExpectedPointsCost }),
+    ...(params.loyaltyProgramVersion !== undefined && { loyalty_program_version: params.loyaltyProgramVersion }),
+  } : {}),
   client_order_token: clientOrderToken,
   expected_total: roundPrice(
     params.total == null ? params.expected_total : params.total
@@ -386,6 +389,24 @@ export const actions = {
   },
   markOrderSent({ commit }, insertId) {
     commit('ADD_ORDER_SENT', insertId)
+  },
+  async previewLoyaltyReward({ dispatch, rootState }, params) {
+    const user = rootState.users?.user
+    const endpoint = '/baseurl/api/v1/orders/checkout/loyalty-preview'
+    const payload = buildCheckoutPayload(params, 'loyalty-preview')
+    try {
+      const response = params.customerSession
+        ? await dispatch('delivery/checkoutRequest', { endpoint, payload, customerSession: params.customerSession }, { root: true })
+        : await this.$axios.post(endpoint, payload, {
+          skipGlobalErrorNotification: true,
+          headers: { Authorization: `Bearer ${user?.token || readAuthToken()}` },
+        })
+      return response?.data?.data || null
+    } catch (failure) {
+      const data = failure?.response?.data
+      const code = data?.data?.code || data?.error || failure.code
+      throw Object.assign(new Error(data?.message || failure.message), { code })
+    }
   },
   async checkoutOrder({ state, rootState, dispatch, commit }, params = {}) {
     const stripe = params.stripe === true

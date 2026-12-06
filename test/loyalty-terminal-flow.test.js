@@ -38,7 +38,10 @@ function borneMethods() {
   const source = require('vue-template-compiler').parseComponent(fs.readFileSync(path.join(__dirname, '../pages/borne.vue'), 'utf8')).script.content
   const code = require('@babel/core').transformSync(source, { babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs'] }).code
   const module = { exports: {} }
-  vm.compileFunction(code, ['module', 'exports', 'require'])(module, module.exports, name => name.startsWith('@/') ? {} : require(name))
+  vm.compileFunction(code, ['module', 'exports', 'require'])(module, module.exports, name => {
+    if (name === '@/helpers/stripeTerminal') return require('../helpers/stripeTerminal')
+    return name.startsWith('@/') ? {} : require(name)
+  })
   return module.exports.default.methods
 }
 test('real kiosk store, HTTP controller, terminal service and checkout send only the confirmed net amount to Stripe', async () => {
@@ -54,7 +57,7 @@ test('real terminal errors reach the kiosk and discard a stale confirmation befo
     if (change === 'points') f.loyalty.program.rewards[0].points = 40
     if (change === 'version') f.loyalty.setVersion(2)
     if (change === 'balance') f.loyalty.state().member.reserved = 40
-    const ctx = { checkoutDisabled: false, terminalCardAvailable: true, checkoutLoading: null, loyaltySelection: selection, loyaltyEpoch: 1,
+    const ctx = { checkoutDisabled: false, terminalCardAvailable: true, selectedTerminalProvider: 'stripe', checkoutLoading: null, loyaltySelection: selection, loyaltyEpoch: 1,
       $store: { dispatch: (action, body) => { assert.equal(action, 'stripeTerminal/startKioskPayment'); return f.start(body) }, get: () => f.state.error },
       buildPayload: payload, resolveTerminalPayment: () => assert.fail('payment must not start') }
     ctx.handleCheckoutFailure = methods.handleCheckoutFailure.bind(ctx)

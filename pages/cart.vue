@@ -163,7 +163,15 @@
           <Loading />
         </v-card>
         <v-card v-else outlined class="pa-2 overflow-x-hidden overflow-y-auto">
-          <LoyaltyCheckout v-if="[2, 3].includes(access) && !isSiteCheckout && dataCart && !isOrderEditActive" ref="loyaltyCheckout" :shop-id="checkoutShopId" :phone="phoneLookupEnabled ? formuser.phone : null" :disabled="loadingBtn || stripePreparing || deliveryAttemptLocked || qrOrderFormLocked" @reward="loyaltyReward = $event" />
+          <LoyaltyCheckout
+            v-if="[2, 3].includes(access) && !isSiteCheckout && dataCart && !isOrderEditActive && !isDelivery"
+            ref="loyaltyCheckout"
+            :shop-id="checkoutShopId"
+            :phone="phoneLookupEnabled ? formuser.phone : null"
+            :quote-context="loyaltyQuoteContext"
+            :disabled="loyaltyCheckoutLocked"
+            @reward="loyaltyReward = $event"
+          />
           <DeliveryCheckout
             v-if="deliveryContext && dataCart && !isOrderEditActive"
             ref="deliveryCheckout"
@@ -274,6 +282,16 @@
                 <template v-if="clientPhonePoints != null && !checkoutLoyaltyCard"> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</template>
               </p>
               <p v-else-if="clientPhoneMessage" class="mt-n4 mb-4 text-body-2 text--secondary" role="status">{{ clientPhoneMessage }}</p>
+              <div v-if="checkoutRewardMember && dataCart && !isOrderEditActive && !isDelivery" class="mb-4">
+                <p v-if="isSiteCheckout" class="mb-2"><strong>{{ checkoutRewardMember.available }} points disponibles</strong></p>
+                <LoyaltyRewardPicker
+                  ref="checkoutRewardPicker"
+                  :member="checkoutRewardMember"
+                  :quote-context="loyaltyQuoteContext"
+                  :disabled="loyaltyCheckoutLocked"
+                  @change="loyaltyReward = $event"
+                />
+              </div>
               <v-checkbox
                 v-if="!deliveryContext"
                 v-model="formuser.isTakeaway"
@@ -319,7 +337,7 @@
             </div>
             <div v-if="showMollieBankOptions" class="cart-payment-choices mb-4">
               <v-btn
-                v-for="option in mollieBankOptions"
+                v-for="option in availableMollieBankOptions"
                 :key="option.value"
                 type="button"
                 block
@@ -416,8 +434,12 @@
             <v-card-title>
               <h5>Total</h5>
               <v-spacer></v-spacer>
-              <h5>{{ formatCurrency(orderEditDelivery ? orderEditDeliveryTotal : total) }}</h5>
+              <h5>{{ formatCurrency(orderEditDelivery ? orderEditDeliveryTotal : payableCheckoutTotal) }}</h5>
             </v-card-title>
+            <v-alert v-if="loyaltyOnlinePaymentUnavailable && isStripeCheckout" type="info" text dense>
+              Le montant restant est trop faible pour le paiement en ligne.
+              {{ isFlexibleQrCheckout ? 'Vous pouvez payer au comptoir.' : 'Retirez l’offre pour payer en ligne.' }}
+            </v-alert>
             <v-card-text> </v-card-text>
             <v-card-actions
               class="cart-checkout-actions"
@@ -441,8 +463,17 @@
               </v-btn>
 
               <v-btn
-                v-if="showFooterCheckoutButton && (!phoneLookupEnabled || isStripeCheckout)"
+                v-if="loyaltyCoversTotal"
+                type="button"
+                color="success"
+                class="cart-checkout-btn text-none font-weight-bold"
+                :loading="loadingBtn"
                 :disabled="primaryActionDisabled"
+                @click="submitLoyaltyFreeOrder"
+              >Commander avec mes points</v-btn>
+              <v-btn
+                v-else-if="showFooterCheckoutButton && (!phoneLookupEnabled || isStripeCheckout)"
+                :disabled="primaryActionDisabled || (isStripeCheckout && loyaltyOnlinePaymentUnavailable)"
                 :loading="loadingBtn && (selectedCheckoutFlow !== 'counter' || !showOrderWithoutPaymentButton)"
                 :type="phoneLookupEnabled ? 'button' : 'submit'"
                 color="success"
@@ -575,6 +606,7 @@ import { deliveryOrderEditTotal } from '@/helpers/orderEdit'
 import { validateCustomerPhone } from '@/helpers/customerPhone'
 import terminalCheckout from '@/mixins/terminalCheckout'
 import { completePhone, phoneLookupMixin, matchingFrozenPhoneSession } from '@/helpers/clientPhone'
+import { canUseStaffLoyalty, staffLoyaltyMixin } from '@/helpers/staffLoyalty'
 import {
   applyServerQuoteToCart,
   findCartTargetForCheckoutError,
@@ -596,8 +628,9 @@ export default {
     DeliveryCheckout: () => import('@/components/delivery/DeliveryCheckout.vue'),
     CustomerCodeLogin: () => import('@/components/customer/CustomerCodeLogin.vue'),
     LoyaltyCheckout: () => import('@/components/loyalty/LoyaltyCheckout.vue'),
+    LoyaltyRewardPicker: () => import('@/components/loyalty/LoyaltyRewardPicker.vue'),
   },
-  mixins: [price, terminalCheckout, phoneLookupMixin],
+  mixins: [price, terminalCheckout, phoneLookupMixin, staffLoyaltyMixin],
   async beforeRouteLeave(to, from, next) {
     if (this.deliveryAttemptLocked && to.path === '/compte') { next(); return }
     if (this.$store.get('cart/clientOrderAuthRedirect')) {
@@ -649,6 +682,8 @@ export default {
     ppn: 0,
     total: 0,
     loyaltyReward: null,
+    siteLoyaltyMember: null,
+    siteLoyaltySequence: 0,
     fulfillmentType: localStorage.getItem('order_source') === 'web' ? 'takeaway' : 'dine_in',
     deliveryQuote: null,
     deliveryResolution: null,
@@ -733,6 +768,10 @@ export default {
     clientLookupEnabled() {
       const user = this.$store.state.users?.user || {}
       return this.phoneLookupEnabled || (user.session_subject === 'staff' && this.deliveryContext && !this.isOrderEditActive)
+    },
+    staffLoyaltyEnabled() {
+      const user = this.$store.state.users?.user || {}
+      return canUseStaffLoyalty(user) && this.clientLookupEnabled && !this.isDelivery && !this.isOrderEditActive
     },
     phoneLookupEnabled() {
       const user = this.$store.state.users && this.$store.state.users.user || {}
@@ -835,6 +874,47 @@ export default {
       const loyalty = this.$store.state.loyalty
       return this.isQrClient && loyalty?.phoneSession?.shopId === this.checkoutShopId && loyalty.member
     },
+    checkoutRewardMember() {
+      return this.isSiteCheckout ? this.siteLoyaltyMember : this.staffLoyaltyMember
+    },
+    loyaltyCheckoutLocked() {
+      return this.loadingBtn || this.stripePreparing || this.deliveryAttemptLocked ||
+        this.qrOrderFormLocked || Boolean(this.stripeOrderId)
+    },
+    loyaltyQuoteContext() {
+      const memberId = this.staffLoyaltyEnabled && this.staffLoyaltyMember?.id
+      return {
+        customer: this.formuser.customer,
+        phone: this.formuser.phone,
+        servicePointId: this.selectedTable,
+        total: this.roundPrice(this.total),
+        isTakeaway: this.formuser.isTakeaway,
+        dataCart: this.dataCart,
+        customerSession: this.deliverySession,
+        ...(memberId && { loyaltyMemberId: memberId }),
+      }
+    },
+    loyaltyQuoteSignature() {
+      return buildCheckoutPayloadSignature(this.loyaltyQuoteContext)
+    },
+    activeLoyaltyReward() {
+      if (this.isDelivery || this.isOrderEditActive) return null
+      return (this.deliverySession || this.staffLoyaltyMember) ? this.loyaltyReward : null
+    },
+    loyaltyCoversTotal() {
+      return this.activeLoyaltyReward?.totalCents === 0
+    },
+    loyaltyBelowOnlineMinimum() {
+      const cents = this.activeLoyaltyReward?.totalCents
+      return cents > 0 && cents < 50
+    },
+    payableCheckoutTotal() {
+      const lockedAttempt = this.qrOrderFormLocked && this.$store.get('cart/clientOrderPayload')
+      if (lockedAttempt?.loyalty_expected_discount_cents != null) {
+        return Math.max(0, Math.round(lockedAttempt.expected_total * 100) - lockedAttempt.loyalty_expected_discount_cents) / 100
+      }
+      return this.activeLoyaltyReward ? this.activeLoyaltyReward.totalCents / 100 : this.total
+    },
     customerPhoneRequired() {
       return this.isQrClient || this.isSiteCheckout
     },
@@ -860,13 +940,22 @@ export default {
         { text: 'Pay by Bank', value: 'paybybank' },
       ].filter(option => this.mollieBankMethods.includes(option.value))
     },
+    availableMollieBankOptions() {
+      const cents = this.activeLoyaltyReward?.totalCents
+      return this.mollieBankOptions.filter(option => cents == null || cents >= (option.value === 'bancontact' ? 2 : 1))
+    },
+    loyaltyOnlinePaymentUnavailable() {
+      return this.isMollieBankQr ? Boolean(this.activeLoyaltyReward && !this.loyaltyCoversTotal &&
+        !this.availableMollieBankOptions.length) : this.loyaltyBelowOnlineMinimum
+    },
     isMollieBankQr() {
       if (!this.isMollieQr) return false
       const attempt = this.$store.get('cart/clientOrderPayload')
       return attempt?.stripe ? Boolean(attempt.mollie_bank_method) : this.mollieBankOptions.length > 0
     },
     showMollieBankOptions() {
-      return this.isMollieBankQr && this.isStripeCheckout && this.selectedCheckoutFlow === 'stripe' && !this.stripeOrderId
+      return this.isMollieBankQr && this.isStripeCheckout && !this.loyaltyCoversTotal && this.availableMollieBankOptions.length > 0 &&
+        this.selectedCheckoutFlow === 'stripe' && !this.stripeOrderId
     },
     showQrPaymentClock() {
       return this.phoneLookupEnabled && !this.checkoutFinalized &&
@@ -960,6 +1049,7 @@ export default {
     showOrderWithoutPaymentButton() {
       return (
         !this.isOrderEditActive &&
+        !this.loyaltyCoversTotal &&
         this.isFlexibleQrCheckout &&
         (this.isStripeCheckout || (this.phoneLookupEnabled && !this.isQrStripeAvailable))
       )
@@ -1024,7 +1114,21 @@ export default {
       if (this.siteGuestPhone === previous) this.siteGuestPhone = ''
     },
     siteVerifiedProfile(profile) { this.selectVerifiedProfile(profile) },
-    siteCheckoutSession() { this.handleStripeCheckoutChange() },
+    siteCheckoutSession(session) {
+      this.readSiteLoyaltyMember(session)
+      this.handleStripeCheckoutChange()
+    },
+    loyaltyQuoteSignature: {
+      sync: true,
+      handler() { this.loyaltyReward = null },
+    },
+    checkoutRewardMember: {
+      sync: true,
+      handler(member, previous) {
+        if (member?.id !== previous?.id) this.loyaltyReward = null
+      },
+    },
+    activeLoyaltyReward() { this.handleStripeCheckoutChange() },
     qrCheckoutAwaitingReceipt() {
       this.qrAutoResume?.schedule()
     },
@@ -1176,6 +1280,15 @@ export default {
         if (!this._isDestroyed && this.siteAccountSession === session && profile) this.siteProfile = { session, profile }
       } finally {
         if (!this._isDestroyed && this.siteAccountSession === session) this.siteProfileLoading = false
+      }
+    },
+    async readSiteLoyaltyMember(session) {
+      const sequence = ++this.siteLoyaltySequence
+      this.siteLoyaltyMember = null
+      if (!session) return
+      const member = await this.$store.dispatch('loyalty/loadMember')
+      if (!this._isDestroyed && sequence === this.siteLoyaltySequence && this.siteCheckoutSession === session) {
+        this.siteLoyaltyMember = member?.id ? member : null
       }
     },
     acceptSitePhoneVerification(phone) {
@@ -1694,10 +1807,13 @@ export default {
         this.$store.dispatch('shop/getCurrentShopInfo')
         return
       }
-      if (this.deliverySession && this.deliverySession.subject === 'loyalty' && ['LOYALTY_REQUOTE_REQUIRED', 'LOYALTY_REWARD_UNAVAILABLE', 'LOYALTY_INSUFFICIENT_POINTS', 'LOYALTY_REWARD_CONDITIONS', 'LOYALTY_NOT_STACKABLE', 'LOYALTY_DISABLED'].includes(error.code)) {
+      if (this.loyaltyReward && ['LOYALTY_REQUOTE_REQUIRED', 'LOYALTY_REWARD_UNAVAILABLE', 'LOYALTY_INSUFFICIENT_POINTS', 'LOYALTY_REWARD_CONDITIONS', 'LOYALTY_NOT_STACKABLE', 'LOYALTY_DISABLED'].includes(error.code)) {
         this.loyaltyReward = null
         this.$refs.loyaltyCheckout?.removeReward()
-        this.$store.dispatch('loyalty/loadPhoneMember', { shopId: this.checkoutShopId })
+        this.$refs.checkoutRewardPicker?.clear()
+        if (this.deliverySession?.subject === 'loyalty') this.$store.dispatch('loyalty/loadPhoneMember', { shopId: this.checkoutShopId })
+        else if (this.isSiteCheckout) this.readSiteLoyaltyMember(this.siteCheckoutSession)
+        else if (this.staffLoyaltyEnabled) this.refreshStaffLoyaltyMember()
         this.checkoutErrorMessage = 'Votre fidélité a changé. Choisissez et confirmez de nouveau votre récompense.'
         return
       }
@@ -1766,7 +1882,7 @@ export default {
       this.stripeAutoPrepareTimeout = null
     },
     shouldPrepareStripeCheckout() {
-      if (this.isDelivery || this.isMollieBankQr) return false
+      if (this.isDelivery || this.isMollieBankQr || this.loyaltyCoversTotal || this.loyaltyBelowOnlineMinimum) return false
       if (this.isOrderEditActive) return false
       if (this.repriceDialog || this.customizationDialog) return false
       if (this.isFlexibleQrCheckout && this.selectedCheckoutFlow !== 'stripe') return false
@@ -1783,6 +1899,7 @@ export default {
     scheduleStripeAutoPrepare() {
       this.clearStripeAutoPrepareTimeout()
 
+      if (this.phoneLookupEnabled && this.$store.state?.loyalty?.program?.enabled !== false) return
       if (!this.shouldPrepareStripeCheckout()) return
 
       this.selectedCheckoutFlow = 'stripe'
@@ -1843,6 +1960,10 @@ export default {
       if (this.isQrClient) this.scheduleStripeAutoPrepare()
     },
     async submitPrimaryAction() {
+      if (this.loyaltyCoversTotal) {
+        await this.submitLoyaltyFreeOrder()
+        return
+      }
       if (this.isOrderEditActive) {
         await this.saveOrderEdit()
         return
@@ -1999,7 +2120,7 @@ export default {
       }
     },
     async startMollieBankPayment(method) {
-      if (!this.showMollieBankOptions || !this.mollieBankMethods.includes(method) ||
+      if (!this.showMollieBankOptions || !this.availableMollieBankOptions.some(option => option.value === method) ||
           this.stripePreparing || this.loadingBtn || !this.isValue || this.hasReconfigurationRequired) return
       if (this.isKitchenClosed) {
         this.kitchenClosedSnackbar = true
@@ -2022,6 +2143,7 @@ export default {
     },
     async paymentBtn(onlineOnly = false) {
       if (this.qrCheckoutAwaitingReceipt) return
+      if (this.loyaltyCoversTotal) return this.submitLoyaltyFreeOrder()
       if (!this.guardDeliveryPayment()) return
       if (this.isKitchenClosed && !this.isOrderEditActive) {
         this.kitchenClosedSnackbar = true
@@ -2033,6 +2155,7 @@ export default {
         return
       }
       const flow = onlineOnly || this.isStripeCheckout ? 'stripe' : 'order'
+      if (flow === 'stripe' && this.loyaltyOnlinePaymentUnavailable) return
 
       this.selectedCheckoutFlow = flow
 
@@ -2128,11 +2251,20 @@ export default {
       this.$store.dispatch('cart/completeCheckout')
       this.$router.push('/ordersStatuses')
     },
+    async submitLoyaltyFreeOrder() {
+      if (!this.loyaltyCoversTotal || this.primaryActionDisabled || this.isKitchenClosed) return
+      this.selectedCheckoutFlow = 'order'
+      await this.submitOrderWithoutStripe('loyalty_zero_total')
+    },
     async submitOrderWithoutStripe(paymentMethod, repriceConfirmation = false) {
       if (this.customerPhoneRequired && !this.guardCustomerPhone()) return
+      const terminal = this.isCheckoutTerminalMethod(paymentMethod)
+      if (terminal && this.loyaltyBelowOnlineMinimum) {
+        this.checkoutErrorMessage = 'Le paiement par carte nécessite un solde d’au moins 0,50 €. Choisissez un autre moyen de paiement.'
+        return
+      }
       this.loadingBtn = true
       try {
-        const terminal = this.isCheckoutTerminalMethod(paymentMethod)
         const payload = this.buildOrderPayload(paymentMethod, false, repriceConfirmation)
         if (terminal) payload.payment = this.isDelivery ? 'Paiement a la livraison' : 'Paiement au comptoir'
         const result = await this.$store.dispatch(
@@ -2174,12 +2306,19 @@ export default {
       stripe = true,
       repriceConfirmation = false
     ) {
+      const reward = this.activeLoyaltyReward
       return {
         ...(this.phoneLookupEnabled ? { tableCheckout: true } : {}),
         ...(this.deliveryContext ? { fulfillmentType: this.fulfillmentType } : {}),
         ...(this.isSiteCheckout || [2, 3].includes(this.access) ? { customerSession: this.deliverySession } : {}),
-        ...(this.loyaltyReward && this.deliverySession ? { loyaltyRewardId: this.loyaltyReward.rewardId, loyaltyConfirmed: this.loyaltyReward.confirmed === true,
-          loyaltyExpectedPointsCost: this.loyaltyReward.pointsCost, loyaltyProgramVersion: this.loyaltyReward.programVersion } : {}),
+        ...(reward ? {
+          loyaltyRewardId: reward.rewardId,
+          loyaltyConfirmed: true,
+          loyaltyExpectedDiscountCents: reward.discountCents,
+          loyaltyExpectedPointsCost: reward.pointsCost,
+          loyaltyProgramVersion: reward.programVersion,
+          ...(this.staffLoyaltyEnabled && this.staffLoyaltyMember ? { loyaltyMemberId: this.staffLoyaltyMember.id } : {}),
+        } : {}),
         ...(this.isDelivery ? {
           deliveryQuoteToken: this.deliveryQuote && this.deliveryQuote.quoteToken,
           addressResolutionToken: this.deliveryResolution && this.deliveryResolution.addressResolutionToken,
@@ -2193,7 +2332,7 @@ export default {
         total: this.roundPrice(this.total),
         payment: this.isDelivery && !stripe
           ? !this.isSiteCheckout && this.deliverySettlement === 'counter' ? buildCounterPayBeforePayment(paymentMethod) : 'Paiement a la livraison'
-          : stripe && this.isMollieQr ? 'Mollie' : paymentMethod,
+          : stripe && this.isMollieQr ? 'Mollie' : reward?.totalCents === 0 && !stripe ? 'loyalty_zero_total' : paymentMethod,
         remark: this.formuser.notes,
         phone: this.formuser.phone,
         isTakeaway: this.isDelivery ? true : this.isOrderEditActive
@@ -2229,6 +2368,7 @@ export default {
       resume = false
     ) {
       if (this.customerPhoneRequired && !this.guardCustomerPhone()) return
+      if (!resume && (this.loyaltyCoversTotal || this.loyaltyOnlinePaymentUnavailable)) return
       if (this.stripePreparationPromise) {
         return this.stripePreparationPromise
       }
