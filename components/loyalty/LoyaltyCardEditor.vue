@@ -1,8 +1,13 @@
 <template>
   <section class="wallet-editor" aria-label="Personnalisation de la carte Wallet">
-    <div class="wallet-workspace">
-      <v-form ref="styleForm" class="wallet-style se-panel" @submit.prevent="saveStyle('colors')">
-        <h2>Couleurs de la carte</h2>
+    <v-alert v-if="program.appleWalletAvailable === false" type="info" text dense>
+      Apple Wallet reste à configurer pour ce restaurant. Vous pouvez déjà préparer la carte.
+    </v-alert>
+
+    <div class="wallet-workspace se-panel">
+      <v-form ref="styleForm" class="wallet-style" @submit.prevent="saveStyle">
+        <h2>Apparence de la carte</h2>
+        <p class="wallet-hint">Choisissez les couleurs de votre carte de fidélité.</p>
 
         <div class="wallet-colors">
           <div v-for="field in colorFields" :key="field.key" class="wallet-color-field">
@@ -31,20 +36,32 @@
           Le texte est difficile à lire avec ces couleurs.
         </v-alert>
 
+        <details class="wallet-logo-link">
+          <summary>Utiliser un lien pour le logo Google Wallet</summary>
+          <v-text-field
+            v-model="logoUrl"
+            outlined
+            dense
+            hide-details="auto"
+            label="URL HTTPS du logo"
+            type="url"
+            :disabled="working"
+          />
+        </details>
         <div class="wallet-style-actions">
           <v-btn
             type="submit"
             color="primary"
             class="text-none wallet-action"
-            :loading="savingStyle === 'colors'"
+            :loading="savingStyle"
             :disabled="working || !styleChanged"
-          >Enregistrer les couleurs</v-btn>
+          >Enregistrer la carte</v-btn>
           <span v-if="styleMessage" class="wallet-feedback" role="status">{{ styleMessage }}</span>
           <span v-else-if="styleChanged" class="wallet-hint">Modifications non enregistrées</span>
         </div>
       </v-form>
 
-      <section class="wallet-preview-stage se-panel" aria-labelledby="wallet-preview-title">
+      <section class="wallet-preview-stage" aria-labelledby="wallet-preview-title">
         <div class="wallet-preview-heading">
           <h2 id="wallet-preview-title">Aperçu Apple Wallet</h2>
           <span class="wallet-preview-label">Carte de démonstration</span>
@@ -99,97 +116,68 @@
           </figcaption>
         </figure>
       </section>
-      <section class="wallet-assets se-panel" aria-labelledby="wallet-assets-title">
-        <header class="wallet-assets-heading">
-          <h2 id="wallet-assets-title">Visuels Wallet</h2>
-          <p class="wallet-hint">Importez et recadrez vos images, puis publiez les visuels prêts.</p>
-        </header>
-
-        <section v-for="group in assetGroups" :key="group.key" class="wallet-platform">
-          <h3>{{ group.label }}</h3>
-          <v-alert v-if="group.key === 'apple' && program.appleWalletAvailable === false" type="info" text dense class="wallet-platform-alert">
-            Apple Wallet reste à configurer. Vous pouvez déjà préparer les visuels.
-          </v-alert>
-          <div v-for="asset in group.assets" :key="asset.kind" class="wallet-artwork">
-            <div class="wallet-artwork-heading">
-              <div class="wallet-artwork-icon" aria-hidden="true">
-                <img v-if="visibleArtwork[asset.kind]" :src="visibleArtwork[asset.kind]" referrerpolicy="no-referrer" alt="">
-                <v-icon v-else color="primary">{{ asset.icon }}</v-icon>
-              </div>
-              <div>
-                <h4>{{ asset.label }}</h4>
-                <p class="wallet-hint">{{ asset.format }}</p>
-                <p v-if="$data[asset.kind]" class="wallet-feedback" role="status">Prêt à publier</p>
-              </div>
-            </div>
-            <ImageCropper
-              :key="`${asset.kind}-${assetFormVersion}`"
-              class="wallet-artwork-control"
-              :value="$data[asset.kind]"
-              :ratio="asset.ratio"
-              :disabled="working"
-              output-mime-type="image/png"
-              compact
-              @input="setArtwork(asset.kind, $event)"
-            >
-              <template #empty="{ pick }">
-                <v-btn
-                  outlined
-                  color="primary"
-                  class="text-none wallet-action"
-                  :disabled="working"
-                  :aria-label="`${visibleArtwork[asset.kind] ? 'Remplacer' : 'Importer'} · ${asset.description}`"
-                  @click="pick"
-                >
-                  <v-icon left small>mdi-upload-outline</v-icon>
-                  {{ visibleArtwork[asset.kind] ? 'Remplacer' : 'Importer' }}
-                </v-btn>
-              </template>
-            </ImageCropper>
-          </div>
-          <details v-if="group.key === 'google'" class="wallet-logo-link">
-            <summary>Utiliser un lien HTTPS</summary>
-            <v-form ref="logoForm" @submit.prevent="saveStyle('logo')">
-              <v-text-field
-                v-model="logoUrl"
-                outlined
-                dense
-                hide-details="auto"
-                label="URL HTTPS du logo"
-                type="url"
-                :disabled="working"
-              />
-              <div class="wallet-style-actions">
-                <v-btn
-                  type="submit"
-                  color="primary"
-                  outlined
-                  class="text-none wallet-action"
-                  :loading="savingStyle === 'logo'"
-                  :disabled="working || !logoLinkChanged"
-                >Enregistrer le lien</v-btn>
-                <span v-if="logoLinkMessage" class="wallet-feedback" role="status">{{ logoLinkMessage }}</span>
-              </div>
-            </v-form>
-          </details>
-        </section>
-
-        <footer class="wallet-assets-actions">
-          <v-btn
-            color="primary"
-            class="text-none wallet-action"
-            :disabled="working || !pendingArtwork"
-            :loading="publishing"
-            @click="publish"
-          >Publier les visuels</v-btn>
-          <span v-if="message" class="wallet-feedback" role="status">{{ message }}</span>
-        </footer>
-
-        <v-alert v-if="error || loyalty.assetsError" type="error" text dense role="alert" class="wallet-assets-error">
-          {{ error || loyalty.assetsError }}
-        </v-alert>
-      </section>
     </div>
+
+    <section class="wallet-assets se-panel" aria-labelledby="wallet-assets-title">
+      <header class="wallet-assets-heading">
+        <h2 id="wallet-assets-title">Visuels Wallet</h2>
+        <p class="wallet-hint">Importez et recadrez vos images, puis publiez les visuels prêts.</p>
+      </header>
+
+      <div class="wallet-artwork-list">
+        <section v-for="asset in assets" :key="asset.kind" class="wallet-artwork">
+          <header class="wallet-artwork-heading">
+            <div class="wallet-artwork-icon" aria-hidden="true">
+              <img v-if="visibleArtwork[asset.kind]" :src="visibleArtwork[asset.kind]" referrerpolicy="no-referrer" alt="">
+              <v-icon v-else color="primary">{{ asset.icon }}</v-icon>
+            </div>
+            <div>
+              <h3>{{ asset.label }}</h3>
+              <p class="wallet-hint">{{ asset.format }}</p>
+            </div>
+          </header>
+          <ImageCropper
+            :key="`${asset.kind}-${assetFormVersion}`"
+            :value="$data[asset.kind]"
+            :ratio="asset.ratio"
+            :disabled="working"
+            output-mime-type="image/png"
+            compact
+            @input="setArtwork(asset.kind, $event)"
+          >
+            <template #empty="{ pick }">
+              <v-btn
+                outlined
+                color="primary"
+                class="text-none wallet-action"
+                :disabled="working"
+                :aria-label="`${visibleArtwork[asset.kind] ? 'Remplacer' : 'Importer'} · ${asset.description}`"
+                @click="pick"
+              >
+                <v-icon left small>mdi-upload-outline</v-icon>
+                {{ visibleArtwork[asset.kind] ? 'Remplacer' : 'Importer' }}
+              </v-btn>
+            </template>
+          </ImageCropper>
+          <p v-if="$data[asset.kind]" class="wallet-feedback" role="status">Prêt à publier</p>
+        </section>
+      </div>
+
+      <footer class="wallet-assets-actions">
+        <v-btn
+          color="primary"
+          class="text-none wallet-action"
+          :disabled="working || !pendingArtwork"
+          :loading="publishing"
+          @click="publish"
+        >Publier les visuels</v-btn>
+        <span v-if="message" class="wallet-feedback" role="status">{{ message }}</span>
+      </footer>
+
+      <v-alert v-if="error || loyalty.assetsError" type="error" text dense role="alert" class="wallet-assets-error">
+        {{ error || loyalty.assetsError }}
+      </v-alert>
+    </section>
   </section>
 </template>
 
@@ -207,13 +195,10 @@ const appleAssets = [
   { kind: 'logo', label: 'Logo de la carte', description: 'Logo Apple Wallet', format: 'Logo horizontal', icon: 'mdi-image-outline', ratio: 160 / 50 },
   { kind: 'strip', label: 'Bannière', description: 'Bannière Apple Wallet', format: 'Image panoramique', icon: 'mdi-image-wide-outline', ratio: 375 / 144 },
 ]
-const assetGroups = [
-  { key: 'apple', label: 'Apple Wallet', assets: appleAssets },
-  { key: 'google', label: 'Google Wallet', assets: [
-    { kind: 'googleLogo', label: 'Logo du programme', description: 'Logo Google Wallet', format: 'Image carrée · 660 × 660 px', icon: 'mdi-image-outline', ratio: 1 },
-  ] },
+const assets = [
+  ...appleAssets,
+  { kind: 'googleLogo', label: 'Logo Google Wallet', description: 'Logo Google Wallet', format: 'Image carrée · 660 × 660 px', icon: 'mdi-image-outline', ratio: 1 },
 ]
-const assets = assetGroups.flatMap(group => group.assets)
 const isHexColor = value => /^#[a-f0-9]{6}$/i.test(value)
 
 function luminance(hex) {
@@ -229,7 +214,7 @@ export default {
   props: { program: { type: Object, required: true } },
   data() {
     return {
-      assetGroups,
+      assets,
       colorFields,
       icon: null,
       logo: null,
@@ -243,10 +228,9 @@ export default {
       foregroundColor: this.program.foregroundColor || colorFields[1].fallback,
       logoUrl: this.program.logoUrl || '',
       assetFormVersion: 0,
-      savingStyle: null,
+      savingStyle: false,
       publishing: false,
       styleMessage: '',
-      logoLinkMessage: '',
       message: '',
       error: '',
       sequence: 0,
@@ -259,9 +243,8 @@ export default {
     styleChanged() {
       return colorFields.some(({ key, fallback }) => (
         this[key].toUpperCase() !== (this.program[key] || fallback).toUpperCase()
-      ))
+      )) || this.logoUrl !== (this.program.logoUrl || '')
     },
-    logoLinkChanged() { return this.logoUrl !== (this.program.logoUrl || '') },
     previewColors() {
       return Object.fromEntries(colorFields.map(({ key, fallback }) => {
         const saved = this.program[key]
@@ -283,7 +266,6 @@ export default {
   watch: {
     'program.walletAssetVersion': { immediate: true, handler() { this.loadPreviews() } },
     styleChanged(changed) { if (changed) this.styleMessage = '' },
-    logoLinkChanged(changed) { if (changed) this.logoLinkMessage = '' },
   },
   beforeDestroy() {
     this.sequence++
@@ -320,35 +302,27 @@ export default {
         }
       }))
     },
-    async saveStyle(section) {
-      const savingLogo = section === 'logo'
-      const form = savingLogo ? this.$refs.logoForm?.[0] : this.$refs.styleForm
-      const changed = savingLogo ? this.logoLinkChanged : this.styleChanged
-      if (this.working || !changed || !form?.validate()) return
+    async saveStyle() {
+      if (this.working || !this.styleChanged || !this.$refs.styleForm.validate()) return
 
-      const messageKey = savingLogo ? 'logoLinkMessage' : 'styleMessage'
-      const changes = savingLogo
-        ? { logoUrl: this.logoUrl }
-        : { backgroundColor: this.backgroundColor, foregroundColor: this.foregroundColor }
-      this.savingStyle = section
-      this[messageKey] = ''
+      this.savingStyle = true
+      this.styleMessage = ''
       try {
         const result = await this.$store.dispatch('loyalty/saveProgram', {
           ...this.program,
-          ...changes,
+          backgroundColor: this.backgroundColor,
+          foregroundColor: this.foregroundColor,
+          logoUrl: this.logoUrl,
         })
         if (result && !this._isDestroyed) {
-          if (savingLogo) {
-            this.logoUrl = result.logoUrl || ''
-          } else {
-            this.backgroundColor = result.backgroundColor || this.backgroundColor
-            this.foregroundColor = result.foregroundColor || this.foregroundColor
-          }
+          this.backgroundColor = result.backgroundColor || this.backgroundColor
+          this.foregroundColor = result.foregroundColor || this.foregroundColor
+          this.logoUrl = result.logoUrl || ''
           this.$emit('saved', result)
-          this[messageKey] = savingLogo ? 'Lien enregistré.' : 'Couleurs enregistrées.'
+          this.styleMessage = 'Carte enregistrée.'
         }
       } finally {
-        this.savingStyle = null
+        this.savingStyle = false
       }
     },
     async publish() {
@@ -371,10 +345,7 @@ export default {
         if (result && !this._isDestroyed) {
           for (const { kind } of assets) this.setArtwork(kind, null)
           this.assetFormVersion++
-          if (result.googleLogoUrl) {
-            this.logoUrl = result.googleLogoUrl
-            this.logoLinkMessage = ''
-          }
+          if (result.googleLogoUrl) this.logoUrl = result.googleLogoUrl
           this.$emit('saved', {
             ...this.program,
             walletAssetVersion: result.assetVersion,
@@ -394,12 +365,13 @@ export default {
 
 <style scoped>
 .wallet-editor {
+  display: grid;
+  gap: var(--se-space-5);
   container-type: inline-size;
 }
 
 .wallet-editor h2,
-.wallet-editor h3,
-.wallet-editor h4 {
+.wallet-editor h3 {
   color: var(--se-color-text);
   font-weight: var(--se-weight-semibold);
   line-height: 1.35;
@@ -411,34 +383,20 @@ export default {
 }
 
 .wallet-editor h3 {
-  font-size: var(--se-font-body);
-}
-
-.wallet-editor h4 {
   font-size: var(--se-font-small);
 }
 
 .wallet-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  grid-template-areas:
-    'style preview'
-    'assets preview';
-  align-items: start;
-  gap: var(--se-space-5);
-  max-width: 1320px;
-}
-
-.wallet-style,
-.wallet-preview-stage,
-.wallet-assets {
-  min-width: 0;
-  padding: clamp(var(--se-space-4), 2cqi, var(--se-space-6));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  overflow: hidden;
   border-radius: var(--se-radius-lg);
 }
 
-.wallet-style {
-  grid-area: style;
+.wallet-style,
+.wallet-preview-stage {
+  min-width: 0;
+  padding: clamp(16px, 3cqi, 32px);
 }
 
 .wallet-hint {
@@ -448,15 +406,16 @@ export default {
   line-height: 1.5;
 }
 
+.wallet-style > .wallet-hint,
 .wallet-assets-heading > .wallet-hint {
-  margin: var(--se-space-1) 0 0;
+  margin: 5px 0 0;
 }
 
 .wallet-colors {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-  gap: var(--se-space-3);
-  margin: var(--se-space-4) 0 0;
+  gap: 12px;
+  margin: 24px 0 18px;
 }
 
 .wallet-color-field {
@@ -487,7 +446,7 @@ export default {
 }
 
 .wallet-contrast {
-  margin: var(--se-space-4) 0 0;
+  margin-bottom: 16px;
 }
 
 .wallet-style-actions,
@@ -499,25 +458,20 @@ export default {
 }
 
 .wallet-style-actions {
-  margin-top: var(--se-space-4);
+  margin-top: 20px;
 }
 
 .wallet-logo-link {
-  margin-top: var(--se-space-2);
+  margin-top: 16px;
   color: var(--se-color-text-muted);
   font-size: var(--se-font-small);
 }
 
 .wallet-logo-link summary {
-  min-height: var(--se-touch-target);
   width: fit-content;
-  padding-block: var(--se-space-3);
+  margin-bottom: 12px;
   color: var(--se-color-primary-hover);
   cursor: pointer;
-}
-
-.wallet-logo-link ::v-deep .v-input__slot {
-  box-sizing: border-box;
 }
 
 .wallet-editor .wallet-action {
@@ -533,10 +487,8 @@ export default {
 }
 
 .wallet-preview-stage {
-  grid-area: preview;
-  position: sticky;
-  top: 80px;
   background: var(--se-color-surface-muted);
+  border-inline-start: 1px solid var(--se-color-border-soft);
 }
 
 .wallet-preview-heading {
@@ -664,53 +616,39 @@ export default {
 }
 
 .wallet-assets {
-  grid-area: assets;
+  padding: clamp(16px, 3cqi, 24px);
+  border-radius: var(--se-radius-lg);
 }
 
-.wallet-platform {
-  margin-top: var(--se-space-5);
-  border-top: 1px solid var(--se-color-border-soft);
-  padding-top: var(--se-space-4);
-}
-
-.wallet-platform-alert {
-  margin: var(--se-space-2) 0 0;
+.wallet-artwork-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 16px 0;
+  border-block: 1px solid var(--se-color-border-soft);
 }
 
 .wallet-artwork {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
   min-width: 0;
-  gap: var(--se-space-2) var(--se-space-3);
-  padding-block: var(--se-space-2);
+  padding: 16px;
 }
 
-.wallet-platform > h3 + .wallet-artwork {
-  margin-top: var(--se-space-2);
+.wallet-artwork:first-child {
+  padding-inline-start: 0;
+}
+
+.wallet-artwork:last-child {
+  padding-inline-end: 0;
 }
 
 .wallet-artwork + .wallet-artwork {
-  border-top: 1px solid var(--se-color-border-soft);
+  border-inline-start: 1px solid var(--se-color-border-soft);
 }
 
 .wallet-artwork-heading {
   display: flex;
-  flex: 1 1 170px;
   align-items: center;
-  min-width: 0;
-  gap: var(--se-space-3);
-}
-
-.wallet-artwork-heading .wallet-hint {
-  font-size: var(--se-font-meta);
-  overflow-wrap: anywhere;
-}
-
-.wallet-artwork-control:has(.stage) {
-  flex-basis: 100%;
-  min-width: 0;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
 .wallet-artwork-icon {
@@ -731,27 +669,47 @@ export default {
 }
 
 .wallet-artwork .wallet-feedback {
-  font-size: var(--se-font-meta);
-}
-
-.wallet-assets-actions {
-  border-top: 1px solid var(--se-color-border-soft);
-  margin-top: var(--se-space-2);
-  padding-top: var(--se-space-4);
+  margin-top: 8px;
 }
 
 .wallet-assets-error {
   margin: 12px 0 0;
 }
 
-@container (max-width: 820px) {
-  .wallet-workspace {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'style' 'preview' 'assets';
+@container (max-width: 704px) {
+  .wallet-preview-stage {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--se-color-border-soft);
+  }
+}
+
+@container (max-width: 780px) {
+  .wallet-artwork-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .wallet-preview-stage {
-    position: static;
+  .wallet-artwork:nth-child(odd) {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+
+  .wallet-artwork:nth-child(n+3) {
+    border-block-start: 1px solid var(--se-color-border-soft);
+  }
+}
+
+@container (max-width: 570px) {
+  .wallet-artwork-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wallet-artwork {
+    padding-inline: 0;
+  }
+
+  .wallet-artwork + .wallet-artwork {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--se-color-border-soft);
   }
 }
 
