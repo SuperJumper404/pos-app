@@ -12,7 +12,8 @@ function load(relative) {
   const code = babel.transformSync(source, { babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs'] }).code
   const module = { exports: {} }
   vm.compileFunction(code, ['module', 'exports', 'require'])(module, module.exports,
-    name => name.startsWith('@/') ? {} : name === './delivery' ? { buildDeliveryApi: () => ({}) } : require(name.startsWith('.') ? path.resolve(path.dirname(filename), name) : name))
+    name => name === '@/helpers/clientPhone' ? require('../helpers/clientPhone') : name.startsWith('@/') ? {} :
+      name === './delivery' ? { buildDeliveryApi: () => ({}) } : require(name.startsWith('.') ? path.resolve(path.dirname(filename), name) : name))
   return module.exports
 }
 function fixture(reply) {
@@ -95,6 +96,66 @@ test('phone entry is the sole enrolment form in loyalty screens and submits no e
   for (const relative of ['pages/compte/fidelite.vue', 'components/loyalty/LoyaltyCheckout.vue']) {
     const source = fs.readFileSync(path.join(root, relative), 'utf8'); assert.doesNotMatch(source, /CustomerCodeLogin|customer-code-login|customer\/loadSession/)
   }
+})
+test('QR checkout looks up a completed phone without requesting a new card', async () => {
+  const f = fixture(() => ({ member: null, program: { enabled: true }, canEnroll: true }))
+  f.rootState.users.user = { shopid: 7, session_subject: 'service_point', order_source: 'table_qr', token: 'signed-table' }
+  const result = await f.dispatch('restoreCheckoutPhone', { shopId: 7, phone: '+33612345678' })
+  assert.equal(result.member, null)
+  assert.equal(f.state.phoneSession, null)
+  assert.deepEqual(f.calls[0].body, { phone: '+33612345678', restoreOnly: true })
+  assert.equal(f.calls[0].tableSessionToken, 'signed-table')
+  const source = fs.readFileSync(path.join(root, 'components/loyalty/LoyaltyCheckout.vue'), 'utf8')
+  assert.doesNotMatch(source, /Utiliser ma fidélité|Continuer sans compte/)
+  assert.match(source, /Obtenir ma carte/)
+})
+test('the QR section waits for the current number and offers enrollment only when no card exists', async () => {
+  const Vue = require('vue')
+  const options = load('components/loyalty/LoyaltyCheckout.vue').default
+  const calls = []
+  let release
+  const first = new Promise(resolve => { release = resolve })
+  const loyalty = Vue.observable({ program: { enabled: true }, canEnroll: true, member: null, phoneSession: null })
+  const component = new Vue({
+    ...options,
+    propsData: { shopId: 7, phone: '', quoteContext: {}, phoneResult: null },
+    beforeCreate() {
+      this.$store = { state: { loyalty }, dispatch(action, params) {
+        if (action === 'loyalty/reset') return null
+        calls.push({ action, phone: params.phone })
+        return calls.length === 1 ? first : Promise.resolve({ member: null })
+      } }
+    },
+  })
+  const selectPhone = (phone, hasCard) => {
+    component.phone = phone
+    component.phoneResult = { status: 'resolved', phone, pointsRequireVerification: hasCard }
+  }
+  try {
+    selectPhone('+3361234', true)
+    await Vue.nextTick()
+    assert.deepEqual(calls, [])
+    selectPhone('+33612345678', true)
+    await Vue.nextTick()
+    assert.equal(component.checkingCard, true)
+    assert.equal(component.canOfferCard, false)
+    selectPhone('+33623456789', true)
+    await Vue.nextTick()
+    assert.equal(calls.length, 1)
+    release({ member: null })
+    await first
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls, [
+      { action: 'loyalty/restoreCheckoutPhone', phone: '+33612345678' },
+      { action: 'loyalty/restoreCheckoutPhone', phone: '+33623456789' },
+    ])
+    assert.equal(component.phoneWithoutCard, '+33623456789')
+    assert.equal(component.canOfferCard, true)
+    selectPhone('+33634567890', false)
+    await Vue.nextTick()
+    assert.equal(calls.length, 2)
+    assert.equal(component.canOfferCard, true)
+  } finally { component.$destroy() }
 })
 test('personal loyalty retains cart/table and uses customer csrf without staff credentials', async () => {
   const f = fixture()
