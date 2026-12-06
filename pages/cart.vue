@@ -163,15 +163,6 @@
           <Loading />
         </v-card>
         <v-card v-else outlined class="pa-2 overflow-x-hidden overflow-y-auto">
-          <LoyaltyCheckout
-            v-if="[2, 3].includes(access) && !isSiteCheckout && dataCart && !isOrderEditActive && !isDelivery"
-            ref="loyaltyCheckout"
-            :shop-id="checkoutShopId"
-            :phone="phoneLookupEnabled ? formuser.phone : null"
-            :quote-context="loyaltyQuoteContext"
-            :disabled="loyaltyCheckoutLocked"
-            @reward="loyaltyReward = $event"
-          />
           <DeliveryCheckout
             v-if="deliveryContext && dataCart && !isOrderEditActive"
             ref="deliveryCheckout"
@@ -277,11 +268,21 @@
                   @authenticated="acceptSitePhoneVerification"
                 />
               </template>
-              <p v-if="clientPhoneResult && clientPhoneResult.status === 'resolved'" class="mt-n4 mb-4 text-body-2" role="status">
+              <p v-if="!phoneLookupEnabled && clientPhoneResult && clientPhoneResult.status === 'resolved'" class="mt-n4 mb-4 text-body-2" role="status">
                 <strong>{{ clientPhoneResult.created && !clientPhoneResult.knownFromHistory ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong>
-                <template v-if="clientPhonePoints != null && !checkoutLoyaltyCard"> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</template>
+                <template v-if="clientPhonePoints != null"> · {{ clientPhonePoints }} point{{ clientPhonePoints > 1 ? 's' : '' }} disponible{{ clientPhonePoints > 1 ? 's' : '' }}</template>
               </p>
               <p v-else-if="clientPhoneMessage" class="mt-n4 mb-4 text-body-2 text--secondary" role="status">{{ clientPhoneMessage }}</p>
+              <LoyaltyCheckout
+                v-if="phoneLookupEnabled && dataCart"
+                ref="loyaltyCheckout"
+                :shop-id="checkoutShopId"
+                :phone="formuser.phone"
+                :phone-result="clientPhoneResult"
+                :quote-context="loyaltyQuoteContext"
+                :disabled="loyaltyCheckoutLocked"
+                @reward="loyaltyReward = $event"
+              />
               <div v-if="checkoutRewardMember && dataCart && !isOrderEditActive && !isDelivery" class="mb-4">
                 <p v-if="isSiteCheckout" class="mb-2"><strong>{{ checkoutRewardMember.available }} points disponibles</strong></p>
                 <LoyaltyRewardPicker
@@ -869,10 +870,6 @@ export default {
     },
     isQrClient() {
       return isQrClientAccess(this.access)
-    },
-    checkoutLoyaltyCard() {
-      const loyalty = this.$store.state.loyalty
-      return this.isQrClient && loyalty?.phoneSession?.shopId === this.checkoutShopId && loyalty.member
     },
     checkoutRewardMember() {
       return this.isSiteCheckout ? this.siteLoyaltyMember : this.staffLoyaltyMember

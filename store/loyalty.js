@@ -125,16 +125,16 @@ const tableCredential = (rootState, shopId) => {
   const user = rootState.users && rootState.users.user || {}
   return user.session_subject === 'service_point' && (user.source || user.order_source) === 'table_qr' && Number(user.shopid) === shopId ? user.token : undefined
 }
-async function phoneRequest(host, context, { shopId = context.state.phoneShopId, method = 'get', path = '/customer/loyalty/phone', body, membership = false, enrollment = false } = {}) {
+async function phoneRequest(host, context, { shopId = context.state.phoneShopId, method = 'get', path = '/customer/loyalty/phone', body, membership = false, phoneAccess = false } = {}) {
   const { state, rootState, commit } = context
   if (!Number.isInteger(shopId) || shopId < 1 || state.busy) return null
   const epoch = state.epoch; const identity = phoneIdentity(rootState)
   const current = () => epoch === state.epoch && shopId === state.phoneShopId && identity === phoneIdentity(rootState)
   commit('PHONE_SHOP_ID', shopId); commit('BUSY', true); commit('ERROR', '')
-  if (enrollment) commit('PHONE_TO_VERIFY', '')
+  if (phoneAccess) commit('PHONE_TO_VERIFY', '')
   try {
     const customer = rootState.customer
-    const csrfToken = enrollment ? (customer?.shopId === shopId && customer.session?.csrfToken) || undefined : state.phoneSession?.csrfToken
+    const csrfToken = phoneAccess ? (customer?.shopId === shopId && customer.session?.csrfToken) || undefined : state.phoneSession?.csrfToken
     const result = await host.$customerApi.request({ method, path, body, shopId, csrfToken,
       ...(tableCredential(rootState, shopId) ? { tableSessionToken: tableCredential(rootState, shopId) } : {}) })
     if (!current()) return null
@@ -146,7 +146,7 @@ async function phoneRequest(host, context, { shopId = context.state.phoneShopId,
   } catch (error) {
     if (current()) {
       if (error.status === 401) commit('PHONE_RESULT', { member: null, session: null, program: state.program })
-      if (enrollment && errorCode(error) === 'LOYALTY_PHONE_VERIFICATION_REQUIRED') commit('PHONE_TO_VERIFY', completePhone(body.phone))
+      if (phoneAccess && errorCode(error) === 'LOYALTY_PHONE_VERIFICATION_REQUIRED') commit('PHONE_TO_VERIFY', completePhone(body.phone))
       else commit('ERROR', errorMessage(error))
     }
     return null
@@ -183,8 +183,12 @@ export const actions = {
   },
   async enrollPhone(context, { shopId = context.state.phoneShopId, phone, countryCode = 'FR', marketingConsent = false } = {}) {
     if (!tableCredential(context.rootState, shopId)) { context.commit('ERROR', errors.LOYALTY_TABLE_REQUIRED); return null }
-    const result = await phoneRequest(this, context, { shopId, method: 'post', body: { phone, countryCode, marketingConsent }, membership: true, enrollment: true })
+    const result = await phoneRequest(this, context, { shopId, method: 'post', body: { phone, countryCode, marketingConsent }, membership: true, phoneAccess: true })
     return result && result.member
+  },
+  restoreCheckoutPhone(context, { shopId, phone }) {
+    if (!tableCredential(context.rootState, shopId) || !completePhone(phone)) return null
+    return phoneRequest(this, context, { shopId, method: 'post', body: { phone, restoreOnly: true }, membership: true, phoneAccess: true })
   },
   phoneWallet(context, provider) {
     if (!['apple', 'google'].includes(provider) || !context.state.phoneSession) return null
