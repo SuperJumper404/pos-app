@@ -232,14 +232,15 @@ test('cashier lookup autofills only a blank name', () => {
   ctx.expressCustomer = 'Nom manuel'; methods.onClientPhoneResolved.call(ctx, member); assert.equal(ctx.expressCustomer, 'Nom manuel')
 })
 test('QR loyalty explicitly enrolls the checkout number without another number field or automatic enrollment', async () => {
-  const options = load('components/loyalty/LoyaltyCheckout.vue').default; const calls = []; const events = []
+  const options = load('components/loyalty/LoyaltyCheckout.vue').default; const calls = []
   const ctx = { ...options.data(), phone: '06 12 34 56 78', shopId: 7, disabled: false, submitting: false, marketingConsent: false, loyalty: { busy: false },
-    $store: { dispatch: (...args) => { calls.push(args); return Promise.resolve({ id: 'new' }) } }, $emit: (...args) => events.push(args), onJoined: options.methods.onJoined }
+    $store: { dispatch: (...args) => { calls.push(args); return Promise.resolve({ id: 'new' }) } } }
   await options.methods.enrollCheckoutPhone.call(ctx)
   assert.deepEqual(calls, [['loyalty/enrollPhone', { shopId: 7, phone: '06 12 34 56 78', countryCode: 'FR', marketingConsent: false }]])
   assert.equal(ctx.joined, true)
   const source = fs.readFileSync(path.join(root, 'components/loyalty/LoyaltyCheckout.vue'), 'utf8')
-  assert.match(source, /LoyaltyPhoneAccess v-if="phone == null/)
+  assert.match(source, /Obtenir ma carte/)
+  assert.doesNotMatch(source, /LoyaltyPhoneAccess|Utiliser ma fidélité|Continuer sans compte/)
   assert.match(source, /{{ loyalty\.member\.available }} points disponibles/)
   const { hasPhoneAccess } = options.computed
   assert.ok(!hasPhoneAccess.call({ shopId: 7, loyalty: { phoneSession: { shopId: 6 }, member: { available: 37 } } }))
@@ -251,7 +252,7 @@ test('QR metadata never adopts a previous member cookie and ignores a restaurant
     const pending = deferred(); const calls = []
     const ctx = { ...options.data(), phone: '0612345678', shopId: 7, loyalty: {},
       $store: { state: { users: { user: { shopid: 7, token: 'table' } } }, dispatch: (...args) => { calls.push(args) }, commit: (...args) => { calls.push(args) } },
-      $customerApi: { request: () => pending.promise } }
+      $customerApi: { request: () => pending.promise }, resetPhoneState: options.methods.resetPhoneState }
     const request = options.methods.initialize.call(ctx); await Promise.resolve()
     if (changeShop) ctx.$store.state.users.user.shopid = 8
     pending.finish({ member: { id: 'previous-phone' }, session: { memberId: 'previous-phone' }, program: { enabled: true }, canEnroll: true })
@@ -295,7 +296,6 @@ test('editing the QR phone during metadata loading retains programme enrollment 
   assert.equal(store.state.loyalty.member, null)
   assert.equal(store.state.loyalty.phoneSession, null)
   assert.equal(calls.length, 1, 'metadata loading never enrolls automatically')
-  checkout.identify()
   await checkout.enrollCheckoutPhone()
   assert.equal(calls[1].body.phone, '0612345678')
   assert.equal(store.state.loyalty.member.id, 'new')

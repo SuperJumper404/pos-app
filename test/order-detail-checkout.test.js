@@ -1,6 +1,11 @@
 const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
+const { compileFunction } = require('node:vm')
+const { test } = require('node:test')
+const Vue = require('vue')
+const { parseComponent } = require('vue-template-compiler')
+const { transformSync } = require('@babel/core')
 
 const root = path.resolve(__dirname, '..')
 const detailSource = fs.readFileSync(
@@ -322,3 +327,126 @@ assert.match(
 )
 
 console.log('order detail checkout tests passed')
+
+const loadGiftModule = (file, source) => {
+  const module = { exports: {} }
+  const code = transformSync(source, { babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs'] }).code
+  compileFunction(code, ['module', 'exports', 'require', 'localStorage'])(
+    module, module.exports, name => name.startsWith('@/') ? {} : require(
+      name.startsWith('.') ? path.resolve(path.dirname(file), name) : name
+    ), { getItem: () => 'staff-token' }
+  )
+  return module.exports
+}
+const detailPage = loadGiftModule(path.join(root, 'pages/orders/detail/_id.vue'), parseComponent(detailSource).script.content).default
+const gift = { rewardId: 'dessert', name: 'Dessert offert', points: 40, productId: 7, conditions: '', status: 'requested', canAccept: true }
+const acceptedGift = { ...gift, status: 'accepted', canAccept: false }
+const giftPage = (accept) => {
+  const calls = []
+  const state = Vue.observable({
+    authenticated: true,
+    users: { user: { id: 2, access: 1, shopid: 7, session_subject: 'staff', token: 'staff-token' } },
+    row: {
+      id: 41, shopid: 7, subtotal: 21, payment_status: 'unpaid', loyaltyGiftRequest: gift,
+      clientProfile: { customer: { shopId: 7 }, loyalty: { available: 60 } },
+    },
+  })
+  const route = Vue.observable({ params: { id: '41' } })
+  const page = new Vue({
+    data: detailPage.data,
+    computed: detailPage.computed,
+    watch: detailPage.watch,
+    beforeCreate() {
+      this.$route = route
+      this.$store = {
+        state,
+        get: key => key === 'orders/detailOrder' ? [state.row] : null,
+        dispatch: (action, id) => {
+          calls.push([action, id])
+          if (action === 'orders/acceptLoyaltyGift') return accept()
+          if (action === 'orders/getDetailOrder') {
+            state.row = {
+              ...state.row, id: Number(id), loyaltyGiftRequest: acceptedGift,
+              clientProfile: { ...state.row.clientProfile, loyalty: { available: 20 } },
+            }
+            return Promise.resolve(true)
+          }
+          return Promise.resolve()
+        },
+      }
+    },
+    methods: detailPage.methods,
+  })
+  page.loadedOrderId = '41'
+  return { page, state, route, calls }
+}
+
+test('gift approval uses its own endpoint, updates status and refreshes the order without collecting payment', async () => {
+  const customerSection = detailSource.match(/<section aria-label="Client"[\s\S]*?<\/section>/)[0]
+  assert.match(customerSection, /<OrderCustomerContact[\s\S]*?loyaltyGiftRequest\.name[\s\S]*?loyaltyGiftRequest\.points/)
+  assert.match(customerSection, /Offre acceptée[\s\S]*?Accepter la demande/)
+  let complete
+  const f = giftPage(() => new Promise(resolve => { complete = resolve }))
+  try {
+    assert.equal(f.page.loyaltyGiftRequest.rewardId, 'dessert')
+    const submission = f.page.acceptLoyaltyGiftRequest()
+    await f.page.acceptLoyaltyGiftRequest()
+    assert.deepEqual(f.calls, [['orders/acceptLoyaltyGift', '41']])
+    complete({ ok: true, gift: acceptedGift })
+    await submission
+    assert.equal(f.page.loyaltyGiftRequest.status, 'accepted')
+    assert.equal(f.page.clientProfile.loyalty.available, 20)
+    assert.equal(f.page.orderSummary.subtotal, 21)
+    assert.equal(f.page.orderSummary.payment_status, 'unpaid')
+    await f.page.acceptLoyaltyGiftRequest()
+    assert.equal(f.calls.filter(([action]) => action === 'orders/acceptLoyaltyGift').length, 1)
+  } finally { f.page.$destroy() }
+})
+
+test('gift approval errors stay with the current request and preserve the order', async () => {
+  const f = giftPage(() => Promise.resolve({ ok: false, code: 'LOYALTY_INSUFFICIENT_POINTS' }))
+  try {
+    await f.page.acceptLoyaltyGiftRequest()
+    assert.match(f.page.loyaltyGiftError, /solde de points est insuffisant/)
+    assert.equal(f.page.loyaltyGiftRequest.status, 'requested')
+    assert.deepEqual(f.calls, [['orders/acceptLoyaltyGift', '41']])
+  } finally { f.page.$destroy() }
+})
+
+test('gift approval ignores an old actor or order response and hides the request from clients', async () => {
+  for (const change of [
+    ({ state }) => { state.users.user = { access: 2, shopid: 7, session_subject: 'service_point' } },
+    ({ state }) => { state.users.user = { ...state.users.user, shopid: 8 } },
+    ({ route }) => { route.params.id = '42' },
+  ]) {
+    let complete
+    const f = giftPage(() => new Promise(resolve => { complete = resolve }))
+    try {
+      const submission = f.page.acceptLoyaltyGiftRequest()
+      change(f)
+      complete({ ok: true, gift: acceptedGift })
+      await submission
+      assert.equal(f.page.loyaltyGiftError, '')
+      assert.equal(f.calls.some(([action, id]) => action === 'orders/getDetailOrder' && id === '41'), false)
+      if (f.route.params.id === '41') assert.equal(f.page.loyaltyGiftRequest, null)
+    } finally { f.page.$destroy() }
+  }
+})
+
+test('orders store posts an empty gift acceptance body and preserves domain error codes', async () => {
+  const file = path.join(root, 'store/orders.js')
+  const { actions } = loadGiftModule(file, fs.readFileSync(file, 'utf8'))
+  const attempts = []
+  const host = { $axios: { post: (...args) => {
+    attempts.push(args)
+    return Promise.reject(Object.assign(new Error('Unavailable'), {
+      response: { data: { data: { code: 'LOYALTY_GIFT_UNAVAILABLE' } } },
+    }))
+  } } }
+  assert.deepEqual(await actions.acceptLoyaltyGift.call(host, {}, '41'), { ok: false, code: 'LOYALTY_GIFT_UNAVAILABLE' })
+  assert.deepEqual(attempts[0], ['/baseurl/api/v1/orders/41/loyalty-gift/accept', {}, {
+    headers: { Authorization: 'Bearer staff-token' }, skipGlobalErrorNotification: true,
+  }])
+  host.$axios.post = () => Promise.resolve({ data: { data: acceptedGift } })
+  assert.deepEqual(await actions.acceptLoyaltyGift.call(host, {}, '41'), { ok: true, gift: acceptedGift })
+})

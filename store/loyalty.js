@@ -170,6 +170,11 @@ async function adminTransfer(host, context, { path, data, responseType }) {
   finally { if (data && current()) commit('ASSETS_BUSY', false) }
 }
 export const actions = {
+  async loadGiftOffers() {
+    const api = this.$deliveryApi || (this.$deliveryApi = buildDeliveryApi({ baseURL: process.env.privateURL }))
+    const response = await api.request({ path: '/loyalty/gift-offers' })
+    return response?.data?.data?.offers || []
+  },
   reset({ commit }) { commit('RESET') },
   async loadPhoneMember(context, { shopId = context.state.phoneShopId } = {}) {
     const result = await phoneRequest(this, context, { shopId, membership: true })

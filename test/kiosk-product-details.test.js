@@ -38,7 +38,7 @@ const Wizard = Vue.extend(wizardOptions)
 const kiosk = loadComponent('pages/borne.vue', {
   price: {},
   ProductCustomizationWizard: Wizard,
-  LoyaltyKiosk: child,
+  LoyaltyGiftRequest: child,
 })
 const createWizard = (product, props = {}) =>
   new Wizard({

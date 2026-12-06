@@ -94,7 +94,7 @@ const trackingConfirmation = (store, rootState, state, record) => {
 }
 const SAFE_PREWRITE_ERROR_CODES = new Set([
   'LOYALTY_REQUOTE_REQUIRED', 'LOYALTY_INSUFFICIENT_POINTS', 'LOYALTY_REWARD_UNAVAILABLE', 'LOYALTY_REWARD_CONDITIONS',
-  'LOYALTY_DISABLED', 'LOYALTY_NOT_FOUND', 'LOYALTY_NOT_STACKABLE', 'LOYALTY_COUNTER_PAYMENT_REQUIRED',
+  'LOYALTY_DISABLED', 'LOYALTY_NOT_FOUND', 'LOYALTY_NOT_STACKABLE', 'LOYALTY_COUNTER_PAYMENT_REQUIRED', 'LOYALTY_GIFT_UNAVAILABLE',
   'CHECKOUT_REQUEST_INVALID',
   'INSUFFICIENT_STOCK',
   'KITCHEN_CLOSED',
@@ -135,6 +135,7 @@ const readAuthToken = () =>
 
 const buildCheckoutPayload = (params, clientOrderToken) => ({
   ...(params.customerSession && params.customerSession.subject === 'loyalty' ? { loyalty_phone: true } : {}),
+  ...(params.loyaltyGiftRewardId ? { loyalty_gift_reward_id: params.loyaltyGiftRewardId } : {}),
   ...(params.loyaltyMemberId ? { loyalty_member_id: params.loyaltyMemberId } : {}),
   ...(params.loyaltyRewardId ? {
     loyalty_reward_id: params.loyaltyRewardId,

@@ -5,6 +5,7 @@ const vm = require('vm')
 const { test } = require('node:test')
 const { buildKioskCheckoutPayload } = require('../helpers/kioskCheckout')
 const { buildCheckoutIntentSignature } = require('../helpers/counterCheckout')
+const { terminalPaymentMethod } = require('../helpers/stripeTerminal')
 const memberId = '00000000-0000-4000-8000-000000000001'
 const selection = { memberId, cardNumber: '0001234567890123', rewardId: 'coffee', confirmed: true, expectedDiscountCents: 200, expectedPointsCost: 30, programVersion: 1, totalCents: 800 }
 const params = { customer: 'Client', phone: '0612345678', servicePointId: 5, total: 10, payment: 'À encaisser', dataCart: [{ id: 21, qty: 1, price: 10 }] }
@@ -17,7 +18,8 @@ function loadComponent(relative = 'components/loyalty/LoyaltyKiosk.vue') {
   const code = require('@babel/core').transformSync(sfc.script.content, { babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs'] }).code
   const module = { exports: {} }
   vm.compileFunction(code, ['module', 'exports', 'require'])(module, module.exports, name => {
-    if (name.startsWith('@/components/') || name === '@/helpers/price' || (relative === 'pages/borne.vue' && !name.endsWith('kioskCheckout'))) return {}
+    if (name.startsWith('@/components/') || name === '@/helpers/price' || (relative === 'pages/borne.vue' &&
+        !['@/helpers/kioskCheckout', '@/helpers/clientPhone', '@/helpers/stripeTerminal'].includes(name))) return {}
     return require(name.startsWith('@/') ? path.join(__dirname, '..', name.slice(2)) : name)
   })
   return module.exports.default
@@ -31,10 +33,47 @@ function component(dispatch) {
   return { ctx, events, options }
 }
 
-test('kiosk shows loyalty when the customer reaches payment', () => {
+test('kiosk offers a gift request once the customer reaches payment with a complete phone number', () => {
   const file = path.join(__dirname, '../pages/borne.vue')
   const sfc = require('vue-template-compiler').parseComponent(fs.readFileSync(file, 'utf8'))
-  assert.match(sfc.template.content, /<LoyaltyKiosk\s+v-if="kioskStep === 'payment'"/)
+  assert.match(sfc.template.content, /<LoyaltyGiftRequest\s+v-if="kioskStep === 'payment' && giftPhone"/)
+  assert.match(sfc.template.content, /v-model="loyaltyGiftRewardId"/)
+  assert.doesNotMatch(sfc.template.content, /<LoyaltyKiosk/)
+})
+
+test('kiosk gift requests preserve the original prices, items, payment and attempt token', () => {
+  const request = { ...params, loyaltyGiftRewardId: 'coffee' }
+  const terminalParams = { ...params, terminal: true, clientOrderToken: 'attempt', payment: 'stripe_terminal' }
+  const terminal = buildKioskCheckoutPayload({ ...request, ...terminalParams })
+  const counter = buildKioskCheckoutPayload(request)
+  assert.deepEqual(counter, { ...buildKioskCheckoutPayload(params), loyaltyGiftRewardId: 'coffee' })
+  assert.deepEqual(terminal, { ...buildKioskCheckoutPayload(terminalParams), loyalty_gift_reward_id: 'coffee' })
+})
+
+test('changing the customer or normalized phone clears the kiosk gift request', async () => {
+  const Vue = require('vue')
+  const options = loadComponent('pages/borne.vue')
+  const kiosk = new Vue({
+    data: options.data,
+    computed: { giftPhone: options.computed.giftPhone },
+    watch: { customer: options.watch.customer, giftPhone: options.watch.giftPhone },
+  })
+  try {
+    kiosk.customer = 'Client'
+    kiosk.phone = '06 12 34 56 78'
+    await Vue.nextTick()
+    kiosk.loyaltyGiftRewardId = 'coffee'
+    kiosk.phone = '+33612345678'
+    await Vue.nextTick()
+    assert.equal(kiosk.loyaltyGiftRewardId, 'coffee')
+    kiosk.phone = '06 23 45 67 89'
+    await Vue.nextTick()
+    assert.equal(kiosk.loyaltyGiftRewardId, null)
+    kiosk.loyaltyGiftRewardId = 'coffee'
+    kiosk.customer = 'Autre client'
+    await Vue.nextTick()
+    assert.equal(kiosk.loyaltyGiftRewardId, null)
+  } finally { kiosk.$destroy() }
 })
 
 test('kiosk checkout includes identified loyalty and the exact confirmed discount for both payment paths', () => {
@@ -81,14 +120,48 @@ test('kiosk reset discards a previous customer lookup arriving late', async () =
   ctx.reset(); finish({ id: memberId, available: 50, rewards: [] }); await pending
   assert.equal(ctx.member, null); assert.equal(events.filter(event => event.name === 'change').at(-1).payload, null)
 })
-test('the actual kiosk submits counter payment or a server-verified free order according to the confirmed selection', async () => {
+test('the actual kiosk submits the ordinary counter payment with a separate gift request', async () => {
   const options = loadComponent('pages/borne.vue')
-  for (const [free, expected] of [[false, 'À encaisser'], [true, 'loyalty_zero_total']]) {
-    let paymentMode
-    const ctx = { checkoutDisabled: false, checkoutLoading: null, loyaltyIsFree: free,
-      buildPayload: payment => { paymentMode = payment; return { payment } },
-      $store: { dispatch: () => Promise.resolve({ ok: true, data: { orderId: 1 } }) }, finishCheckout: () => Promise.resolve() }
-    await options.methods.submitPayAtCounter.call(ctx)
-    assert.equal(paymentMode, expected); assert.equal(ctx.checkoutFinalized, true)
+  let submitted
+  let printed
+  const ctx = { ...params, cartItems: params.dataCart, giftPhone: '+33612345678', loyaltyGiftRewardId: 'coffee',
+    checkoutDisabled: false, checkoutLoading: null,
+    $store: { dispatch: (action, payload) => {
+      assert.equal(action, 'cart/checkoutOrder'); submitted = payload
+      return Promise.resolve({ ok: true, data: { orderId: 1 } })
+    } },
+    finishCheckout: (result, payment, { outcome }) => { printed = { payment, outcome } },
+  }
+  ctx.buildPayload = options.methods.buildPayload.bind(ctx)
+  await options.methods.submitPayAtCounter.call(ctx)
+  assert.equal(submitted.loyaltyGiftRewardId, 'coffee')
+  assert.equal(submitted.payment, 'À encaisser')
+  assert.equal(submitted.total, 10)
+  assert.deepEqual(printed, { payment: 'À encaisser', outcome: 'counter' })
+  assert.equal(ctx.checkoutFinalized, true)
+})
+
+test('the actual kiosk sends the full amount and its existing attempt token to both terminal providers', async () => {
+  const options = loadComponent('pages/borne.vue')
+  for (const provider of ['stripe', 'mollie']) {
+    let submitted
+    const savedPayment = { id: 8, provider, outcome: 'pending' }
+    const ctx = { ...params, cartItems: params.dataCart, giftPhone: '+33612345678', loyaltyGiftRewardId: 'coffee',
+      checkoutDisabled: false, terminalCardAvailable: true, checkoutLoading: null, selectedTerminalProvider: provider,
+      ensureTerminalClientOrderToken: () => 'original-token', clearKioskTerminalSessionTimeout() {},
+      $store: { dispatch: (action, payload) => {
+        assert.equal(action, 'stripeTerminal/startKioskPayment'); submitted = payload
+        return Promise.resolve(savedPayment)
+      } },
+      resolveTerminalPayment: payment => assert.equal(payment, savedPayment),
+      handleCheckoutFailure: error => assert.fail(error.message),
+    }
+    ctx.buildPayload = options.methods.buildPayload.bind(ctx)
+    await options.methods.submitTerminalPayment.call(ctx)
+    assert.equal(submitted.expected_total, 10)
+    assert.equal(submitted.payment, terminalPaymentMethod(provider))
+    assert.equal(submitted.client_order_token, 'original-token')
+    assert.equal(submitted.loyalty_gift_reward_id, 'coffee')
+    assert.equal(submitted.loyalty_reward_id, undefined)
   }
 })

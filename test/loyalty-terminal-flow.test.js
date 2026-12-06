@@ -14,8 +14,8 @@ const selection = { memberId: '00000000-0000-4000-8000-000000000001', rewardId: 
   expectedDiscountCents: 200, expectedPointsCost: 30, programVersion: 1, totalCents: 800 }
 const payload = () => buildKioskCheckoutPayload({ terminal: true, payment: 'stripe_terminal', customer: 'Client', phone: '0612345678', total: 10,
   servicePointId: 5, dataCart: [{ id: 21, qty: 1, price: 10 }], clientOrderToken: 'joined-boundary', loyaltySelection: selection })
-function setup() {
-  const loyalty = loyaltyFixture(); const terminal = terminalFixture()
+function setup(loyaltyOptions) {
+  const loyalty = loyaltyFixture(200, loyaltyOptions); const terminal = terminalFixture()
   terminal.state.reader.assigned_service_point_id = 5
   Object.defineProperty(terminal.state, 'orders', { get: () => loyalty.state().orders })
   Object.assign(terminal.checkout, { normalizeCheckoutRequestBody, createCheckout: loyalty.checkout.createCheckout })
@@ -50,21 +50,41 @@ test('real kiosk store, HTTP controller, terminal service and checkout send only
   assert.equal(f.terminal.state.intent.amount, 800); assert.equal(f.loyalty.state().member.reserved, 30)
   assert.equal(f.loyalty.state().orders[0].customer_account_id, undefined)
 })
-test('real terminal errors reach the kiosk and discard a stale confirmation before any Stripe call', async () => {
+test('a kiosk gift request leaves the Stripe amount and points unchanged until staff acceptance', async () => {
+  const f = setup({ allowLegacyRewardCheckout: false,
+    customerPhone: { resolve: async () => ({ status: 'resolved', customer: { id: '10' } }) } })
+  f.loyalty.program.rewards = [{ id: 'coffee', name: 'Café offert', type: 'product', points: 30, productId: 22 }]
+  const request = buildKioskCheckoutPayload({ terminal: true, payment: 'stripe_terminal', customer: 'Client',
+    phone: '0612345678', total: 10, servicePointId: 5, dataCart: [{ id: 21, qty: 1, price: 10 }],
+    clientOrderToken: 'gift-boundary', loyaltyGiftRewardId: 'coffee' })
+  const payment = await f.start(request)
+  assert.equal(f.status(), 200)
+  assert.equal(payment.amountCents, 1000)
+  assert.equal(f.terminal.state.intent.amount, 1000)
+  const state = f.loyalty.state()
+  assert.equal(state.member.balance, 50)
+  assert.equal(state.member.reserved, 0)
+  const order = structuredClone(state.orders[0])
+  const gift = await f.loyalty.loyalty.acceptGift({ shopId: 7, orderId: order.id, actorId: 11 })
+  assert.equal(gift.status, 'accepted')
+  assert.equal(state.member.balance, 20)
+  assert.deepEqual(state.orders[0], order)
+})
+test('real terminal loyalty errors reach the kiosk before any Stripe call', async () => {
   const methods = borneMethods()
   for (const change of ['points', 'version', 'balance']) {
     const f = setup()
     if (change === 'points') f.loyalty.program.rewards[0].points = 40
     if (change === 'version') f.loyalty.setVersion(2)
     if (change === 'balance') f.loyalty.state().member.reserved = 40
-    const ctx = { checkoutDisabled: false, terminalCardAvailable: true, selectedTerminalProvider: 'stripe', checkoutLoading: null, loyaltySelection: selection, loyaltyEpoch: 1,
+    const ctx = { checkoutDisabled: false, terminalCardAvailable: true, selectedTerminalProvider: 'stripe', checkoutLoading: null, loyaltyGiftRewardId: 'coffee',
       $store: { dispatch: (action, body) => { assert.equal(action, 'stripeTerminal/startKioskPayment'); return f.start(body) }, get: () => f.state.error },
       buildPayload: payload, resolveTerminalPayment: () => assert.fail('payment must not start') }
     ctx.handleCheckoutFailure = methods.handleCheckoutFailure.bind(ctx)
     await methods.submitTerminalPayment.call(ctx)
     assert.equal(f.status(), 409)
     assert.equal(f.state.error.code, change === 'balance' ? 'LOYALTY_INSUFFICIENT_POINTS' : 'LOYALTY_REQUOTE_REQUIRED')
-    assert.equal(ctx.loyaltySelection, null); assert.equal(ctx.loyaltyEpoch, 2)
+    assert.equal(ctx.loyaltyGiftRewardId, null)
     assert.equal(f.terminal.state.intent, null); assert.equal(f.loyalty.state().orders.length, 0)
   }
 })

@@ -89,6 +89,18 @@ export const actions = {
         return false
       })
   },
+  acceptLoyaltyGift(_, id) {
+    return this.$axios
+      .post(`/baseurl/api/v1/orders/${encodeURIComponent(id)}/loyalty-gift/accept`, {}, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+        skipGlobalErrorNotification: true,
+      })
+      .then(response => ({ ok: true, gift: response.data?.data }))
+      .catch(error => {
+        const response = error.response?.data
+        return { ok: false, code: response?.data?.code || response?.error || response?.code || null }
+      })
+  },
   getAllDetailOrders({ dispatch }, params) {
     const requests = params.map((element) => {
       return this.$axios.get(`/baseurl/api/v1/detailorder/${element}`, {

@@ -81,6 +81,43 @@
               <span class="order-detail-header__label">Client</span>
               <div class="order-detail-customer__name">{{ orderCustomerName }}</div>
               <OrderCustomerContact :order="orderSummary" show-email />
+              <div v-if="loyaltyGiftRequest" class="order-detail-gift">
+                <v-icon small color="primary" aria-hidden="true">mdi-gift-outline</v-icon>
+                <div class="order-detail-gift__content">
+                  <span class="order-detail-header__label">Produit offert</span>
+                  <div class="order-detail-gift__description">
+                    <strong>{{ loyaltyGiftRequest.name }}</strong>
+                    <span>{{ loyaltyGiftRequest.points }} {{ loyaltyGiftRequest.points === 1 ? 'point' : 'points' }}</span>
+                  </div>
+                  <p v-if="loyaltyGiftRequest.conditions" class="text-body-2 mb-0">{{ loyaltyGiftRequest.conditions }}</p>
+                  <v-chip
+                    v-if="loyaltyGiftRequest.status === 'accepted'"
+                    color="success"
+                    small
+                    outlined
+                    class="mt-1"
+                    role="status"
+                  >
+                    <v-icon left small>mdi-check</v-icon>
+                    Offre acceptée
+                  </v-chip>
+                  <v-btn
+                    v-else-if="loyaltyGiftRequest.canAccept"
+                    color="primary"
+                    class="text-none mt-1"
+                    depressed
+                    :loading="Boolean(loyaltyGiftAttempt)"
+                    :disabled="Boolean(loyaltyGiftAttempt)"
+                    @click="acceptLoyaltyGiftRequest"
+                  >
+                    Accepter la demande
+                  </v-btn>
+                  <p v-else class="text-body-2 text--secondary mt-1 mb-0">Demande indisponible.</p>
+                  <v-alert v-if="loyaltyGiftError" dense text type="error" class="mt-2 mb-0" role="alert">
+                    {{ loyaltyGiftError }}
+                  </v-alert>
+                </div>
+              </div>
             </div>
           </section>
         </v-card-text>
@@ -564,6 +601,13 @@ const {
   getPaymentStatusText,
   getPaymentStatusColor,
 } = require('@/helpers/paymentStatus')
+const loyaltyGiftErrors = {
+  LOYALTY_INSUFFICIENT_POINTS: 'Le solde de points est insuffisant pour accepter cette demande.',
+  LOYALTY_GIFT_UNAVAILABLE: 'Cette offre n’est plus disponible.',
+  LOYALTY_GIFT_NOT_FOUND: 'La demande de cadeau n’est plus disponible.',
+  LOYALTY_GIFT_CUSTOMER_REQUIRED: 'Aucune carte de fidélité n’est associée à cette demande.',
+  LOYALTY_FORBIDDEN: 'Vous n’avez pas les droits pour accepter cette demande.',
+}
 
 export default {
   components: {
@@ -587,6 +631,8 @@ export default {
       loadPage: false,
       loadedOrderId: null,
       detailLoadError: '',
+      loyaltyGiftAttempt: null,
+      loyaltyGiftError: '',
       detailRequestId: 0,
       actionRequestId: 0,
       startLoading: false,
@@ -620,6 +666,21 @@ export default {
       if (this.$store.state.authenticated === false || user.session_subject !== 'staff' || user.access == null || ![0, 1, 4, 5].includes(Number(user.access)) || !order || Number(user.shopid) !== Number(order.shopid)) return null
       const profile = order.clientProfile
       return profile && profile.customer && Number(profile.customer.shopId) === Number(user.shopid) ? profile : null
+    },
+    loyaltyGiftStaffScope() {
+      const { users, authenticated } = this.$store.state || {}
+      const user = users?.user
+      if (authenticated === false || user?.session_subject !== 'staff' || !user.id || !user.shopid ||
+        user.access == null || ![0, 1, 4, 5].includes(Number(user.access))) return null
+      return JSON.stringify([user.shopid, user.id, user.token, user.access, user.module_permissions])
+    },
+    loyaltyGiftRequest() {
+      if (!this.loyaltyGiftStaffScope) return null
+      const order = this.orderSummary
+      if (!order || String(order.id) !== String(this.$route?.params?.id) ||
+        Number(order.shopid) !== Number(this.$store.state.users.user.shopid)) return null
+      const gift = order.loyaltyGiftRequest
+      return ['requested', 'accepted'].includes(gift?.status) ? gift : null
     },
     staticURL() {
       return this.$store.get('staticURL').replace(/\/+$/, '')
@@ -916,6 +977,13 @@ export default {
     '$route.params.id'(id) {
       this.loadOrderDetail(id)
     },
+    loyaltyGiftStaffScope: {
+      sync: true,
+      handler() {
+        this.loyaltyGiftAttempt = null
+        this.loyaltyGiftError = ''
+      },
+    },
   },
   async mounted() {
     if (this.canUseStaffOrderActions) {
@@ -935,6 +1003,8 @@ export default {
       this.loadPage = true
       this.loadedOrderId = null
       this.detailLoadError = ''
+      this.loyaltyGiftAttempt = null
+      this.loyaltyGiftError = ''
       this.orderEditDialog = false
       this.replaceCartDialog = false
       this.pendingStart = null
@@ -959,6 +1029,28 @@ export default {
         if (requestId === this.detailRequestId) {
           this.loadPage = false
         }
+      }
+    },
+    async acceptLoyaltyGiftRequest() {
+      const gift = this.loyaltyGiftRequest
+      if (gift?.status !== 'requested' || gift.canAccept !== true || this.loyaltyGiftAttempt) return
+      const orderId = this.loadedOrderId
+      const attempt = { scope: this.loyaltyGiftStaffScope }
+      this.loyaltyGiftError = ''
+      this.loyaltyGiftAttempt = attempt
+
+      try {
+        const result = await this.$store.dispatch('orders/acceptLoyaltyGift', orderId)
+        if (this._isDestroyed || this._isBeingDestroyed || this.loyaltyGiftAttempt !== attempt ||
+          this.loyaltyGiftStaffScope !== attempt.scope || String(this.$route.params.id) !== orderId) return
+        if (!result?.ok || result.gift?.status !== 'accepted' || result.gift.rewardId !== gift.rewardId) {
+          this.loyaltyGiftError = loyaltyGiftErrors[result?.code] ||
+            'Impossible de confirmer la demande pour le moment. Réessayez.'
+          return
+        }
+        await this.loadOrderDetail(orderId)
+      } finally {
+        if (this.loyaltyGiftAttempt === attempt) this.loyaltyGiftAttempt = null
       }
     },
     requestOrderEdit() {
@@ -1472,6 +1564,23 @@ export default {
 }
 .order-detail-customer__content { min-width: 0; }
 .order-detail-customer__name { margin: 2px 0 6px; color: var(--se-color-text); font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.order-detail-gift {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--se-color-border-soft);
+}
+.order-detail-gift__content { min-width: 0; }
+.order-detail-gift__description {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  overflow-wrap: anywhere;
+}
+.order-detail-gift__description span { color: var(--se-color-text-muted); }
 
 .order-detail-header__field {
   align-items: center;
