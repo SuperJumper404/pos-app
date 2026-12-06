@@ -131,6 +131,34 @@ test('an optional missing icon stays harmless through the real Axios and Nuxt er
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) }
 })
 
+test('Wallet colors and the Google logo link save independently', async () => {
+  const { methods } = load('components/loyalty/LoyaltyCardEditor.vue').default
+  const program = { backgroundColor: '#173A32', foregroundColor: '#FFFFFF', logoUrl: 'https://example.test/old.png' }
+  const calls = []
+  const form = { validate: () => true }
+  const context = {
+    program, backgroundColor: '#123456', foregroundColor: '#FFFFFF', logoUrl: 'https://example.test/new.png',
+    styleChanged: true, logoLinkChanged: true, working: false,
+    $refs: { styleForm: form, logoForm: [form] },
+    $store: { dispatch: async (action, payload) => {
+      assert.equal(action, 'loyalty/saveProgram')
+      calls.push(payload)
+      return payload
+    } },
+    $emit(_event, saved) { this.program = saved },
+  }
+  await methods.saveStyle.call(context, 'colors')
+  assert.equal(calls[0].backgroundColor, '#123456')
+  assert.equal(calls[0].logoUrl, program.logoUrl)
+  assert.equal(context.logoUrl, 'https://example.test/new.png')
+
+  context.backgroundColor = '#234567'
+  await methods.saveStyle.call(context, 'logo')
+  assert.equal(calls[1].backgroundColor, '#123456')
+  assert.equal(calls[1].logoUrl, 'https://example.test/new.png')
+  assert.equal(context.backgroundColor, '#234567')
+})
+
 test('editor publishes a notification icon without requiring another logo or banner', async () => {
   const options = load('components/loyalty/LoyaltyCardEditor.vue').default
   const ctx = { ...options.data.call({ program: {} }), working: false, icon: new Blob(['icon']),
