@@ -8,7 +8,8 @@ const deliveryDetails = (details = {}) => Object.fromEntries(
 )
 
 const buildCheckoutIntentSignature = (params = {}) => {
-  const base = buildCheckoutPayloadSignature(params)
+  const checkout = buildCheckoutPayloadSignature(params)
+  const base = params.loyaltyGiftRewardId ? JSON.stringify({ checkout, loyaltyGiftRewardId: params.loyaltyGiftRewardId }) : checkout
   const legacy = params.loyaltyRewardId || params.loyaltyMemberId || params.customerSession ? JSON.stringify({ base,
     loyaltyRewardId: params.loyaltyRewardId || null, loyaltyConfirmed: params.loyaltyConfirmed === true,
     customerContextId: params.customerSession ? params.customerSession.customerId : null,

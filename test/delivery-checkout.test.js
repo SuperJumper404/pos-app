@@ -1608,6 +1608,26 @@ test('staff owned-address adapter remains bearer-scoped with a same-shop persona
   assert(f.calls.every(call => call.credentials === false))
 })
 
+test('requesting a product gift leaves the checkout payload and provider amount unchanged', async () => {
+  for (const payment of ['Paiement au comptoir', 'Stripe', 'Mollie']) {
+    const params = { customer: 'Client', phone: '0700000000', total: 25, dataCart: cart, fulfillmentType: 'takeaway',
+      stripe: payment !== 'Paiement au comptoir', payment,
+      ...(payment === 'Mollie' && { qrPaymentProvider: 'mollie', mollieBankMethod: 'bancontact' }) }
+    const sends = []
+    for (const gift of [undefined, 'coffee']) {
+      const f = fixture(() => ({ data: { orderId: 42, total: 25 } }))
+      f.store.state.users.user = { shopid: 7, session_subject: 'service_point', order_source: 'web', token: 'signed-web' }
+      await f.store.dispatch('cart/checkoutOrder', { ...params, loyaltyGiftRewardId: gift })
+      assert.equal(f.calls.length, 1)
+      const { client_order_token: token, ...payload } = f.calls[0].body
+      assert.ok(token)
+      sends.push({ path: f.calls[0].path, payload })
+    }
+    assert.deepEqual(sends[1], { path: sends[0].path, payload: { ...sends[0].payload, loyalty_gift_reward_id: 'coffee' } })
+    assert.equal(sends[1].payload.expected_total, 25)
+  }
+})
+
 test('Click & Collect previews loyalty without an order and sends its exact quote on confirmation', async () => {
   const reward = { rewardId: 'coffee', grossCents: 2500, discountCents: 700, totalCents: 1800, pointsCost: 30, programVersion: 4, eligible: true }
   const f = fixture(call => ({

@@ -34,4 +34,10 @@ const originalSignature = buildCheckoutIntentSignature(publicReward)
 assert.notEqual(buildCheckoutIntentSignature({ ...publicReward, loyaltyExpectedDiscountCents: 100 }), originalSignature)
 assert.notEqual(buildCheckoutIntentSignature({ ...publicReward, loyaltyProgramVersion: 5 }), originalSignature)
 
+const request = { customer: 'Client', phone: '0612345678', payment: 'Stripe', total: 25 }
+const withoutGift = buildCheckoutIntentSignature(request)
+const withGift = buildCheckoutIntentSignature({ ...request, loyaltyGiftRewardId: 'coffee' })
+assert.notEqual(withGift, withoutGift)
+assert.notEqual(withGift, buildCheckoutIntentSignature({ ...request, loyaltyGiftRewardId: 'tea' }))
+
 console.log('counter checkout tests passed')

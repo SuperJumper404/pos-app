@@ -30,6 +30,7 @@ const buildKioskCheckoutPayload = ({
   clientOrderToken,
   repriceConfirmation = false,
   loyaltySelection = null,
+  loyaltyGiftRewardId = null,
 } = {}) => {
   const normalizedServicePointId = Number(servicePointId || 0)
   if (!normalizedServicePointId) {
@@ -42,6 +43,7 @@ const buildKioskCheckoutPayload = ({
   if (terminal === true) {
     return {
       ...loyaltyCheckoutFields(loyaltySelection, true),
+      ...(loyaltyGiftRewardId ? { loyalty_gift_reward_id: loyaltyGiftRewardId } : {}),
       customer: {
         name: requiredText(customer, 'Le nom'),
         phone: requiredText(phone, 'Le numero'),
@@ -64,6 +66,7 @@ const buildKioskCheckoutPayload = ({
 
   return {
     ...loyaltyCheckoutFields(loyaltySelection),
+    ...(loyaltyGiftRewardId ? { loyaltyGiftRewardId } : {}),
     customer: requiredText(customer, 'Le nom'),
     phone: requiredText(phone, 'Le numero'),
     servicePointId: normalizedServicePointId,

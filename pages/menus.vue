@@ -740,13 +740,12 @@
               </div>
               <p v-if="expressLoyaltyPoints !== null" class="mt-2 mb-2 text-body-2" role="status"><strong>{{ clientPhoneResult.created && !clientPhoneResult.knownFromHistory ? 'Nouvelle fiche client' : (clientPhoneResult.customer && clientPhoneResult.customer.name) || 'Client retrouvé' }}</strong> · {{ expressLoyaltyPoints }} point{{ expressLoyaltyPoints > 1 ? 's' : '' }} disponible{{ expressLoyaltyPoints > 1 ? 's' : '' }}</p>
               <p v-else-if="clientPhoneMessage" class="mt-2 mb-2 text-body-2 text--secondary" role="status">{{ clientPhoneMessage }}</p>
-              <LoyaltyRewardPicker
-                v-if="expressLoyaltyQuoteContext"
-                :key="expressLoyaltyContextKey"
-                :member="staffLoyaltyMember"
-                :quote-context="expressLoyaltyQuoteContext"
+              <LoyaltyGiftRequest
+                v-if="expressGiftScope"
+                v-model="expressLoyaltyGiftRewardId"
+                :shop-id="expressDeliveryShopId"
+                :available-points="expressLoyaltyPoints"
                 :disabled="expressSubmitDisabled"
-                @change="setExpressLoyaltyReward"
               />
               <div v-if="staffLoyaltyError" class="d-flex align-center flex-wrap text-body-2" role="status">
                 {{ staffLoyaltyError }}
@@ -1258,10 +1257,10 @@ import { calculateDiscount } from '@/helpers/discount'
 import { buildCheckoutIntentSignature } from '@/helpers/counterCheckout'
 import { canUseStaffLoyalty, staffLoyaltyMixin } from '@/helpers/staffLoyalty'
 import DeliveryOrderDialog from '@/components/delivery/DeliveryOrderDialog.vue'
-import LoyaltyRewardPicker from '@/components/loyalty/LoyaltyRewardPicker.vue'
+import LoyaltyGiftRequest from '@/components/loyalty/LoyaltyGiftRequest.vue'
 import cashierDelivery from '@/mixins/cashierDelivery'
 import terminalCheckout from '@/mixins/terminalCheckout'
-import { phoneLookupMixin } from '@/helpers/clientPhone'
+import { completePhone, phoneLookupMixin } from '@/helpers/clientPhone'
 // import * as config from '@/nuxt.config'
 const productTracksStock = (product = {}) =>
   [true, 1, '1'].includes(product.track_stock)
@@ -1270,7 +1269,7 @@ export default {
     Loading,
     ProductCustomizationWizard,
     DeliveryOrderDialog,
-    LoyaltyRewardPicker,
+    LoyaltyGiftRequest,
   },
   mixins: [price, cashierDelivery, terminalCheckout, phoneLookupMixin, staffLoyaltyMixin],
   async beforeRouteLeave(to, from, next) {
@@ -1351,6 +1350,7 @@ export default {
     pendingExpressPaymentMethod: null,
     pendingExpressLoyaltyReward: null,
     expressLoyaltyReward: null,
+    expressLoyaltyGiftRewardId: null,
   }),
 
   computed: {
@@ -1558,6 +1558,11 @@ export default {
     expressLoyaltyContextKey() {
       return this.expressLoyaltyQuoteContext ? buildCheckoutIntentSignature(this.expressLoyaltyQuoteContext) : null
     },
+    expressGiftScope() {
+      const phone = completePhone(this.expressPhone)
+      return this.staffLoyaltyEnabled && this.expressSelectedTable && phone
+        ? JSON.stringify([this.expressDeliveryShopId, this.expressSelectedTable, phone]) : null
+    },
     expressLoyaltyIsFree() {
       return this.expressLoyaltyReward?.totalCents === 0
     },
@@ -1565,6 +1570,7 @@ export default {
       return this.expressLoyaltyReward ? this.expressLoyaltyReward.totalCents / 100 : this.expressCheckoutTotal
     },
     expressLoyaltyCheckoutPayload() {
+      if (this.expressGiftScope && this.expressLoyaltyGiftRewardId) return { loyaltyGiftRewardId: this.expressLoyaltyGiftRewardId }
       const reward = this.expressLoyaltyReward
       return reward && this.expressLoyaltyQuoteContext ? {
         loyaltyMemberId: this.expressLoyaltyQuoteContext.loyaltyMemberId,
@@ -1596,6 +1602,7 @@ export default {
   },
   watch: {
     expressLoyaltyContextKey: { sync: true, handler() { this.expressLoyaltyReward = null } },
+    expressGiftScope: { sync: true, handler() { this.expressLoyaltyGiftRewardId = null } },
     dataTables(points) {
       if (!this.expressSelectedTable && Array.isArray(points)) {
         const counter = points.find((point) => point.system_key === 'counter')
@@ -2168,6 +2175,7 @@ export default {
     },
     recoverExpressLoyalty(result) {
       if (this.hasUnsafeCheckoutAttempt || !result?.error?.code?.startsWith('LOYALTY_')) return false
+      this.expressLoyaltyGiftRewardId = null
       this.expressLoyaltyReward = null
       this.refreshStaffLoyaltyMember()
       this.showAlert('La récompense a changé ou n’est plus disponible. Vérifiez la carte et choisissez à nouveau.', 'warning')
@@ -2187,7 +2195,7 @@ export default {
       if (this.isOrderEditActive) return
       if (this.expressIsDelivery && !this.validateExpressDelivery()) return
       if (this.expressSubmitDisabled || this.expressLoyaltyIsFree) return
-      const hasLoyaltyReward = Boolean(this.expressLoyaltyReward)
+      const hasLoyaltyReward = Boolean(this.expressLoyaltyReward || this.expressLoyaltyGiftRewardId)
       const paymentMethod = 'Paiement au comptoir'
       const deliveryPayload = this.buildExpressDeliveryPayload()
       const checkoutContext = this.beginExpressCheckout()
@@ -2328,7 +2336,7 @@ export default {
       this.expressPaymentLoading = null
       this.expressReceiptPrinting = false
       if (!result || !result.ok) {
-        if (loyaltyReward && this.recoverExpressLoyalty(result)) return
+        if ((loyaltyReward || this.expressLoyaltyGiftRewardId) && this.recoverExpressLoyalty(result)) return
         await this.recoverExpressDelivery(result)
         if (!this.isExpressCheckoutCurrent(checkoutContext)) return
         const message =

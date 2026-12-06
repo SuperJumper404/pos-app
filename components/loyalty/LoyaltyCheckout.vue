@@ -1,11 +1,11 @@
 <template>
-  <section v-if="hasPhoneAccess || checkingCard || phoneToVerify || canOfferCard || (completedLookup && loyalty.error)" class="pa-3 mb-3" aria-label="Fidélité de cette commande">
+  <section v-if="hasPhoneAccess || checkingCard || (phoneToVerify && !verifyingExistingCard) || canOfferCard || (completedLookup && loyalty.error)" class="pa-3 mb-3" aria-label="Fidélité de cette commande">
     <div class="d-flex align-center"><v-icon left color="primary">mdi-card-account-details-outline</v-icon><h2 class="subtitle-1 font-weight-bold">Votre fidélité</h2></div>
     <v-alert v-if="loyalty.error" type="warning" dense text>{{ loyalty.error }}</v-alert>
     <template v-if="!hasPhoneAccess">
       <p v-if="checkingCard" class="mt-2 mb-0" role="status">Recherche de votre carte…</p>
       <LoyaltyPhoneVerification
-        v-else-if="phoneToVerify"
+        v-else-if="phoneToVerify && !verifyingExistingCard"
         :key="phoneToVerify"
         :shop-id="shopId"
         :phone="phoneToVerify"
@@ -22,30 +22,20 @@
     <template v-else>
       <v-alert v-if="joined" type="success" text dense>Votre carte est créée. Vous pouvez maintenant l’ajouter à Apple Wallet.</v-alert>
       <p class="mt-2 mb-1"><strong>{{ loyalty.member.available }} points disponibles</strong></p>
-      <p class="mb-2 text--secondary">Vos points seront attribués après confirmation du paiement.</p>
-      <LoyaltyRewardPicker
-        ref="rewardPicker"
-        :member="loyalty.member"
-        :quote-context="quoteContext"
-        :disabled="disabled || loyalty.busy || !quoteContext.customerSession"
-        @change="$emit('reward', $event)"
-      />
       <v-btn v-if="joined" outlined class="text-none mt-2" :to="{ path: '/compte/fidelite', query: { shopId }, hash: '#wallet' }">Ajouter ma carte à Apple Wallet</v-btn>
     </template>
   </section>
 </template>
 <script>
 import LoyaltyPhoneVerification from '@/components/loyalty/LoyaltyPhoneVerification.vue'
-import LoyaltyRewardPicker from '@/components/loyalty/LoyaltyRewardPicker.vue'
 import { completePhone, phoneOwner, matchingFrozenPhoneSession } from '@/helpers/clientPhone'
 export default {
-  components: { LoyaltyPhoneVerification, LoyaltyRewardPicker },
+  components: { LoyaltyPhoneVerification },
   props: {
     shopId: { type: Number, required: true },
     disabled: { type: Boolean, default: false },
     phone: { type: String, default: '' },
     phoneResult: { type: Object, default: null },
-    quoteContext: { type: Object, required: true },
   },
   data: () => ({ joined: false, marketingConsent: false, submitting: false, checkingCard: false, phoneWithoutCard: '',
     verifyingExistingCard: false, restoreRequest: null, initialization: 0, enrollmentSequence: 0 }),
@@ -71,11 +61,9 @@ export default {
       return phone && phone === this.completeCheckoutPhone ? phone : ''
     },
     hasPhoneAccess() { return this.loyalty.phoneSession && this.loyalty.phoneSession.shopId === this.shopId && this.loyalty.member },
-    phoneIdentity() { return this.loyalty.phoneSession ? `${this.loyalty.phoneSession.shopId}:${this.loyalty.phoneSession.memberId}` : '' },
   },
   watch: {
     shopId() { this.initialize() },
-    phoneIdentity() { this.removeReward() },
     restorePhone(phone) { if (phone) this.restoreExistingCard() },
     phone: { sync: true, handler() { this.resetPhoneState() } },
   },
@@ -90,7 +78,6 @@ export default {
       this.verifyingExistingCard = false
       this.joined = false
       this.marketingConsent = false
-      this.removeReward()
     },
     async restoreExistingCard() {
       if (!this.restorePhone || this.checkingCard || this.submitting) return
@@ -148,9 +135,6 @@ export default {
         else if (!keepProof || !proofCurrent) this.$store.commit('loyalty/MEMBER', { member: this.loyalty.member, program: this.loyalty.program || result.program, canEnroll: result.canEnroll })
         this.$store.commit('loyalty/PHONE_SHOP_ID', shopId)
       } catch (_) { /* Checkout remains available without programme metadata. */ }
-    },
-    removeReward() {
-      this.$refs.rewardPicker?.clear()
     },
   },
 }

@@ -25,6 +25,41 @@ function store(host) {
   return { state, rootState, run: (name, input) => module.actions[name].call(host, context, input) }
 }
 
+test('programme editing offers products and leaves legacy discounts out of the saved catalogue', async () => {
+  const definition = load('components/loyalty/LoyaltyProgram.vue').default
+  const savedProgram = {
+    enabled: true,
+    name: 'Fidélité',
+    rewards: [
+      { id: 'legacy-fixed', type: 'fixed', points: 15, value: 500 },
+      { id: 'legacy-percent', type: 'percent', points: 20, value: 10 },
+      { id: 'coffee', type: 'product', points: 5, productId: 31 },
+    ],
+  }
+  const saved = []
+  const ctx = { ...definition.data(), isAdmin: true, loyalty: { busy: false }, dirty: true,
+    $refs: { programForm: { validate: () => true } },
+    $store: { dispatch: (action, program) => {
+      if (action === 'loyalty/loadProgram') return savedProgram
+      if (action === 'loyalty/saveProgram') { saved.push(program); return program }
+      assert.equal(action, 'products/getProducts')
+    } },
+  }
+  for (const [name, method] of Object.entries(definition.methods)) ctx[name] = method.bind(ctx)
+
+  await ctx.load()
+  assert.deepEqual(ctx.draft.rewards.map(reward => reward.id), ['coffee'])
+  ctx.addReward()
+  const created = ctx.draft.rewards[1]
+  assert.equal(created.type, 'product')
+  assert.equal(created.value, 0)
+  Object.assign(created, { name: 'Thé offert', productId: 32 })
+
+  await ctx.save()
+  assert.deepEqual(saved[0].rewards.map(reward => reward.type), ['product', 'product'])
+  assert.deepEqual(savedProgram.rewards.map(reward => reward.type), ['fixed', 'percent', 'product'])
+})
+
 test('Wallet preview derives an illustrative balance from configured rewards without inventing or mutating a programme', () => {
   const editor = load('components/loyalty/LoyaltyCardEditor.vue').default
   assert.equal(typeof editor.computed.cardPreview, 'function')

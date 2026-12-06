@@ -163,7 +163,7 @@
                   {{ cartItemCount }} article{{ cartItemCount > 1 ? 's' : '' }}
                 </span>
               </div>
-              <strong>{{ formatCurrency(loyaltyTotal) }}</strong>
+              <strong>{{ formatCurrency(total) }}</strong>
             </div>
             <div v-if="cartItems.length === 0" class="kiosk-empty">
               Votre panier est vide
@@ -225,7 +225,12 @@
             <v-alert v-if="servicePointError" type="error" dense>
               {{ servicePointError }}
             </v-alert>
-            <LoyaltyKiosk v-if="kioskStep === 'payment'" :key="loyaltyEpoch" :service-point-id="servicePointId" :items="cartItems" :gross-total="total" :is-takeaway="saleMode === 'takeaway'" :attempt-key="loyaltyEpoch" :disabled="Boolean(checkoutLoading) || checkoutInteractionLocked" @change="loyaltySelection = $event" @busy="loyaltyBusy = $event" @idle="resetKiosk" />
+            <LoyaltyGiftRequest
+              v-if="kioskStep === 'payment' && giftPhone"
+              v-model="loyaltyGiftRewardId"
+              :shop-id="Number(currentUser.shopid)"
+              :disabled="Boolean(checkoutLoading) || checkoutInteractionLocked"
+            />
             <v-alert v-if="isKitchenClosed" type="warning" dense>
               La cuisine est fermée. Aucune nouvelle commande n'est possible.
             </v-alert>
@@ -257,7 +262,7 @@
                 :loading="checkoutLoading === 'counter'"
                 @click="submitPayAtCounter"
               >
-                {{ loyaltyIsFree ? 'Valider ma commande offerte' : 'Payer au comptoir' }}
+                Payer au comptoir
               </v-btn>
               <v-btn
                 v-if="showStripePayment"
@@ -587,7 +592,8 @@
 import price from '@/helpers/price'
 import { terminalReaderLabel, terminalProvider, terminalPaymentMethod, terminalPaymentReference } from '@/helpers/stripeTerminal'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
-import LoyaltyKiosk from '@/components/loyalty/LoyaltyKiosk.vue'
+import LoyaltyGiftRequest from '@/components/loyalty/LoyaltyGiftRequest.vue'
+import { completePhone } from '@/helpers/clientPhone'
 import { applyServerQuoteToCart } from '@/helpers/customizations'
 import {
   buildOrderTicketPayload,
@@ -612,11 +618,12 @@ const {
 } = require('@/helpers/kioskCheckout')
 
 const KIOSK_TERMINAL_SESSION_TIMEOUT_MS = 35 * 1000
+const KIOSK_CHECKOUT_IDLE_TIMEOUT_MS = 120 * 1000
 
 export default {
   components: {
     ProductCustomizationWizard,
-    LoyaltyKiosk,
+    LoyaltyGiftRequest,
   },
   mixins: [price],
   async beforeRouteLeave(to, from, next) {
@@ -634,9 +641,8 @@ export default {
       activeCategory: '',
       customer: '',
       phone: '',
-      loyaltySelection: null,
-      loyaltyBusy: false,
-      loyaltyEpoch: 0,
+      loyaltyGiftRewardId: null,
+      checkoutIdleTimer: null,
       saleMode: 'dine_in',
       cartItems: [],
       customizationDialog: false,
@@ -823,10 +829,9 @@ export default {
       return true
     },
     showStripePayment() {
-      return this.paymentAvailability.stripe && !(this.loyaltySelection && this.loyaltySelection.confirmed && this.loyaltySelection.totalCents < 50)
+      return this.paymentAvailability.stripe
     },
-    loyaltyTotal() { return this.loyaltySelection && this.loyaltySelection.confirmed ? this.loyaltySelection.totalCents / 100 : this.total },
-    loyaltyIsFree() { return !!(this.loyaltySelection && this.loyaltySelection.confirmed && this.loyaltySelection.totalCents === 0) },
+    giftPhone() { return completePhone(this.phone) },
     activeTerminalProvider() {
       return terminalProvider(this.$store.get('shop/active_payment_provider'))
     },
@@ -849,6 +854,9 @@ export default {
     checkoutInteractionLocked() {
       return this.terminalPaymentInProgress || this.repriceConfirmation
     },
+    checkoutIdleResetEnabled() {
+      return this.kioskStep === 'payment' && !this.checkoutLoading && !this.checkoutInteractionLocked
+    },
     checkoutDisabled() {
       return (
         this.kioskStep !== 'payment' ||
@@ -857,7 +865,6 @@ export default {
         !String(this.phone || '').trim() ||
         !this.servicePointId ||
         this.isKitchenClosed ||
-        this.loyaltyBusy ||
         this.terminalPaymentInProgress
       )
     },
@@ -876,8 +883,14 @@ export default {
   },
   watch: {
     selectedTerminalProvider() { this.loadKioskTerminalReader() },
+    customer() { this.loyaltyGiftRewardId = null },
+    giftPhone() { this.loyaltyGiftRewardId = null },
+    kioskTerminalStorageKey() { this.loyaltyGiftRewardId = null },
+    checkoutIdleResetEnabled() { this.scheduleCheckoutIdleReset() },
   },
   async mounted() {
+    document.addEventListener('pointerdown', this.scheduleCheckoutIdleReset)
+    document.addEventListener('keydown', this.scheduleCheckoutIdleReset)
     const restoredPaymentId = this.restoreKioskTerminalPayment()
     await Promise.all([
       this.$store.dispatch('products/getProducts'),
@@ -889,6 +902,11 @@ export default {
     await this.loadKioskTerminalReader()
   },
   beforeDestroy() {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('pointerdown', this.scheduleCheckoutIdleReset)
+      document.removeEventListener('keydown', this.scheduleCheckoutIdleReset)
+    }
+    clearTimeout(this.checkoutIdleTimer)
     this.stopWelcomeAnimationRotation()
     this.clearExitDialogTimer()
     this.clearConfirmationReturnTimer()
@@ -896,6 +914,11 @@ export default {
     this.resetTerminalPaymentState({ preserveRecovery: true })
   },
   methods: {
+    scheduleCheckoutIdleReset() {
+      clearTimeout(this.checkoutIdleTimer)
+      this.checkoutIdleTimer = this.checkoutIdleResetEnabled
+        ? setTimeout(this.resetKiosk, KIOSK_CHECKOUT_IDLE_TIMEOUT_MS) : null
+    },
     rememberKioskTerminalPayment(payment) {
       const key = this.kioskTerminalStorageKey
       if (!key || typeof sessionStorage === 'undefined') return
@@ -1007,7 +1030,7 @@ export default {
       await this.logout()
     },
     startNewOrder() {
-      this.loyaltySelection = null; this.loyaltyEpoch++
+      this.loyaltyGiftRewardId = null
       this.clearConfirmationReturnTimer()
       this.customer = ''
       this.phone = ''
@@ -1191,7 +1214,7 @@ export default {
         terminal,
         clientOrderToken: terminal ? this.ensureTerminalClientOrderToken() : undefined,
         repriceConfirmation: this.repriceConfirmation,
-        loyaltySelection: this.loyaltySelection,
+        loyaltyGiftRewardId: this.giftPhone ? this.loyaltyGiftRewardId : null,
         source: 'borne',
       })
     },
@@ -1203,7 +1226,7 @@ export default {
       try {
         const result = await this.$store.dispatch(
           'cart/checkoutOrder',
-          this.buildPayload(this.loyaltyIsFree ? 'loyalty_zero_total' : 'À encaisser', false)
+          this.buildPayload('À encaisser', false)
         )
         if (!result || !result.ok) {
           this.handleCheckoutFailure(
@@ -1214,7 +1237,7 @@ export default {
         }
         this.repriceConfirmation = false
         this.checkoutFinalized = true
-        await this.finishCheckout(result, this.loyaltyIsFree ? 'Récompense fidélité' : 'À encaisser', { outcome: this.loyaltyIsFree ? 'paid' : 'counter' })
+        await this.finishCheckout(result, 'À encaisser', { outcome: 'counter' })
         this.kioskStep = 'confirmation'
       } catch (error) {
         this.handleCheckoutFailure(error, 'Impossible de finaliser la commande.')
@@ -1407,9 +1430,9 @@ export default {
     },
     handleCheckoutFailure(error, fallbackMessage) {
       if (error?.code && error.code.startsWith('LOYALTY_')) {
-        this.loyaltySelection = null; this.loyaltyEpoch++
+        this.loyaltyGiftRewardId = null
         this.checkoutAlertType = 'warning'
-        this.checkoutErrorMessage = 'La récompense doit être vérifiée à nouveau. Retrouvez votre carte ou continuez sans récompense.'
+        this.checkoutErrorMessage = 'Le produit offert est indisponible. Vous pouvez continuer sans le demander.'
         return
       }
       if (error?.code === 'ORDER_REPRICE_REQUIRED' && error.server_quote) {
@@ -1464,7 +1487,7 @@ export default {
       await this.$store.dispatch('cart/setIndex', 0)
       await this.$store.dispatch('cart/setTocart', null)
       this.scheduleConfirmationReturn()
-      this.loyaltySelection = null; this.loyaltyEpoch++
+      this.loyaltyGiftRewardId = null
     },
     async fetchKioskOrder(orderId) {
       if (!orderId) return null
@@ -1630,7 +1653,7 @@ export default {
     },
     async resetKiosk() {
       if (this.checkoutLoading || this.terminalPaymentInProgress) return
-      this.loyaltySelection = null; this.loyaltyEpoch++
+      this.loyaltyGiftRewardId = null
       this.clearConfirmationReturnTimer()
       await this.$store.dispatch('cart/abandonCheckout', { safe: true })
       this.cartItems = []

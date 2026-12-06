@@ -279,20 +279,16 @@
                 :shop-id="checkoutShopId"
                 :phone="formuser.phone"
                 :phone-result="clientPhoneResult"
-                :quote-context="loyaltyQuoteContext"
                 :disabled="loyaltyCheckoutLocked"
-                @reward="loyaltyReward = $event"
               />
-              <div v-if="checkoutRewardMember && dataCart && !isOrderEditActive && !isDelivery" class="mb-4">
-                <p v-if="isSiteCheckout" class="mb-2"><strong>{{ checkoutRewardMember.available }} points disponibles</strong></p>
-                <LoyaltyRewardPicker
-                  ref="checkoutRewardPicker"
-                  :member="checkoutRewardMember"
-                  :quote-context="loyaltyQuoteContext"
-                  :disabled="loyaltyCheckoutLocked"
-                  @change="loyaltyReward = $event"
-                />
-              </div>
+              <p v-if="isSiteCheckout && checkoutRewardMember && !isDelivery" class="mb-2"><strong>{{ checkoutRewardMember.available }} points disponibles</strong></p>
+              <LoyaltyGiftRequest
+                v-if="canRequestLoyaltyGift"
+                v-model="loyaltyGiftRewardId"
+                :shop-id="checkoutShopId"
+                :available-points="giftAvailablePoints"
+                :disabled="loyaltyCheckoutLocked"
+              />
               <v-checkbox
                 v-if="!deliveryContext"
                 v-model="formuser.isTakeaway"
@@ -629,7 +625,7 @@ export default {
     DeliveryCheckout: () => import('@/components/delivery/DeliveryCheckout.vue'),
     CustomerCodeLogin: () => import('@/components/customer/CustomerCodeLogin.vue'),
     LoyaltyCheckout: () => import('@/components/loyalty/LoyaltyCheckout.vue'),
-    LoyaltyRewardPicker: () => import('@/components/loyalty/LoyaltyRewardPicker.vue'),
+    LoyaltyGiftRequest: () => import('@/components/loyalty/LoyaltyGiftRequest.vue'),
   },
   mixins: [price, terminalCheckout, phoneLookupMixin, staffLoyaltyMixin],
   async beforeRouteLeave(to, from, next) {
@@ -683,6 +679,7 @@ export default {
     ppn: 0,
     total: 0,
     loyaltyReward: null,
+    loyaltyGiftRewardId: null,
     siteLoyaltyMember: null,
     siteLoyaltySequence: 0,
     fulfillmentType: localStorage.getItem('order_source') === 'web' ? 'takeaway' : 'dine_in',
@@ -873,6 +870,19 @@ export default {
     },
     checkoutRewardMember() {
       return this.isSiteCheckout ? this.siteLoyaltyMember : this.staffLoyaltyMember
+    },
+    canRequestLoyaltyGift() {
+      return Boolean(this.dataCart && !this.isOrderEditActive && !this.isDelivery && completePhone(this.formuser.phone) &&
+        (this.phoneLookupEnabled || this.isSiteCheckout || this.staffLoyaltyEnabled))
+    },
+    giftContactScope() {
+      return this.canRequestLoyaltyGift ? JSON.stringify([this.checkoutShopId, completePhone(this.formuser.phone)]) : null
+    },
+    giftAvailablePoints() {
+      const loyalty = this.$store.state.loyalty
+      const member = this.phoneLookupEnabled && loyalty?.phoneSession?.shopId === this.checkoutShopId
+        ? loyalty.member : this.checkoutRewardMember
+      return member?.available ?? null
     },
     loyaltyCheckoutLocked() {
       return this.loadingBtn || this.stripePreparing || this.deliveryAttemptLocked ||
@@ -1119,6 +1129,11 @@ export default {
       sync: true,
       handler() { this.loyaltyReward = null },
     },
+    giftContactScope: {
+      sync: true,
+      handler() { this.loyaltyGiftRewardId = null },
+    },
+    loyaltyGiftRewardId() { this.handleStripeCheckoutChange() },
     checkoutRewardMember: {
       sync: true,
       handler(member, previous) {
@@ -1351,7 +1366,7 @@ export default {
       this.$store.commit('loyalty/MEMBER', { program, canEnroll })
       this.$store.commit('loyalty/PHONE_SHOP_ID', this.checkoutShopId)
       this.loyaltyReward = null
-      this.$refs.loyaltyCheckout?.removeReward()
+      this.$refs.loyaltyCheckout?.removeReward?.()
     },
     invalidateDeliveryTracking() {
       this.deliveryTrackingRequest++
@@ -1652,6 +1667,7 @@ export default {
         this.$store.dispatch('cart/setTotal', payload.fulfillment_type === 'delivery' ? this.roundPrice(restoredCart.reduce((sum, line) => sum + Number(line.subtotal || 0), 0)) : restoredTotal)
         this.$store.dispatch('cart/setIndex', restoredIndex)
       }
+      this.loyaltyGiftRewardId = payload.loyalty_gift_reward_id || null
 
       return this.$nextTick(() => {
         this.restoringCheckoutPayload = false
@@ -1804,10 +1820,14 @@ export default {
         this.$store.dispatch('shop/getCurrentShopInfo')
         return
       }
+      if (error.code === 'LOYALTY_GIFT_UNAVAILABLE') {
+        this.loyaltyGiftRewardId = null
+        this.checkoutErrorMessage = 'Ce produit offert n’est plus disponible. Vous pouvez choisir une autre offre ou poursuivre la commande.'
+        return
+      }
       if (this.loyaltyReward && ['LOYALTY_REQUOTE_REQUIRED', 'LOYALTY_REWARD_UNAVAILABLE', 'LOYALTY_INSUFFICIENT_POINTS', 'LOYALTY_REWARD_CONDITIONS', 'LOYALTY_NOT_STACKABLE', 'LOYALTY_DISABLED'].includes(error.code)) {
         this.loyaltyReward = null
-        this.$refs.loyaltyCheckout?.removeReward()
-        this.$refs.checkoutRewardPicker?.clear()
+        this.$refs.loyaltyCheckout?.removeReward?.()
         if (this.deliverySession?.subject === 'loyalty') this.$store.dispatch('loyalty/loadPhoneMember', { shopId: this.checkoutShopId })
         else if (this.isSiteCheckout) this.readSiteLoyaltyMember(this.siteCheckoutSession)
         else if (this.staffLoyaltyEnabled) this.refreshStaffLoyaltyMember()
@@ -2305,6 +2325,7 @@ export default {
     ) {
       const reward = this.activeLoyaltyReward
       return {
+        ...(this.canRequestLoyaltyGift && this.loyaltyGiftRewardId && { loyaltyGiftRewardId: this.loyaltyGiftRewardId }),
         ...(this.phoneLookupEnabled ? { tableCheckout: true } : {}),
         ...(this.deliveryContext ? { fulfillmentType: this.fulfillmentType } : {}),
         ...(this.isSiteCheckout || [2, 3].includes(this.access) ? { customerSession: this.deliverySession } : {}),
