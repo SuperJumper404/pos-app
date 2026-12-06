@@ -1,6 +1,13 @@
 const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
+const { compileFunction } = require('node:vm')
+const { test } = require('node:test')
+const Vue = require('vue')
+const { parseComponent } = require('vue-template-compiler')
+const { transformSync } = require('@babel/core')
+const { staffLoyaltyMixin } = require('../helpers/staffLoyalty')
+const packageJson = require('../package.json')
 
 const root = path.resolve(__dirname, '..')
 const menusSource = fs.readFileSync(path.join(root, 'pages', 'menus.vue'), 'utf8')
@@ -16,7 +23,6 @@ const dashboardSource = fs.readFileSync(
   path.join(root, 'helpers', 'listdashboard.js'),
   'utf8'
 )
-const packageJson = require('../package.json')
 const expressStart = menusSource.indexOf('<div v-if="isLargeProductView"')
 const expressEnd = menusSource.indexOf('<template v-else>', expressStart)
 const expressSource = menusSource.slice(expressStart, expressEnd)
@@ -239,7 +245,7 @@ assert.match(
 )
 assert.match(
   expressCartSource,
-  /express-cashout-button[\s\S]*?express-cashout-label[\s\S]*?Encaisser[\s\S]*?express-cashout-total[\s\S]*?formatCurrency\(expressCheckoutTotal\)/,
+  /express-cashout-button[\s\S]*?express-cashout-label[\s\S]*?Encaisser[\s\S]*?express-cashout-total[\s\S]*?formatCurrency\(expressPayableTotal\)/,
   'express checkout total must live inside the cash-out button'
 )
 assert.doesNotMatch(
@@ -655,3 +661,196 @@ assert.doesNotMatch(
 assert.match(packageJson.scripts.test, /test\/admin-menu-express-checkout\.test\.js/)
 
 console.log('admin menu express checkout tests passed')
+
+const memberId = '00000000-0000-4000-8000-000000000001'
+const otherMemberId = '00000000-0000-4000-8000-000000000002'
+const member = { id: memberId, program: { enabled: true }, rewards: [] }
+const reward = (totalCents) => ({
+  rewardId: 'coffee', grossCents: 1000, totalCents, discountCents: 1000 - totalCents, pointsCost: 30, programVersion: 4,
+})
+const source = transformSync(parseComponent(menusSource).script.content, {
+  babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs'],
+}).code
+const menuModule = { exports: {} }
+compileFunction(source, ['module', 'exports', 'require', 'localStorage'])(
+  menuModule, menuModule.exports,
+  name => name.startsWith('@/helpers/') && name !== '@/helpers/price'
+    ? require(path.join(root, name.slice(2))) : {},
+  { getItem: () => '3' },
+)
+const menu = menuModule.exports.default
+const nextLookup = () => new Promise(resolve => setImmediate(resolve))
+
+const loyaltyCashier = (lookup = () => Promise.resolve(member)) => {
+  const calls = []
+  const state = Vue.observable({ profile: null, owner: 'shop:cashier', status: 'idle' })
+  const store = {
+    get: name => ({
+      'cart/clientOrderStatus': state.status, 'shop/shop_payment_methods': ['Espèces'], 'products/dataProduct': [],
+      'users/user': { session_subject: 'staff', access: 0 },
+    }[name]),
+    dispatch: (name, payload) => {
+      calls.push([name, payload])
+      if (name === 'loyalty/lookup') return lookup(payload)
+      return Promise.resolve({ ok: true, data: { orderId: 22 } })
+    },
+  }
+  const page = new Vue({
+    mixins: [staffLoyaltyMixin],
+    data: () => ({ ...menu.data(), expressIsDelivery: false }),
+    computed: {
+      ...menu.computed,
+      isAdminView: () => true,
+      isLargeProductView: () => true,
+      clientPhoneResult: () => state.profile,
+      phoneLookupScope: () => state.owner,
+      checkoutTerminalReader: () => ({ isActive: true, label: 'Caisse' }),
+    },
+    watch: menu.watch,
+    beforeCreate() {
+      this.$store = store
+      this.$router = { push: destination => calls.push(['navigate', destination]) }
+    },
+    methods: {
+      ...menu.methods,
+      roundPrice: value => value,
+      isCheckoutTerminalMethod: value => /_terminal$/.test(value),
+      buildExpressDeliveryPayload: () => ({}),
+      beginExpressCheckout: () => null,
+      isExpressCheckoutCurrent: () => true,
+      recoverExpressDelivery: () => {},
+      resetExpressDelivery: () => {},
+      showAlert: (message, type) => calls.push(['alert', { message, type }]),
+      terminalCheckoutLocation: id => ({ orderId: id }),
+      printExpressReceipt: (result, payment) => Promise.resolve(calls.push(['receipt', payment])),
+    },
+  })
+  page.cartItem = [{ id: 21, qty: 1, price: 10 }]
+  page.total = 10
+  const identify = (phone = '+33612345678', id = memberId) => {
+    page.expressPhone = phone
+    state.profile = { status: 'resolved', phone, loyalty: { id } }
+  }
+  return { page, state, store, calls, identify }
+}
+
+test('express loyalty ignores a late member and requires the current phone profile to match', async () => {
+  let releaseFirst
+  const entered = []
+  const f = loyaltyCashier(({ value }) => {
+    entered.push(value)
+    if (entered.length === 1) return new Promise(resolve => { releaseFirst = resolve })
+    return Promise.resolve(entered.length === 2 ? member : { ...member, id: otherMemberId })
+  })
+  try {
+    f.identify()
+    await nextLookup()
+    assert.deepEqual(entered, ['+33612345678'])
+    f.identify('+33611111111', otherMemberId)
+    await nextLookup()
+    releaseFirst(member)
+    await nextLookup()
+    assert.deepEqual(entered, ['+33612345678', '+33611111111'])
+    assert.equal(f.page.expressLoyaltyQuoteContext, null)
+    assert.ok(f.page.staffLoyaltyError)
+    await f.page.refreshStaffLoyaltyMember()
+    assert.equal(f.page.expressLoyaltyQuoteContext.loyaltyMemberId, otherMemberId)
+    f.page.expressPhone = '+33622222222'
+    assert.equal(f.page.expressLoyaltyQuoteContext, null)
+  } finally { f.page.$destroy() }
+})
+
+test('express loyalty invalidates the displayed discount on basket, customer or manual discount edits', async () => {
+  const f = loyaltyCashier()
+  try {
+    f.identify()
+    await nextLookup()
+    for (const edit of [
+      () => { f.page.cartItem[0].qty++ },
+      () => { f.page.expressCustomer = 'Marie' },
+      () => { f.page.expressDiscountType = 'amount'; f.page.expressDiscountValue = 2 },
+    ]) {
+      f.page.setExpressLoyaltyReward(reward(800))
+      assert.equal(f.page.expressPayableTotal, 8)
+      edit()
+      assert.equal(f.page.expressLoyaltyReward, null)
+      assert.equal(f.page.expressPayableTotal, f.page.expressCheckoutTotal)
+    }
+  } finally { f.page.$destroy() }
+})
+
+test('cashier sends confirmed loyalty with pre-loyalty total for paid, deferred, and terminal checkout', async () => {
+  for (const [payment, action, wirePayment] of [
+    ['Espèces', 'cart/checkoutCounterPayBefore', 'Espèces'],
+    ['later', 'cart/checkoutOrder', 'Paiement au comptoir'],
+    ['stripe_terminal', 'cart/checkoutOrder', 'Paiement au comptoir'],
+    ['loyalty_zero_total', 'cart/checkoutOrder', 'loyalty_zero_total'],
+  ]) {
+    const f = loyaltyCashier()
+    const free = payment === 'loyalty_zero_total'
+    try {
+      f.identify()
+      await nextLookup()
+      f.page.setExpressLoyaltyReward(reward(free ? 0 : 800))
+      if (payment === 'later') await f.page.submitExpressPayLater()
+      else {
+        f.page.openExpressPaymentDialog()
+        if (!free) f.page.submitExpressPayment(payment)
+        assert.equal(f.page.expressReceiptDialog, true)
+        await f.page.confirmExpressReceipt(true)
+      }
+      const [, body] = f.calls.find(([name]) => name === action)
+      assert.equal(body.total, 10)
+      assert.equal(body.payment, wirePayment)
+      assert.equal(body.loyaltyMemberId, memberId)
+      assert.equal(body.loyaltyRewardId, 'coffee')
+      assert.equal(body.loyaltyConfirmed, true)
+      assert.equal(body.loyaltyExpectedDiscountCents, free ? 1000 : 200)
+      assert.equal(body.loyaltyExpectedPointsCost, 30)
+      assert.equal(body.loyaltyProgramVersion, 4)
+      assert.equal(f.calls.some(([name]) => name === 'navigate'), payment === 'stripe_terminal')
+      if (free) assert.ok(f.calls.some(([name, value]) => name === 'receipt' && value === 'loyalty_zero_total'))
+    } finally { f.page.$destroy() }
+  }
+})
+
+test('cashier offers offline payment for a small balance and cancels a stale receipt choice', async () => {
+  const f = loyaltyCashier()
+  try {
+    f.identify()
+    await nextLookup()
+    f.page.setExpressLoyaltyReward(reward(49))
+    assert.deepEqual(f.page.expressPaymentMethods.map(method => method.value), ['Espèces'])
+    f.page.submitExpressPayment('stripe_terminal')
+    assert.equal(f.page.expressReceiptDialog, false)
+    f.page.submitExpressPayment('Espèces')
+    f.page.cartItem[0].qty++
+    await f.page.confirmExpressReceipt(false)
+    assert.equal(f.page.expressPaymentDialog, false)
+    assert.equal(f.calls.some(([name]) => name.startsWith('cart/checkout')), false)
+  } finally { f.page.$destroy() }
+})
+
+test('a checkout requote clears loyalty and refreshes the current membership', async () => {
+  const f = loyaltyCashier()
+  try {
+    f.identify()
+    await nextLookup()
+    const originalDispatch = f.store.dispatch
+    f.store.dispatch = (name, payload) => {
+      if (name === 'cart/checkoutCounterPayBefore') {
+        f.state.status = 'prewrite_rejected'
+        return Promise.resolve({ ok: false, error: { code: 'LOYALTY_REQUOTE_REQUIRED' } })
+      }
+      return originalDispatch(name, payload)
+    }
+    f.page.setExpressLoyaltyReward(reward(800))
+    f.page.submitExpressPayment('Espèces')
+    await f.page.confirmExpressReceipt(false)
+    await nextLookup()
+    assert.equal(f.calls.filter(([name]) => name === 'loyalty/lookup').length, 2)
+    assert.equal(f.page.expressLoyaltyReward, null)
+    assert.equal(f.page.expressPaymentDialog, false)
+    assert.ok(f.page.expressLoyaltyQuoteContext)
+  } finally { f.page.$destroy() }
+})

@@ -16,6 +16,11 @@ const buildCheckoutIntentSignature = (params = {}) => {
       loyaltyExpectedPointsCost: params.loyaltyExpectedPointsCost, loyaltyProgramVersion: params.loyaltyProgramVersion } : {}),
     ...(params.loyaltyMemberId ? { loyaltyMemberId: params.loyaltyMemberId, loyaltyExpectedDiscountCents: params.loyaltyExpectedDiscountCents,
       loyaltyExpectedPointsCost: params.loyaltyExpectedPointsCost, loyaltyProgramVersion: params.loyaltyProgramVersion } : {}),
+    ...(!params.loyaltyMemberId && params.loyaltyRewardId && params.loyaltyExpectedDiscountCents !== undefined ? {
+      loyaltyExpectedDiscountCents: params.loyaltyExpectedDiscountCents,
+      loyaltyExpectedPointsCost: params.loyaltyExpectedPointsCost,
+      loyaltyProgramVersion: params.loyaltyProgramVersion,
+    } : {}),
   }) : base
   if (params.fulfillmentType !== 'delivery') {
     return params.mollieBankMethod

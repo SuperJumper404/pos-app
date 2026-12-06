@@ -31,6 +31,12 @@ function component(dispatch) {
   return { ctx, events, options }
 }
 
+test('kiosk shows loyalty when the customer reaches payment', () => {
+  const file = path.join(__dirname, '../pages/borne.vue')
+  const sfc = require('vue-template-compiler').parseComponent(fs.readFileSync(file, 'utf8'))
+  assert.match(sfc.template.content, /<LoyaltyKiosk\s+v-if="kioskStep === 'payment'"/)
+})
+
 test('kiosk checkout includes identified loyalty and the exact confirmed discount for both payment paths', () => {
   const terminal = buildKioskCheckoutPayload({ ...params, terminal: true, clientOrderToken: 'attempt', loyaltySelection: selection })
   assert.equal(terminal.loyalty_member_id, memberId); assert.equal(terminal.loyalty_expected_discount_cents, 200)
