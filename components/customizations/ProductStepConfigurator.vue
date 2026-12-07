@@ -8,15 +8,28 @@
           produit.
         </p>
       </div>
-      <v-btn
-        color="success"
-        class="text-none my-2"
-        :disabled="attachableSteps.length === 0"
-        @click="openAttachDialog"
-      >
-        <v-icon left>mdi-plus</v-icon>
-        Ajouter des étapes
-      </v-btn>
+      <div class="d-flex flex-wrap align-center">
+        <v-btn
+          v-if="collapsible && localValue.length"
+          outlined
+          color="primary"
+          type="button"
+          class="text-none mr-2 my-2"
+          @click="toggleAllSteps"
+        >
+          <v-icon left>{{ someStepsCollapsed ? 'mdi-unfold-more-horizontal' : 'mdi-unfold-less-horizontal' }}</v-icon>
+          {{ someStepsCollapsed ? 'Tout déplier' : 'Tout replier' }}
+        </v-btn>
+        <v-btn
+          color="success"
+          class="text-none my-2"
+          :disabled="attachableSteps.length === 0"
+          @click="openAttachDialog"
+        >
+          <v-icon left>mdi-plus</v-icon>
+          Ajouter des étapes
+        </v-btn>
+      </div>
     </div>
 
     <v-alert v-if="localValue.length === 0" text type="info">
@@ -56,9 +69,26 @@
         >
           <v-icon>mdi-delete-outline</v-icon>
         </v-btn>
+        <v-btn
+          v-if="collapsible"
+          text
+          type="button"
+          color="primary"
+          class="text-none"
+          :aria-label="`${isStepCollapsed(configuredStep.step_id) ? 'Déplier' : 'Replier'} ${stepName(configuredStep)}`"
+          :aria-expanded="!isStepCollapsed(configuredStep.step_id)"
+          :aria-controls="`product-step-details-${configuredStep.step_id}`"
+          @click="toggleStep(configuredStep.step_id)"
+        >
+          {{ isStepCollapsed(configuredStep.step_id) ? 'Déplier' : 'Replier' }}
+          <v-icon right>{{ isStepCollapsed(configuredStep.step_id) ? 'mdi-chevron-down' : 'mdi-chevron-up' }}</v-icon>
+        </v-btn>
       </v-card-title>
 
-      <v-card-text>
+      <v-card-text
+        v-show="!isStepCollapsed(configuredStep.step_id)"
+        :id="`product-step-details-${configuredStep.step_id}`"
+      >
         <v-row>
           <v-col cols="12" sm="4">
             <v-text-field
@@ -234,15 +264,23 @@ export default {
       type: [Number, String],
       default: null,
     },
+    collapsible: {
+      type: Boolean,
+      default: false,
+    },
   },
   data() {
     return {
       localValue: [],
+      collapsedStepIds: [],
       attachDialog: false,
       selectedStepIds: [],
     }
   },
   computed: {
+    someStepsCollapsed() {
+      return this.localValue.some((step) => this.isStepCollapsed(step.step_id))
+    },
     attachedStepIds() {
       return new Set(this.localValue.map((step) => Number(step.step_id)))
     },
@@ -293,6 +331,19 @@ export default {
     },
   },
   methods: {
+    isStepCollapsed(stepId) {
+      return this.collapsible && this.collapsedStepIds.includes(stepId)
+    },
+    toggleStep(stepId) {
+      this.collapsedStepIds = this.isStepCollapsed(stepId)
+        ? this.collapsedStepIds.filter((id) => id !== stepId)
+        : [...this.collapsedStepIds, stepId]
+    },
+    toggleAllSteps() {
+      this.collapsedStepIds = this.someStepsCollapsed
+        ? []
+        : this.localValue.map((step) => step.step_id)
+    },
     libraryStep(configuredStep) {
       return this.availableSteps.find(
         (step) => Number(step.id) === Number(configuredStep.step_id)
@@ -402,7 +453,11 @@ export default {
       this.configurationChanged()
     },
     removeStep(index) {
-      this.localValue.splice(index, 1)
+      const [step] = this.localValue.splice(index, 1)
+      if (!step) return
+      this.collapsedStepIds = this.collapsedStepIds.filter(
+        (id) => id !== step.step_id
+      )
       this.configurationChanged()
     },
     openAttachDialog() {

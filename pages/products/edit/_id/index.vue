@@ -129,6 +129,7 @@
             v-model="customizationConfig"
             :available-steps="availableSteps"
             :product-id="id"
+            collapsible
             @validity-change="setConfigurationValidity"
           />
 
