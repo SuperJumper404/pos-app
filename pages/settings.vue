@@ -797,6 +797,8 @@ export default {
         smart_print_app: this.$store.get('shop/smart_print_app'),
         kitchen_printer_mode: this.$store.get('shop/kitchen_printer_mode'),
         kitchen_printer_ip: this.$store.get('shop/kitchen_printer_ip'),
+        cash_printer_destinations: this.$store.get('shop/cash_printer_destinations'),
+        kitchen_printer_destinations: this.$store.get('shop/kitchen_printer_destinations'),
         auto_print_order_tickets: this.$store.get('shop/auto_print_order_tickets'),
       }
     },

@@ -88,6 +88,23 @@ for (const printed of [smartPrintCalls[0].body.dataFormatXML,
   assert.match(printed, /Paiement accepté/)
 }
 
+const multiAgentCalls = []
+sendReceiptBundle({
+  receiptPayload,
+  cardTicketPayload,
+  smartPrint: true,
+  printerIp: [{ ip: '192.168.1.20' }, { ip: '192.168.1.21' }, { ip: '192.168.1.20' }],
+  fetchImplementation: (url, request) => {
+    multiAgentCalls.push({ url, method: request.method, body: JSON.parse(request.body) })
+    return { ok: true }
+  },
+})
+assert.deepEqual(multiAgentCalls.map(call => [call.url, call.method]), [
+  ['http://192.168.1.20:8989/print', 'POST'],
+  ['http://192.168.1.21:8989/print', 'POST'],
+])
+assert.ok(multiAgentCalls.every(call => call.body.ticketType === 'caisse'))
+
 const cloudCalls = []
 sendReceiptBundle({
   receiptPayload,

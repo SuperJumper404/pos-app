@@ -123,6 +123,18 @@ async function checkSmartPrint() {
   await assert.rejects(sendClosureToSmartPrint({ ...options, fetchImplementation: async () => {
     throw new Error('device unavailable')
   } }), /device unavailable/)
+  const targets = []
+  const multiAgent = await sendClosureToSmartPrint({
+    printerIp: [{ ip: '192.168.1.20' }, { ip: '192.168.1.21' }],
+    job: xJob,
+    fetchImplementation: (url, request) => {
+      targets.push(url)
+      assert.equal(request.body, JSON.stringify(xJob))
+      return Promise.resolve({ ok: url.includes('.21:') })
+    },
+  })
+  assert.equal(multiAgent.partial, true)
+  assert.deepEqual(targets, ['http://192.168.1.20:8989/print', 'http://192.168.1.21:8989/print'])
   console.log('reports ticket z tests passed')
 }
 checkSmartPrint().catch(error => { console.error(error); process.exitCode = 1 })

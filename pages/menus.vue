@@ -2321,7 +2321,7 @@ export default {
       return sendReceiptBundle({
         receiptPayload: payload,
         smartPrint: this.shopInfo.smart_print_app,
-        printerIp: this.shopInfo.shop_printer_ip,
+        printerIp: this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip,
         dispatch: this.$store.dispatch,
       })
     },

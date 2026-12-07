@@ -151,7 +151,7 @@ export default {
       this.printError = false
       this.printMessage = ''
       try {
-        await sendCardTicket({ payload: this.ticketPayload, smartPrint: this.smartPrint, printerIp: this.shopInfo.shop_printer_ip, dispatch: this.$store.dispatch, checked: true })
+        await sendCardTicket({ payload: this.ticketPayload, smartPrint: this.smartPrint, printerIp: this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip, dispatch: this.$store.dispatch, checked: true })
         if (generation !== this.requestVersion || scope !== this.userScope) return
         this.printMessage = 'Demande d’impression envoyée.'
       } catch (_) {

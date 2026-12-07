@@ -1,4 +1,5 @@
 const moment = require('moment')
+const { requestSmartPrint, notifySmartPrint } = require('./smartPrint')
 const { normalizeVatBreakdown, normalizeDeliveryCharge, deliveryChargeFor } = require('./vat')
 const { formatPrice, parsePrice, roundPrice } = require('./price-functions')
 const { groupCustomizationSelections } = require('./customizations')
@@ -939,7 +940,7 @@ const sendCashierReceipt = ({
     }
     try {
       Promise.resolve(
-        requestFetch(`http://${printerIp}:8989/print`, {
+        requestSmartPrint(requestFetch, printerIp, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -952,11 +953,13 @@ const sendCashierReceipt = ({
             ticketData: buildCashierTicketData(payload),
           }),
         })
-      ).catch(() => {})
+      ).then(async (result) => {
+        if (Array.isArray(printerIp)) await notifySmartPrint(dispatch, result)
+      }).catch(() => {})
     } catch (error) {
       // The job was attempted; printer transport errors are intentionally ignored.
     }
-    if (typeof dispatch === 'function') {
+    if (!Array.isArray(printerIp) && typeof dispatch === 'function') {
       dispatch('notifications/success', 'Impression envoyée.', { root: true })
     }
     return true

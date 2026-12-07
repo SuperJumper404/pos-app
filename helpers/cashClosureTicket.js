@@ -1,4 +1,5 @@
 const { formatPrice } = require('./price-functions')
+const { requestSmartPrint } = require('./smartPrint')
 const { normalizePaymentSummary } = require('./paymentMethods')
 const { reconciliationRows } = require('./cashReconciliation')
 
@@ -114,9 +115,9 @@ const buildClosurePrintJob = ({ closure, reportType = 'Z', shop = {}, cashRows =
 }
 
 const sendClosureToSmartPrint = async ({ printerIp, job, fetchImplementation = fetch }) => {
-  const host = String(printerIp || '').trim()
+  const host = Array.isArray(printerIp) ? printerIp : String(printerIp || '').trim()
   if (!host) throw new Error('Renseignez l’adresse SmartPrint dans les réglages.')
-  const response = await fetchImplementation(`http://${host}:8989/print`, {
+  const response = await requestSmartPrint(fetchImplementation, host, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     targetAddressSpace: 'local',

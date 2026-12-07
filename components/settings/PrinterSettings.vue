@@ -7,9 +7,13 @@
       </h3>
       <v-btn outlined color="primary" type="button" class="text-none" :disabled="busy || saving" @click="openPrinter()">
         <v-icon small left>mdi-plus</v-icon>
-        Ajouter une imprimante
+        Ajouter une destination
       </v-btn>
     </div>
+
+    <p class="text-caption text--secondary mt-2 mb-3">
+      Ajoutez les PC qui exécutent SmartEat Print. Chaque PC reçoit sa propre demande d’impression.
+    </p>
 
     <ul class="printer-list">
       <li v-for="printer in printers" :key="printer.role" class="printer-row">
@@ -38,7 +42,7 @@
     <v-dialog v-model="dialog" max-width="540" :persistent="saving" aria-labelledby="printer-dialog-title">
       <v-card class="se-modal">
         <v-card-title id="printer-dialog-title" class="se-modal-title">
-          {{ adding ? 'Ajouter une imprimante' : 'Configurer l’imprimante' }}
+          {{ adding ? 'Ajouter une destination' : 'Configurer les destinations' }}
         </v-card-title>
         <v-card-text>
           <v-select
@@ -59,19 +63,41 @@
               dense
               :disabled="saving"
             />
-            <v-text-field
-              v-if="draft.mode === 'smartprint'"
-              v-model.trim="draft.ip"
-              label="Adresse IP du PC SmartEat Print"
-              placeholder="192.168.1.20"
-              hint="Saisissez l’adresse du PC qui reçoit les tickets."
-              outlined
-              dense
-              persistent-hint
-              :disabled="saving"
-              :error-messages="ipError"
-              @keydown.enter.prevent="save"
-            />
+            <div v-if="draft.mode === 'smartprint'" class="mb-4">
+              <div v-for="(agent, index) in draft.destinations" :key="index" class="printer-agent">
+                <v-text-field
+                  v-model.trim="agent.name"
+                  label="Nom"
+                  placeholder="Ex. Comptoir"
+                  maxlength="80"
+                  outlined dense
+                  :disabled="saving"
+                  @keydown.enter.prevent="save"
+                />
+                <v-text-field
+                  v-model.trim="agent.ip"
+                  label="Adresse IP de SmartEat Print"
+                  placeholder="192.168.1.20"
+                  outlined dense
+                  :disabled="saving"
+                  :error-messages="destinationError(agent.ip)"
+                  @keydown.enter.prevent="save"
+                />
+                <v-btn
+                  v-if="draft.destinations.length > 1"
+                  icon color="error"
+                  :aria-label="'Retirer ' + (agent.name || 'la destination ' + (index + 1))"
+                  :disabled="saving"
+                  @click="draft.destinations.splice(index, 1)"
+                >
+                  <v-icon>mdi-minus-circle-outline</v-icon>
+                </v-btn>
+              </div>
+              <v-btn outlined color="primary" type="button" class="text-none" :disabled="saving" @click="addDestination">
+                <v-icon small left>mdi-plus</v-icon>
+                Ajouter une adresse
+              </v-btn>
+            </div>
             <div v-if="draft.role === 'kitchen' && draft.mode === 'cloud'" class="printer-cloud">
               <p>Dans Epson Server Direct Print, activez l’encodage URL et renseignez ces valeurs.</p>
               <dl>
@@ -98,7 +124,7 @@
             Annuler
           </v-btn>
           <v-btn type="button" color="primary" class="text-none" :disabled="busy || !canSave" :loading="saving" @click="save">
-            Enregistrer l’imprimante
+            Enregistrer
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -108,7 +134,7 @@
 
 <script>
 const { smartPrintEnabled } = require('@/helpers/cashDrawer')
-const { isKitchenPrinterIp } = require('@/helpers/orderTicket')
+const { isLocalPrinterIp } = require('@/helpers/smartPrint')
 
 const roles = [
   { text: 'Caisse', value: 'cash' },
@@ -133,7 +159,7 @@ export default {
     adding: false,
     saving: false,
     error: '',
-    draft: { role: null, mode: '', ip: '', automatic: false },
+    draft: { role: null, mode: '', destinations: [], automatic: false },
   }),
   computed: {
     cashSmartPrint() { return smartPrintEnabled(this.settings.smart_print_app) },
@@ -141,44 +167,43 @@ export default {
     automatic() { return smartPrintEnabled(this.settings.auto_print_order_tickets) },
     printers() {
       const { shop_printer_ip: cashIp, kitchen_printer_ip: kitchenIp } = this.settings
-      const smartDestination = ip => ip ? `SmartEat Print · ${ip}` : 'SmartEat Print · Adresse IP à renseigner'
+      const smartDestination = (destinations, ip) => destinations?.length
+        ? destinations.map(agent => `${agent.name} · ${agent.ip}`).join(', ')
+        : ip ? `SmartEat Print · ${ip}` : 'SmartEat Print · Adresse IP à renseigner'
       const kitchenDestination = {
-        default: 'Même destination que la caisse',
-        smartprint: smartDestination(kitchenIp),
+        default: 'Mêmes destinations que la caisse',
+        smartprint: smartDestination(this.settings.kitchen_printer_destinations, kitchenIp),
         cloud: 'Epson Server Direct Print',
       }
       return [
-        { role: 'cash', label: 'Caisse', icon: 'mdi-cash-register', destination: this.cashSmartPrint ? smartDestination(cashIp) : 'Epson Server Direct Print' },
+        { role: 'cash', label: 'Caisse', icon: 'mdi-cash-register', destination: this.cashSmartPrint ? smartDestination(this.settings.cash_printer_destinations, cashIp) : 'Epson Server Direct Print' },
         { role: 'kitchen', label: 'Cuisine', icon: 'mdi-chef-hat', destination: kitchenDestination[this.kitchenMode] },
       ]
     },
     connectionOptions() {
       return this.draft.role === 'kitchen'
-        ? [...modes, { text: 'Même destination que la caisse', value: 'default' }]
+        ? [...modes, { text: 'Mêmes destinations que la caisse', value: 'default' }]
         : modes
     },
-    ipError() {
-      if (this.draft.mode !== 'smartprint' || !this.draft.ip) return ''
-      if (this.draft.role === 'kitchen' && !isKitchenPrinterIp(this.draft.ip)) {
-        return 'Saisissez une adresse IPv4 locale.'
-      }
-      return ''
-    },
     canSave() {
-      const { role, mode, ip } = this.draft
-      return Boolean(role && mode && (mode !== 'smartprint' || (ip && !this.ipError)))
+      const { role, mode, destinations } = this.draft
+      return Boolean(role && mode && (mode !== 'smartprint' || (
+        destinations.length && destinations.every(agent => agent.name && agent.ip && !this.destinationError(agent.ip))
+      )))
     },
     printerPatch() {
-      const { role, mode, ip, automatic } = this.draft
+      const { role, mode, destinations, automatic } = this.draft
+      const ip = destinations[0]?.ip
       if (role === 'kitchen') {
         return {
           kitchen_printer_mode: mode,
           kitchen_printer_ip: mode === 'smartprint' ? ip : null,
+          ...(mode === 'smartprint' ? { kitchen_printer_destinations: destinations } : {}),
           auto_print_order_tickets: automatic,
         }
       }
       return mode === 'smartprint'
-        ? { smart_print_app: true, shop_printer_ip: ip }
+        ? { smart_print_app: true, shop_printer_ip: ip, cash_printer_destinations: destinations }
         : { smart_print_app: false }
     },
   },
@@ -194,13 +219,30 @@ export default {
       const addingKitchen = kitchen && this.adding && this.kitchenMode === 'default'
       const useKitchenSettings = kitchen && !addingKitchen
       const savedIp = useKitchenSettings ? this.settings.kitchen_printer_ip : this.settings.shop_printer_ip
+      const savedDestinations = useKitchenSettings
+        ? this.settings.kitchen_printer_destinations : this.settings.cash_printer_destinations
       this.draft = {
         role,
         mode: useKitchenSettings ? this.kitchenMode : cashMode,
-        ip: String(savedIp || '').trim(),
+        destinations: savedDestinations?.length
+          ? savedDestinations.map(agent => ({ ...agent }))
+          : [{ name: kitchen ? 'Cuisine' : 'Caisse', ip: String(savedIp || '').trim() }],
         automatic: kitchen && (addingKitchen || this.automatic),
       }
       this.error = ''
+    },
+    addDestination() {
+      this.draft.destinations.push({ name: '', ip: '' })
+    },
+    destinationError(ip) {
+      if (!ip) return ''
+      if (!isLocalPrinterIp(ip) && !(this.draft.role === 'cash' && ip === '127.0.0.1')) {
+        return 'Saisissez une adresse IPv4 locale.'
+      }
+      if (this.draft.destinations.filter(agent => agent.ip === ip).length > 1) {
+        return 'Cette adresse est déjà configurée.'
+      }
+      return ''
     },
     async save() {
       if (this.saving || this.busy || !this.canSave) return
@@ -223,6 +265,16 @@ export default {
 </script>
 
 <style scoped>
+.printer-agent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--se-space-2);
+  align-items: flex-start;
+}
+
+.printer-agent > .v-input {
+  flex: 1 1 170px;
+}
 .printer-heading,
 .printer-row {
   display: flex;

@@ -19,11 +19,17 @@ test('adding a kitchen printer enables printing on validation and only saves kit
   vm.openPrinter()
   vm.setRole('kitchen')
   assert.equal(vm.draft.automatic, true)
-  vm.draft.ip = '192.168.1.42'
+  Object.assign(vm.draft.destinations[0], { name: 'Cuisine chaud', ip: '192.168.1.42' })
+  vm.addDestination()
+  Object.assign(vm.draft.destinations[1], { name: 'Cuisine froid', ip: '192.168.1.43' })
   await vm.save()
-  assert.deepEqual(saved[0], {
+  assert.deepEqual(JSON.parse(JSON.stringify(saved[0])), {
     kitchen_printer_mode: 'smartprint',
     kitchen_printer_ip: '192.168.1.42',
+    kitchen_printer_destinations: [
+      { name: 'Cuisine chaud', ip: '192.168.1.42' },
+      { name: 'Cuisine froid', ip: '192.168.1.43' },
+    ],
     auto_print_order_tickets: true,
   })
   assert.equal(vm.dialog, false)
@@ -38,8 +44,8 @@ test('editing a kitchen destination keeps its automatic setting and validates th
   })
   vm.openPrinter('kitchen')
   assert.equal(vm.draft.automatic, false)
-  assert.equal(vm.draft.ip, '172.20.1.6')
-  vm.draft.ip = '8.8.8.8'
+  assert.equal(vm.draft.destinations[0].ip, '172.20.1.6')
+  vm.draft.destinations[0].ip = '8.8.8.8'
   assert.equal(vm.canSave, false)
   vm.draft.mode = 'cloud'
   assert.equal(vm.canSave, true)
@@ -48,6 +54,21 @@ test('editing a kitchen destination keeps its automatic setting and validates th
     kitchen_printer_ip: null,
     auto_print_order_tickets: false,
   })
+  vm.$destroy()
+})
+
+test('cash setting rejects duplicates and saves both named agents for distinct IPs', () => {
+  const vm = editor({ smart_print_app: 1, shop_printer_ip: '192.168.1.20' })
+  vm.openPrinter('cash')
+  vm.addDestination()
+  Object.assign(vm.draft.destinations[1], { name: 'Arrière-caisse', ip: '192.168.1.20' })
+  assert.equal(vm.canSave, false)
+  vm.draft.destinations[1].ip = '192.168.1.21'
+  assert.equal(vm.canSave, true)
+  assert.deepEqual(Array.from(vm.printerPatch.cash_printer_destinations, agent => ({ ...agent })), [
+    { name: 'Caisse', ip: '192.168.1.20' },
+    { name: 'Arrière-caisse', ip: '192.168.1.21' },
+  ])
   vm.$destroy()
 })
 

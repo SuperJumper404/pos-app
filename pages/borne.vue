@@ -1553,13 +1553,13 @@ export default {
           this.shopInfo.service_point_smart_print_app ||
           this.shopInfo.smart_print_app
         const printerIp =
-          this.shopInfo.service_point_printer_ip || this.shopInfo.shop_printer_ip
+          this.shopInfo.service_point_printer_ip || this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip
         const orderPrinted = sendOrderTicket({
           payload: orderPayload,
           smartPrint,
           printerIp,
           kitchenPrinterMode: this.$store.get('shop/kitchen_printer_mode'),
-          kitchenPrinterIp: this.$store.get('shop/kitchen_printer_ip'),
+          kitchenPrinterIp: this.$store.get('shop/kitchenPrintDestination') || this.$store.get('shop/kitchen_printer_ip'),
           dispatch: this.$store.dispatch,
         })
         if (outcome !== 'paid') return orderPrinted

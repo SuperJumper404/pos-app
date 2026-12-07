@@ -374,7 +374,7 @@ export default {
         const result = await sendCashierSettlementReceipt({
           payload: this.receiptPayload,
           smartPrint: this.shopInfo.smart_print_app,
-          printerIp: this.shopInfo.shop_printer_ip,
+          printerIp: this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip,
           dispatch: (...args) => generation === this.requestVersion && scope === this.userScope && !this._isDestroyed
             ? this.$store.dispatch(...args) : false,
         })

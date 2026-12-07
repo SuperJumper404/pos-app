@@ -678,7 +678,7 @@ export default {
       if (!this.canPrintClosureWithSmartPrint || this.printingClosure) return
       const { get, dispatch } = this.$store
       const reportType = this.detailTicketType
-      const printerIp = get('shop/shop_printer_ip')
+      const printerIp = get('shop/cashPrintDestination') || get('shop/shop_printer_ip')
       if (!String(printerIp || '').trim()) {
         dispatch('notifications/error', 'Renseignez l’adresse SmartPrint dans les réglages.')
         return
