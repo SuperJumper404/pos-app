@@ -1,6 +1,9 @@
 const {
   buildCheckoutItems,
   buildConfigurationSignature,
+  getLinkedChoiceConfigurations,
+  normalizeSelectedChoiceIds,
+  selectedChoicesForSteps,
 } = require('./customizations')
 const { roundPrice } = require('./price-functions')
 const { calculateDiscount } = require('./discount')
@@ -24,27 +27,16 @@ const deliveryOrderEditTotal = (subtotal, delivery) => {
   return roundPrice(discount.total + delivery.feeCents / 100)
 }
 
-const selectedObjects = (product, selectedIds) => {
-  const selected = new Set((selectedIds || []).map(Number))
-  const selections = []
-
-  for (const step of product.customization_steps || []) {
-    for (const choice of step.choices || []) {
-      if (!selected.has(Number(choice.product_step_choice_id))) continue
-      selections.push({
-        product_step_id: Number(step.product_step_id),
-        product_step_choice_id: Number(choice.product_step_choice_id),
-        step_name: step.name,
-        choice_name: choice.choice_name || choice.name,
-        extra_price: Number(choice.extra_price || 0),
-        choice_type: choice.choice_type,
-        linked_product_id: choice.linked_product_id || null,
-      })
-    }
-  }
-
-  return selections
-}
+const selectedObjects = (product, selectedIds) =>
+  selectedChoicesForSteps(product.customization_steps, selectedIds).map(({ step, choice }) => ({
+    product_step_id: Number(step.product_step_id),
+    product_step_choice_id: Number(choice.product_step_choice_id),
+    step_name: step.name,
+    choice_name: choice.choice_name || choice.name,
+    extra_price: Number(choice.extra_price || 0),
+    choice_type: choice.choice_type,
+    linked_product_id: choice.linked_product_id || null,
+  }))
 
 const snapshotSelections = (snapshots) =>
   (snapshots || []).map((snapshot) => ({
@@ -62,7 +54,16 @@ const snapshotSelections = (snapshots) =>
     ),
     choice_type: snapshot.choice_type,
     linked_product_id: snapshot.linked_product_id || null,
+    ...(Array.isArray(snapshot.selection_path) && { selection_path: snapshot.selection_path.slice() }),
+    ...(snapshot.step_position != null && { step_position: snapshot.step_position }),
+    ...(snapshot.choice_position != null && { choice_position: snapshot.choice_position }),
   }))
+
+const getEditableOrderChoiceIds = (item) => normalizeSelectedChoiceIds(
+  item.selected_product_step_choice_ids || (item.selections || []).map(
+    (selection) => selection.product_customization_step_choice_id
+  )
+)
 
 const editableOrderToCart = (editable = {}, products = []) =>
   (editable.items || []).map((item) => {
@@ -76,21 +77,25 @@ const editableOrderToCart = (editable = {}, products = []) =>
       })
     }
 
-    const selectedChoiceIds = (item.selections || [])
-      .map((selection) =>
-        Number(selection.product_customization_step_choice_id)
-      )
-      .filter((choiceId) => Number.isInteger(choiceId) && choiceId > 0)
-    const currentSelections = selectedObjects(product, selectedChoiceIds)
+    const selectedChoiceIds = getEditableOrderChoiceIds(item)
+    const linkedChoiceConfigurations = getLinkedChoiceConfigurations(item)
+    const configuredProduct = item.customization_steps
+      ? { ...product, customization_steps: item.customization_steps }
+      : product
+    const currentSelections = selectedObjects(configuredProduct, selectedChoiceIds)
     const selections =
       currentSelections.length === selectedChoiceIds.length &&
-      item.requires_reconfiguration !== true
+      item.requires_reconfiguration !== true &&
+      !(linkedChoiceConfigurations.length && item.historical_customizations?.length)
         ? currentSelections
         : snapshotSelections(item.historical_customizations)
 
     return {
-      ...product,
+      ...configuredProduct,
+      basePrice: product.price,
+      ...(item.customization_steps && { usesOrderCustomizationSteps: true }),
       selectedChoiceIds,
+      ...(linkedChoiceConfigurations.length && { linkedChoiceConfigurations }),
       selections,
       customizationList: selections.map((selection) => ({
         ...selection,
@@ -99,7 +104,8 @@ const editableOrderToCart = (editable = {}, products = []) =>
       })),
       configurationSignature: buildConfigurationSignature(
         product.id,
-        selectedChoiceIds
+        selectedChoiceIds,
+        linkedChoiceConfigurations
       ),
       qty: Number(item.quantity),
       price: roundPrice(item.unit_price),
@@ -129,6 +135,7 @@ module.exports = {
   canStartComplementaryOrder,
   canUseOrderEditModal,
   deliveryOrderEditTotal,
+  getEditableOrderChoiceIds,
   editableOrderToCart,
   cartToOrderEditPayload,
   isOrderEditDirty,

@@ -49,7 +49,9 @@
                   <div class="delivery-details__item">
                     <strong>{{ item.name || 'Article' }}</strong>
                     <ul v-if="item.customizations && item.customizations.length" class="delivery-details__options">
-                      <li v-for="(option, optionIndex) in item.customizations" :key="optionIndex">{{ option.step }} · {{ option.choice }}</li>
+                      <li v-for="(option, optionIndex) in item.customizations" :key="optionIndex">
+                        {{ option.step }} · {{ option.choice }}
+                      </li>
                     </ul>
                   </div>
                 </li>
@@ -82,7 +84,24 @@
 import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import OrderPaymentStatus from '@/components/orders/OrderPaymentStatus.vue'
 import OrderPreparationStatus from '@/components/orders/OrderPreparationStatus.vue'
+import { groupCustomizationSelections } from '@/helpers/customizations'
 const { deliveryAddressLabel, deliveryPhoneLink, deliveryMoney } = require('@/helpers/deliveryPresentation')
+
+const displayItemOptions = (options) => {
+  if (!Array.isArray(options)) return []
+  if (!options.some((option) => option.selection_path?.length > 1)) return options
+  const selections = options.map((option) => ({
+    selection_path: option.selection_path,
+    product_customization_step_choice_id: option.product_customization_step_choice_id,
+    step_name: option.step,
+    choice_name: option.choice,
+    unit_extra_price: option.unitExtraPrice,
+  }))
+  return groupCustomizationSelections(selections).flatMap((group) => {
+    const step = [group.context, group.stepName].filter(Boolean).join(' · ')
+    return group.choices.map((choice) => ({ step, choice: choice.name }))
+  })
+}
 const accessFields = [
   { key: 'complement', label: 'Complément' }, { key: 'apartment', label: 'Appartement' },
   { key: 'building', label: 'Bâtiment' }, { key: 'floor', label: 'Étage' }, { key: 'intercom', label: 'Interphone' },
@@ -107,7 +126,12 @@ export default {
     street() { return deliveryAddressLabel(this.address || undefined) },
     phoneUrl() { return deliveryPhoneLink(this.contact?.phone) },
     accessFields() { return this.address ? accessFields.filter(field => this.address[field.key]) : [] },
-    items() { return this.delivery?.items || [] },
+    items() {
+      return (this.delivery?.items || []).map((item) => ({
+        ...item,
+        customizations: displayItemOptions(item.customizations),
+      }))
+    },
     total() { return deliveryMoney(Math.round(Number(this.delivery?.financials?.grand_total ?? NaN) * 100)) },
     due() { return deliveryMoney(this.delivery?.remainingDueCents) },
   },

@@ -62,10 +62,11 @@
                 >
                   <div
                     v-for="(group, groupIndex) in customizationGroups(itm)"
-                    :key="`${group.stepName}-${groupIndex}`"
+                    :key="group.key || `${group.stepName}-${groupIndex}`"
                     class="mb-1"
                   >
                     <div class="text-caption font-weight-medium">
+                      <span v-if="group.context" class="grey--text">{{ group.context }} · </span>
                       {{ group.stepName }}
                     </div>
                     <v-chip
@@ -125,10 +126,11 @@
                 </p>
                 <div
                   v-for="(group, groupIndex) in customizationGroups(itm)"
-                  :key="`${group.stepName}-${groupIndex}`"
+                  :key="group.key || `${group.stepName}-${groupIndex}`"
                   class="mb-1"
                 >
                   <div class="text-caption font-weight-medium">
+                    <span v-if="group.context" class="grey--text">{{ group.context }} · </span>
                     {{ group.stepName }}
                   </div>
                   <v-chip

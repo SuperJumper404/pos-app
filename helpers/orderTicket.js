@@ -1,4 +1,5 @@
 const moment = require('moment')
+const { groupCustomizationSelections } = require('./customizations')
 
 const xmlEscape = (value) =>
   String(value == null ? '' : value)
@@ -55,10 +56,18 @@ const getCustomizationLabel = (choice = {}) => {
   return stepName ? `${stepName} : ${choiceName}` : choiceName
 }
 
-const customizationLines = (item = {}) =>
-  (Array.isArray(item.customizationList) ? item.customizationList : [])
-    .map(getCustomizationLabel)
-    .filter(Boolean)
+const customizationLines = (item = {}) => {
+  const choices = Array.isArray(item.customizationList) ? item.customizationList : []
+  if (!choices.some((choice) => choice.selection_path?.length > 1)) {
+    return choices.map(getCustomizationLabel).filter(Boolean)
+  }
+
+  return groupCustomizationSelections(choices).flatMap((group) => {
+    const label = [group.context?.replaceAll(' › ', ' / '), group.stepName]
+      .filter(Boolean).join(' / ')
+    return group.choices.map((choice) => label ? `${label} : ${choice.name}` : choice.name)
+  })
+}
 
 const getItemPrice = (item = {}) =>
   item.total === undefined || item.total === null ? item.price : item.total

@@ -6,14 +6,15 @@
     :class="{
       'choice-card--selected': selected,
       'choice-card--disabled': disabled,
+      'choice-card--repeatable': repeatable,
     }"
-    :aria-pressed="String(selected)"
-    :aria-disabled="String(disabled)"
-    role="button"
-    :tabindex="disabled ? -1 : 0"
+    :aria-pressed="repeatable ? null : String(selected)"
+    :aria-disabled="repeatable ? null : String(disabled)"
+    :role="repeatable ? null : 'button'"
+    :tabindex="repeatable ? null : disabled ? -1 : 0"
     @click="toggle"
-    @keydown.enter.prevent="toggle"
-    @keydown.space.prevent="toggle"
+    @keydown.enter.self.prevent="toggle"
+    @keydown.space.self.prevent="toggle"
   >
     <v-img
       :src="imageSrc"
@@ -21,7 +22,7 @@
       class="choice-card__image grey lighten-3"
     >
       <div class="pa-2 d-flex justify-space-between align-start">
-        <v-chip v-if="selected" small color="primary" dark>
+        <v-chip v-if="selected && !repeatable" small color="primary" dark>
           <v-icon left small>mdi-check-circle</v-icon>
           Sélectionné
         </v-chip>
@@ -43,6 +44,29 @@
         {{ priceLabel }}
       </div>
     </v-card-text>
+    <v-card-actions v-if="repeatable" class="justify-center pt-0">
+      <v-btn
+        icon
+        color="primary"
+        :disabled="disabled || quantity === 0"
+        :aria-label="`Retirer une portion de ${choiceName}`"
+        @click.stop="$emit('change-quantity', choiceId, -1)"
+      >
+        <v-icon>mdi-minus</v-icon>
+      </v-btn>
+      <span class="choice-card__quantity font-weight-bold text-center">
+        {{ quantity }}
+      </span>
+      <v-btn
+        icon
+        color="primary"
+        :disabled="disabled || !canAdd"
+        :aria-label="`Ajouter une portion de ${choiceName}`"
+        @click.stop="$emit('change-quantity', choiceId, 1)"
+      >
+        <v-icon>mdi-plus</v-icon>
+      </v-btn>
+    </v-card-actions>
   </v-card>
 </template>
 
@@ -61,6 +85,18 @@ export default {
     selected: {
       type: Boolean,
       default: false,
+    },
+    repeatable: {
+      type: Boolean,
+      default: false,
+    },
+    quantity: {
+      type: Number,
+      default: 0,
+    },
+    canAdd: {
+      type: Boolean,
+      default: true,
     },
   },
   computed: {
@@ -101,7 +137,7 @@ export default {
   },
   methods: {
     toggle() {
-      if (this.disabled || !Number.isInteger(this.choiceId)) return
+      if (this.repeatable || this.disabled || !Number.isInteger(this.choiceId)) return
       this.$emit('toggle', this.choiceId)
     },
   },
@@ -116,7 +152,16 @@ export default {
     transform 0.15s ease;
 }
 
-.choice-card:hover,
+.choice-card--repeatable {
+  cursor: default;
+}
+
+.choice-card__quantity {
+  min-width: 2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.choice-card:not(.choice-card--repeatable):not(.choice-card--disabled):hover,
 .choice-card:focus {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
   outline: none;

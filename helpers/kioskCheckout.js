@@ -3,6 +3,8 @@ const { loyaltyCheckoutFields } = require('./loyaltyCheckout')
 const {
   buildCheckoutItems,
   buildConfigurationSignature,
+  getLinkedChoiceConfigurations,
+  normalizeSelectedChoiceIds,
 } = require('./customizations')
 const {
   isCounterPaymentAllowed,
@@ -91,13 +93,8 @@ const getKioskOrderReference = (result = {}) => {
 }
 
 const buildKioskCartLine = (product = {}, customization = {}) => {
-  const selectedChoiceIds = Array.from(
-    new Set(
-      (customization.selectedChoiceIds || [])
-        .map(Number)
-        .filter((id) => Number.isInteger(id) && id > 0)
-    )
-  ).sort((left, right) => left - right)
+  const selectedChoiceIds = normalizeSelectedChoiceIds(customization.selectedChoiceIds)
+  const linkedChoiceConfigurations = getLinkedChoiceConfigurations(customization)
   const selections = (customization.selections || []).map((selection) => ({
     ...selection,
   }))
@@ -107,7 +104,9 @@ const buildKioskCartLine = (product = {}, customization = {}) => {
 
   return {
     ...product,
+    basePrice: product.price,
     selectedChoiceIds,
+    ...(linkedChoiceConfigurations.length && { linkedChoiceConfigurations }),
     selections,
     customizationList: selections.map((selection) => ({
       ...selection,
@@ -116,7 +115,8 @@ const buildKioskCartLine = (product = {}, customization = {}) => {
     })),
     configurationSignature: buildConfigurationSignature(
       product.id,
-      selectedChoiceIds
+      selectedChoiceIds,
+      linkedChoiceConfigurations
     ),
     price,
     qty: 1,

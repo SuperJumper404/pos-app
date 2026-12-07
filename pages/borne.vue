@@ -186,12 +186,23 @@
                     {{ item.qty }} x {{ formatCurrency(item.price) }}
                   </span>
                   <div
-                    v-if="item.customizationList && item.customizationList.length"
+                    v-if="item.linkedChoiceConfigurations && item.linkedChoiceConfigurations.length"
                     class="kiosk-cart-item-choices"
                   >
                     <span
-                      v-for="choice in item.customizationList"
-                      :key="choice.product_step_choice_id || choice.name"
+                      v-for="group in cartLineCustomizationGroups(item)"
+                      :key="group.key || group.stepId || group.stepName"
+                    >
+                      {{ group.context ? `${group.context} · ` : '' }}{{ group.choices.map((choice) => choice.name).join(', ') }}
+                    </span>
+                  </div>
+                  <div
+                    v-else-if="item.customizationList && item.customizationList.length"
+                    class="kiosk-cart-item-choices"
+                  >
+                    <span
+                      v-for="(choice, choiceIndex) in item.customizationList"
+                      :key="choiceIndex"
                     >
                       {{ choice.name }}
                     </span>
@@ -489,6 +500,7 @@
         <div v-if="selectedProduct" class="customization-dialog__content">
           <ProductCustomizationWizard
             v-model="selectedChoices"
+            :linked-choice-configurations.sync="linkedChoiceConfigurations"
             :product="selectedProduct"
             :product-image="selectedProduct.image ? productImageSrc(selectedProduct.image) : ''"
             show-product-details
@@ -594,7 +606,7 @@ import { terminalReaderLabel, terminalProvider, terminalPaymentMethod, terminalP
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
 import LoyaltyGiftRequest from '@/components/loyalty/LoyaltyGiftRequest.vue'
 import { completePhone } from '@/helpers/clientPhone'
-import { applyServerQuoteToCart } from '@/helpers/customizations'
+import { applyServerQuoteToCart, groupCustomizationSelections } from '@/helpers/customizations'
 import {
   buildOrderTicketPayload,
   sendOrderTicket,
@@ -648,6 +660,7 @@ export default {
       customizationDialog: false,
       selectedProduct: null,
       selectedChoices: [],
+      linkedChoiceConfigurations: [],
       checkoutErrorMessage: '',
       checkoutAlertType: 'error',
       checkoutLoading: null,
@@ -1144,6 +1157,9 @@ export default {
       const staticURL = this.$store.get('staticURL').replace(/\/+$/, '')
       return `${staticURL}/api/v1/imgcategories/${image}`
     },
+    cartLineCustomizationGroups(line) {
+      return groupCustomizationSelections(line.selections || line.customizationList)
+    },
     openProduct(product) {
       if (
         this.checkoutInteractionLocked ||
@@ -1154,6 +1170,7 @@ export default {
       }
       this.selectedProduct = product
       this.selectedChoices = []
+      this.linkedChoiceConfigurations = []
       this.customizationDialog = true
     },
     confirmCustomization(customization) {
@@ -1165,6 +1182,7 @@ export default {
       this.customizationDialog = false
       this.selectedProduct = null
       this.selectedChoices = []
+      this.linkedChoiceConfigurations = []
     },
     changeQuantity(index, delta) {
       if (this.checkoutInteractionLocked) return

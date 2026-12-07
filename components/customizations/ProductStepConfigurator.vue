@@ -32,12 +32,22 @@
       </div>
     </div>
 
+    <v-radio-group
+      :value="orderMode"
+      label="Ordre des étapes"
+      row
+      @change="changeOrderMode"
+    >
+      <v-radio label="Ordre partagé par défaut" value="default"></v-radio>
+      <v-radio label="Ordre personnalisé" value="custom"></v-radio>
+    </v-radio-group>
+
     <v-alert v-if="localValue.length === 0" text type="info">
       Ce produit ne contient aucune étape de personnalisation.
     </v-alert>
 
     <v-card
-      v-for="(configuredStep, stepIndex) in localValue"
+      v-for="(configuredStep, stepIndex) in orderedValue"
       :key="configuredStep.step_id"
       outlined
       class="mb-4"
@@ -46,6 +56,7 @@
         <span>{{ stepName(configuredStep) }}</span>
         <v-spacer></v-spacer>
         <v-btn
+          v-if="orderMode === 'custom'"
           icon
           :disabled="stepIndex === 0"
           aria-label="Monter l'étape"
@@ -54,6 +65,7 @@
           <v-icon>mdi-arrow-up</v-icon>
         </v-btn>
         <v-btn
+          v-if="orderMode === 'custom'"
           icon
           :disabled="stepIndex === localValue.length - 1"
           aria-label="Descendre l'étape"
@@ -97,7 +109,7 @@
               type="number"
               min="0"
               step="1"
-              @input="configurationChanged"
+              @input="configurationChanged()"
             ></v-text-field>
           </v-col>
           <v-col cols="12" sm="4">
@@ -107,7 +119,7 @@
               type="number"
               min="1"
               step="1"
-              @input="configurationChanged"
+              @input="configurationChanged()"
             ></v-text-field>
           </v-col>
           <v-col cols="12" sm="4">
@@ -116,7 +128,7 @@
               label="Étape active"
               color="success"
               inset
-              @change="configurationChanged"
+              @change="configurationChanged()"
             ></v-switch>
           </v-col>
         </v-row>
@@ -165,7 +177,7 @@
                   class="d-inline-flex"
                   hide-details
                   inset
-                  @change="configurationChanged"
+                  @change="configurationChanged()"
                 ></v-switch>
               </td>
               <td>
@@ -175,7 +187,7 @@
                   step="0.01"
                   suffix="€"
                   hide-details
-                  @input="configurationChanged"
+                  @input="configurationChanged()"
                 ></v-text-field>
               </td>
               <td class="text-right text-no-wrap">
@@ -245,6 +257,8 @@
 </template>
 
 <script>
+import { sortProductStepsByDefault } from '@/helpers/customizationStepOrder'
+
 const clone = (value) => JSON.parse(JSON.stringify(value || []))
 
 const isActive = (value) => ![false, 0, '0', 'false'].includes(value)
@@ -255,6 +269,10 @@ export default {
     value: {
       type: Array,
       default: () => [],
+    },
+    orderMode: {
+      type: String,
+      default: 'custom',
     },
     availableSteps: {
       type: Array,
@@ -278,6 +296,9 @@ export default {
     }
   },
   computed: {
+    orderedValue() {
+      return this.stepsInOrder(this.orderMode)
+    },
     someStepsCollapsed() {
       return this.localValue.some((step) => this.isStepCollapsed(step.step_id))
     },
@@ -406,9 +427,13 @@ export default {
       const activeChoiceCount = (step.choices || []).filter((choice) =>
         isActive(choice.active)
       ).length
-      if (Number.isInteger(minimum) && activeChoiceCount < minimum) {
+      const repeatable = this.libraryStep(step)?.allow_repeated_choices === true
+      const requiredChoices = repeatable ? Math.min(minimum, 1) : minimum
+      if (Number.isInteger(minimum) && activeChoiceCount < requiredChoices) {
         errors.push(
-          `Seulement ${activeChoiceCount} choix actif(s) pour un minimum de ${minimum}.`
+          repeatable
+            ? 'Activez au moins un choix pour cette étape.'
+            : `Seulement ${activeChoiceCount} choix actif(s) pour un minimum de ${minimum}.`
         )
       }
       return errors
@@ -421,8 +446,19 @@ export default {
         })
       })
     },
-    configurationChanged() {
-      const value = this.localValue.map((step, stepIndex) => ({
+    stepsInOrder(mode) {
+      return mode === 'default'
+        ? sortProductStepsByDefault(this.localValue, this.availableSteps)
+        : this.localValue
+    },
+    changeOrderMode(mode) {
+      if (mode === this.orderMode) return
+      this.localValue = this.orderedValue
+      this.$emit('update:order-mode', mode)
+      this.configurationChanged(mode)
+    },
+    configurationChanged(mode = this.orderMode) {
+      const value = this.stepsInOrder(mode).map((step, stepIndex) => ({
         ...step,
         position: stepIndex,
         choices: (step.choices || []).map((choice, choiceIndex) => ({
@@ -435,6 +471,7 @@ export default {
       this.emitValidity()
     },
     moveStep(index, offset) {
+      if (this.orderMode === 'default') return
       const target = index + offset
       if (target < 0 || target >= this.localValue.length) return
       const value = [...this.localValue]
@@ -453,8 +490,11 @@ export default {
       this.configurationChanged()
     },
     removeStep(index) {
-      const [step] = this.localValue.splice(index, 1)
+      const step = this.orderedValue[index]
       if (!step) return
+      this.localValue = this.localValue.filter(
+        (item) => item.step_id !== step.step_id
+      )
       this.collapsedStepIds = this.collapsedStepIds.filter(
         (id) => id !== step.step_id
       )

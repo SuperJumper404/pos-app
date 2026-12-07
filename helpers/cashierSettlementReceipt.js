@@ -60,9 +60,9 @@ const receiptCustomizationLines = (item = {}) =>
       (group.choices || []).map((choice) => {
         const choiceName = optionalText(choice.name)
         if (!choiceName) return ''
-        return group.stepName
-          ? `  - ${group.stepName} : ${choiceName}`
-          : `  - ${choiceName}`
+        const label = [group.context?.replaceAll(' › ', ' / '), group.stepName]
+          .filter(Boolean).join(' / ')
+        return label ? `  - ${label} : ${choiceName}` : `  - ${choiceName}`
       })
     )
     .filter(Boolean)

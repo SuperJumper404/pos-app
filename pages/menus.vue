@@ -662,11 +662,11 @@
                 >
                   <div
                     v-for="group in cartLineCustomizationGroups(itm)"
-                    :key="group.stepId || group.stepName"
+                    :key="group.key || group.stepId || group.stepName"
                     class="cart-item-customization-row"
                   >
                     <span class="cart-item-customization-step">
-                      {{ group.stepName }}
+                      {{ group.context ? `${group.context} · ${group.stepName}` : group.stepName }}
                     </span>
                     <span class="cart-item-customization-choice">
                       {{
@@ -1198,7 +1198,9 @@
       <ProductCustomizationWizard
         v-if="selectedItem"
         v-model="selectedChoiceIds"
+        :linked-choice-configurations.sync="linkedChoiceConfigurations"
         :product="selectedItem"
+        :initial-step-id="customizationStepId"
         @confirm="confirmCustomization"
         @cancel="closeCustomizationWizard"
       />
@@ -1242,6 +1244,10 @@ import Loading from '@/components/loading'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
 import price from '@/helpers/price'
 import {
+  buildCartCustomizationProduct,
+  findCartTargetForCheckoutError,
+  getLinkedChoiceConfigurations,
+  getSelectedChoiceIds,
   groupCustomizationSelections,
   mergeConfiguredCartLine,
   replaceConfiguredCartLine,
@@ -1310,6 +1316,9 @@ export default {
     previewItem: null,
     selectedItem: null,
     selectedChoiceIds: [],
+    linkedChoiceConfigurations: [],
+    customizationStepId: null,
+    customizationCatalogRequest: null,
     editingCartIndex: null,
     // config: config,
     alert: null,
@@ -1828,19 +1837,38 @@ export default {
     },
     closeCustomizationWizard() {
       this.customizationDialog = false
+      this.customizationCatalogRequest = null
       this.selectedItem = null
       this.selectedChoiceIds = []
+      this.linkedChoiceConfigurations = []
+      this.customizationStepId = null
       this.editingCartIndex = null
     },
-    editCartLine(lineIndex) {
+    editCartLine(lineIndex, productStepId = null, refreshCatalog = false) {
       if (this.expressIsDelivery && this.expressDeliveryLocked) return
       const line = this.cartItem[lineIndex]
-      if (!line || !(line.customization_steps || []).length) return
+      if (!line) return
 
-      this.editingCartIndex = lineIndex
-      this.selectedItem = { ...line }
-      this.selectedChoiceIds = [...(line.selectedChoiceIds || [])]
-      this.customizationDialog = true
+      const request = {}
+      this.customizationCatalogRequest = request
+      const openEditor = () => {
+        if (this._isDestroyed || this.customizationCatalogRequest !== request ||
+          this.cartItem[lineIndex] !== line || (this.expressIsDelivery && this.expressDeliveryLocked)) return
+        this.customizationCatalogRequest = null
+        const product = buildCartCustomizationProduct(line, this.dataProduct)
+        if (!product.customization_steps?.length && !line.customization_steps?.length) return
+
+        this.editingCartIndex = lineIndex
+        this.selectedItem = product
+        this.selectedChoiceIds = getSelectedChoiceIds(line)
+        this.linkedChoiceConfigurations = getLinkedChoiceConfigurations(line)
+        this.customizationStepId = productStepId
+        this.customizationDialog = true
+      }
+      if (refreshCatalog && !line.usesOrderCustomizationSteps) {
+        return this.$store.dispatch('products/getProducts', { preserveOnError: true }).then(openEditor)
+      }
+      openEditor()
     },
     confirmCustomization(customization) {
       if (this.expressIsDelivery && this.expressDeliveryLocked) return
@@ -1859,7 +1887,10 @@ export default {
       }))
       const line = {
         ...this.selectedItem,
+        basePrice: this.selectedItem.price,
         selectedChoiceIds: [...(customization.selectedChoiceIds || [])],
+        linkedChoiceConfigurations: getLinkedChoiceConfigurations(customization),
+        ...(sourceLine?.requiresReconfiguration && { requiresReconfiguration: false }),
         selections,
         customizationList: selections.map((selection) => ({
           ...selection,
@@ -2038,9 +2069,12 @@ export default {
       }
 
       if ((params.customization_steps || []).length > 0) {
+        this.customizationCatalogRequest = null
         this.selectedItem =
           this.dataProduct.find((product) => product.id === params.id) || params
         this.selectedChoiceIds = []
+        this.linkedChoiceConfigurations = []
+        this.customizationStepId = null
         this.customizationDialog = true
         return
       }
@@ -2227,6 +2261,7 @@ export default {
             ? result.error.message
             : 'Impossible d’envoyer la commande.'
         this.showAlert(message, 'error')
+        if (result?.error?.root_product_step_id) await this.recoverExpressCustomization(result.error)
         return
       }
       this.clearMenuCart()
@@ -2245,6 +2280,11 @@ export default {
       const orderNote = String(this.expressRemark || '').trim()
       if (orderNote) remarks.push(orderNote)
       return remarks.join('\n')
+    },
+    recoverExpressCustomization(error) {
+      const target = findCartTargetForCheckoutError(this.cartItem, error)
+      if (target) return this.editCartLine(target.lineIndex, target.productStepId, true)
+      return this.$store.dispatch('products/getProducts', { preserveOnError: true })
     },
     async printExpressReceipt(result, paymentMethod, checkoutContext = null) {
       const orderId = result && result.data && result.data.orderId
@@ -2344,6 +2384,7 @@ export default {
             ? result.error.message
             : 'Impossible d’envoyer la commande.'
         this.showAlert(message, 'error')
+        if (result?.error?.root_product_step_id) await this.recoverExpressCustomization(result.error)
         return
       }
       this.clearMenuCart()

@@ -966,6 +966,31 @@ test('personal stored address uses exact addressId and fresh customer proof; sta
   assert.deepEqual(f.calls[0].body, {})
 })
 
+test('address edits request a quote for the stored delivery order without supplying items', async () => {
+  const f = fixture(call => call.path.endsWith('/address-quote') ? { data: quote(400) } : null)
+  await f.dispatch('resetForShop', 7)
+  await f.dispatch('loadSettings')
+  const checkout = f.component({ value: 'delivery', addressOnly: true, editDeliveryId: '51' })
+  try {
+    await checkout.onResolved(proof('updated'))
+    const request = f.calls.find(call => call.path.endsWith('/deliveries/51/address-quote'))
+    assert.ok(request)
+    assert.deepEqual(request.body, { address_resolution_token: 'proof-updated' })
+    assert.equal(checkout.currentQuote.grandTotalCents, 2900)
+  } finally { checkout.$destroy() }
+})
+
+test('address-only edit retains the linked configurations of the stored line', () => {
+  const { computed } = load('components/delivery/DeliveryOrderEdit.vue').default
+  const configurations = [{ choice_id: 100, selected_product_step_choice_ids: [110] }]
+  assert.deepEqual(computed.deliveryEditCart.call({ deliveryEdit: { items: [{
+    product_id: 21, quantity: 2, selections: [{ product_customization_step_choice_id: 100 }],
+    linked_choice_configurations: configurations,
+  }] } }), [{
+    product_id: 21, quantity: 2, selected_product_step_choice_ids: [100], linked_choice_configurations: configurations,
+  }])
+})
+
 test('R3 one cent discount requires explicit new quote confirmation and blocks old Pay', async () => {
   const f = fixture(call => call.path.endsWith('/quotes') ? { data: call.body.discount.value ? quote(400, 1) : quote() } : null)
   await f.dispatch('resetForShop', 7)
@@ -1040,6 +1065,150 @@ test('lost response retry preserves exact proof/secret/key and rejects refresh o
   assert.equal(retried.ok, true)
   assert.deepEqual(f.calls[1].body, original)
   assert.equal(f.calls.length, 2)
+})
+
+test('a restored checkout retries the original linked selections after a lost response', async () => {
+  const pending = fixture(call => /orders\/checkout/.test(call.path) ? { lost: true } : null)
+  const tree = [{ choice_id: 100, selected_product_step_choice_ids: [110], linked_choice_configurations: [
+    { choice_id: 110, selected_product_step_choice_ids: [120] },
+  ] }]
+  const params = {
+    customer: 'Guest', servicePointId: 70, total: 29, payment: 'cash',
+    dataCart: [{ ...cart[0], selectedChoiceIds: [100], linkedChoiceConfigurations: tree }],
+    fulfillmentType: 'delivery', deliveryQuoteToken: 'quote-original', addressResolutionToken: 'proof-original',
+  }
+  assert.equal((await pending.store.dispatch('cart/checkoutOrder', params)).ok, false)
+  const original = pending.calls.find(call => /orders\/checkout/.test(call.path)).body
+  assert.deepEqual(original.items, [{
+    product_id: 21, quantity: 1, selected_product_step_choice_ids: [100], linked_choice_configurations: tree,
+  }])
+
+  const { parsePersistedState, serializePersistedState } = require('../helpers/persistedState')
+  const persisted = parsePersistedState(serializePersistedState({ cart: pending.store.state.cart }))
+  const reloaded = fixture(call => /orders\/checkout/.test(call.path) ? { data: { orderId: 91 } } : null)
+  reloaded.store.replaceState({ ...reloaded.store.state, cart: persisted.cart })
+  const otherTree = [{ ...tree[0], linked_choice_configurations: [{ choice_id: 110, selected_product_step_choice_ids: [121] }] }]
+  const changed = await reloaded.store.dispatch('cart/checkoutOrder', {
+    ...params, dataCart: [{ ...params.dataCart[0], linkedChoiceConfigurations: otherTree }],
+  })
+  assert.equal(changed.error.code, 'CHECKOUT_ATTEMPT_UNRESOLVED')
+  assert.equal(reloaded.calls.length, 0)
+  assert.equal((await reloaded.store.dispatch('cart/retryCheckout')).ok, true)
+  assert.deepEqual(reloaded.calls.find(call => /orders\/checkout/.test(call.path)).body, original)
+})
+
+test('reopening a persisted cart line restores linked choices and clears them when deselected', async () => {
+  const { methods } = load('pages/cart.vue').default
+  const configurations = [{ choice_id: 100, selected_product_step_choice_ids: [110] }]
+  const page = {
+    dataCart: [{
+      id: 21, qty: 1, price: 12, subtotal: 12,
+      selected_product_step_choice_ids: [100], linked_choice_configurations: configurations,
+      customization_steps: [{ product_step_id: 80 }],
+      selections: [{ extra_price: 1, selection_path: [0] }, { extra_price: 3, selection_path: [0, 0] }],
+    }],
+    roundPrice: Number,
+    resetCheckoutAttempt: () => true,
+    closeCartCustomization: methods.closeCartCustomization,
+    syncCartState(next) { this.dataCart = next },
+  }
+  methods.editCartLine.call(page, 0)
+  assert.equal(page.editingProduct.price, 8)
+  assert.deepEqual(page.editingSelectedChoiceIds, [100])
+  assert.deepEqual(page.editingLinkedChoiceConfigurations, configurations)
+  assert.notEqual(page.editingLinkedChoiceConfigurations[0], configurations[0])
+  await methods.confirmCartCustomization.call(page, { selectedChoiceIds: [], unitPrice: 8, selections: [] })
+  const { buildCheckoutItems } = require('../helpers/customizations')
+  assert.deepEqual(buildCheckoutItems(page.dataCart), [{ product_id: 21, quantity: 1, selected_product_step_choice_ids: [] }])
+  assert.deepEqual(page.editingLinkedChoiceConfigurations, [])
+})
+
+test('a nested minimum error repairs a legacy cart with refreshed catalog steps', async () => {
+  const { methods } = load('pages/cart.vue').default
+  const oldChoice = { product_step_choice_id: 100, choice_type: 'linked_product', linked_product_id: 22 }
+  const oldLine = {
+    id: 21, qty: 1, basePrice: 8, price: 9, subtotal: 9, selectedChoiceIds: [100],
+    customization_steps: [{ product_step_id: 80, choices: [oldChoice] }],
+  }
+  const child = { product_step_id: 90, minimum_choices: 1, choices: [{ product_step_choice_id: 110 }] }
+  const fresh = { id: 21, price: 10, customization_steps: [{
+    product_step_id: 80, choices: [{ ...oldChoice, linked_product_customization_steps: [child] }],
+  }] }
+  const { parsePersistedState, serializePersistedState } = require('../helpers/persistedState')
+  const { cart: { dataCart } } = parsePersistedState(serializePersistedState({ cart: { dataCart: [oldLine] } }))
+  let catalog = [oldLine]
+  let refreshes = 0
+  const page = {
+    dataCart,
+    $store: {
+      get: key => key === 'products/dataProduct' ? catalog : undefined,
+      dispatch(key) {
+        assert.equal(key, 'products/getProducts')
+        refreshes++
+        catalog = [fresh]
+        return Promise.resolve(true)
+      },
+    },
+    roundPrice: Number,
+    resetCheckoutAttempt: () => true,
+    editCartLine: methods.editCartLine,
+    closeCartCustomization: methods.closeCartCustomization,
+    syncCartState(next) { this.dataCart = next },
+  }
+  await methods.handleCheckoutError.call(page, {
+    code: 'CUSTOMIZATION_MIN_NOT_MET', product_id: 21, product_step_id: 90,
+    root_product_step_id: 80, root_product_step_choice_id: 100, message: 'Choisissez une sauce',
+  })
+  assert.equal(refreshes, 1)
+  assert.deepEqual(page.editingProduct.customization_steps, fresh.customization_steps)
+  assert.equal(page.editingProduct.price, 8)
+  assert.equal(page.recoveryStepId, 80)
+  await methods.confirmCartCustomization.call(page, {
+    selectedChoiceIds: [100], linkedChoiceConfigurations: [{ choice_id: 100, selected_product_step_choice_ids: [110] }],
+    unitPrice: 11, selections: [],
+  })
+  assert.deepEqual(page.dataCart[0].customization_steps, fresh.customization_steps)
+
+  page.dataCart = [{ ...oldLine, usesOrderCustomizationSteps: true }]
+  await methods.editCartLine.call(page, 0, 80, '', true)
+  assert.equal(refreshes, 1)
+  assert.deepEqual(page.editingProduct.customization_steps, oldLine.customization_steps)
+
+  const { methods: menuMethods } = load('pages/menus.vue').default
+  const menu = {
+    cartItem: dataCart,
+    dataProduct: [oldLine],
+    editCartLine: menuMethods.editCartLine,
+    $store: { dispatch(key) {
+      assert.equal(key, 'products/getProducts')
+      menu.dataProduct = [fresh]
+      return Promise.resolve(true)
+    } },
+  }
+  await menuMethods.recoverExpressCustomization.call(menu, {
+    product_id: 21, product_step_id: 90, root_product_step_id: 80, root_product_step_choice_id: 100,
+  })
+  assert.deepEqual(menu.selectedItem.customization_steps, fresh.customization_steps)
+  assert.equal(menu.customizationStepId, 80)
+})
+
+test('an ambiguous nested error refreshes the catalog without opening or changing a line', async () => {
+  const { methods } = load('pages/cart.vue').default
+  const line = { id: 21, qty: 1, selectedChoiceIds: [100], customization_steps: [{ product_step_id: 80 }] }
+  const dataCart = [line, { ...line }]
+  const refreshed = []
+  const page = {
+    dataCart,
+    $store: { dispatch(key) { refreshed.push(key); return Promise.resolve(true) } },
+    editCartLine: () => assert.fail('Checkout cannot identify the exact line to open'),
+  }
+  await methods.handleCheckoutError.call(page, {
+    code: 'CUSTOMIZATION_MIN_NOT_MET', product_id: 21, product_step_id: 90,
+    root_product_step_id: 80, root_product_step_choice_id: 100, message: 'Choisissez une sauce',
+  })
+  assert.deepEqual(refreshed, ['products/getProducts'])
+  assert.equal(page.dataCart, dataCart)
+  assert.equal(page.checkoutErrorMessage, 'Choisissez une sauce')
 })
 
 test('delivery quote changed is prewrite reprice, never uncertain/new payment; only confirmation replaces proofs', async () => {

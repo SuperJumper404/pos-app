@@ -75,6 +75,7 @@ export default {
     locked: { type: Boolean, default: false },
     hideMode: { type: Boolean, default: false },
     addressOnly: { type: Boolean, default: false },
+    editDeliveryId: { type: [Number, String], default: null },
     orderDialog: { type: Boolean, default: false },
     cashier: { type: Boolean, default: false },
     customerDraft: { type: Object, default: null },
@@ -109,7 +110,7 @@ export default {
       if (typeof meters !== 'number' || !Number.isFinite(meters) || meters < 0) return ''
       return `${new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(meters / 1000)} km`
     },
-    canChooseFee() { return this.cashier && !this.site },
+    canChooseFee() { return this.cashier && !this.site && this.editDeliveryId == null },
     canEditFee() { return this.canChooseFee && (this.recommendedFee !== null || Boolean(this.preview?.inRange)) },
     feeOverrideCents() {
       if (!this.canChooseFee || this.feeSelection === 'auto') return undefined
@@ -130,7 +131,7 @@ export default {
       return this.selectedAddressId ? `${this.bookContext}:${this.selectedAddressId}`
         : `${this.shopId}:${this.session ? this.account.epoch : 'guest'}:${this.actorEpoch}:new:${this.addressDraftVersion}`
     },
-    basis() { return JSON.stringify({ shop: this.shopId, cart: this.cart, discount: this.discount, resolution: this.resolution, account: this.session && this.session.customerId, feeOverrideCents: this.feeOverrideCents }) },
+    basis() { return JSON.stringify({ shop: this.shopId, editDeliveryId: this.editDeliveryId, cart: this.cart, discount: this.discount, resolution: this.resolution, account: this.session && this.session.customerId, feeOverrideCents: this.feeOverrideCents }) },
     canConfirmQuote() {
       return Boolean(!this.disabled && !this.locked && this.available && !this.loading && this.currentQuote && this.quotedBasis === this.basis)
     },
@@ -339,8 +340,13 @@ export default {
       const basis = this.basis
       this.error = ''
       this.loading = true
-      const result = await this.$store.dispatch('delivery/quote', { cart: this.cart, resolution: this.resolution, discount: this.discount,
-        ...(this.feeOverrideCents !== undefined && { deliveryFeeOverrideCents: this.feeOverrideCents }) })
+      const result = await this.$store.dispatch('delivery/quote', {
+        cart: this.cart,
+        resolution: this.resolution,
+        discount: this.discount,
+        editDeliveryId: this.editDeliveryId,
+        ...(this.feeOverrideCents !== undefined && { deliveryFeeOverrideCents: this.feeOverrideCents }),
+      })
       if (this._isDestroyed || sequence !== this.sequence || basis !== this.basis) return null
       this.loading = false
       this.currentQuote = result
