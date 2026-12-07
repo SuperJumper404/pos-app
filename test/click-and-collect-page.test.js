@@ -72,6 +72,7 @@ assert.ok(
 )
 
 const moduleRef = { exports: {} }
+let clockTimer
 const desktopOrderActionStyle =
   pageSource.match(/\.desktop-order-action\s*{(?<style>[\s\S]*?)\n}/)?.groups
     ?.style || ''
@@ -90,6 +91,14 @@ vm.runInNewContext(scriptMatch[1].replace('export default', 'module.exports ='),
   exports: moduleRef.exports,
   require: (request) => request === '@/helpers/shopHours' ? shopHours : require(request),
   console: { log() {} },
+  setTimeout(callback, delay) {
+    clockTimer = { callback, delay }
+    return clockTimer
+  },
+  clearTimeout(timer) {
+    assert.strictEqual(timer, clockTimer)
+    clockTimer = null
+  },
 })
 
 const page = moduleRef.exports
@@ -272,10 +281,23 @@ assert.strictEqual(
   'un restaurant sans horaires ne doit pas etre annonce ouvert'
 )
 
-const currentDayIndex = computed('currentDayIndex', {})
-assert.ok(
-  Number.isInteger(currentDayIndex) && currentDayIndex >= 0 && currentDayIndex <= 6,
-  "l'index du jour courant doit rester compatible avec les horaires du lundi au dimanche"
+const monday = new Date(2026, 11, 7, 22, 19)
+const currentDayIndex = computed('currentDayIndex', { hoursClock: monday })
+assert.strictEqual(currentDayIndex, 0)
+const eveningHours = {
+  currentDayIndex,
+  shopHours: [{ isOpen: true, from: '22:10', to: '22:20' }],
+}
+assert.strictEqual(
+  computed('isRestaurantOpen', { ...eveningHours, hoursClock: monday }),
+  true
+)
+assert.strictEqual(
+  computed('isRestaurantOpen', {
+    ...eveningHours,
+    hoursClock: new Date(2026, 11, 7, 22, 20),
+  }),
+  false
 )
 
 assert.strictEqual(
@@ -286,6 +308,13 @@ assert.strictEqual(page.methods.formatOpeningHours({ isOpen: false }), 'Ferm\u00
 assert.strictEqual(
   page.methods.formatOpeningHours({ isOpen: true, from: 9, to: 18 }),
   '09:00 - 18:00'
+)
+assert.strictEqual(
+  page.methods.formatOpeningHours({
+    isOpen: true,
+    periods: [{ from: 0, to: 0 }, { from: '22:10', to: 24 }],
+  }),
+  '22:10 - 24:00'
 )
 assert.strictEqual(
   page.methods.formatOpeningHours({
@@ -325,7 +354,7 @@ assert.strictEqual(
 )
 
 const dispatchedActions = []
-page.mounted.call({
+const mountedPage = {
   $route: { params: { shopId: '12', shopName: 'demo' } },
   $router: { push() {} },
   $store: {
@@ -333,7 +362,13 @@ page.mounted.call({
       dispatchedActions.push({ action, payload })
     },
   },
-})
+}
+mountedPage.updateHoursClock = page.methods.updateHoursClock.bind(mountedPage)
+page.mounted.call(mountedPage)
 assert.deepStrictEqual(dispatchedActions, [
   { action: 'shop/getShopInfoClickAndCollect', payload: '12' },
 ])
+assert.strictEqual(clockTimer.callback, mountedPage.updateHoursClock)
+assert.strictEqual(clockTimer.delay, 60000 - (mountedPage.hoursClock.getTime() % 60000))
+page.beforeDestroy.call(mountedPage)
+assert.strictEqual(clockTimer, null)

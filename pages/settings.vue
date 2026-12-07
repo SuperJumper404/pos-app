@@ -113,6 +113,15 @@
                     :key="periodIndex"
                     class="settings-hours-period"
                   >
+                    <ShopHourPicker
+                      v-model="period.from"
+                      label="De"
+                    />
+                    <ShopHourPicker
+                      v-model="period.to"
+                      label="À"
+                      allow-midnight
+                    />
                     <v-btn
                       v-if="day.periods.length > 1"
                       icon
@@ -122,30 +131,6 @@
                     >
                       <v-icon small>mdi-close</v-icon>
                     </v-btn>
-                <v-text-field
-                  v-model="period.from"
-                  class="settings-hours-time"
-                  hide-details
-                  single-line
-                  type="text"
-                  dense
-                  outlined
-                  suffix="H"
-                  label="De"
-                  @keypress="validateInput"
-                ></v-text-field>
-                <v-text-field
-                  v-if="day.isOpen"
-                  v-model="period.to"
-                  class="settings-hours-time"
-                  hide-details
-                  single-line
-                  outlined
-                  type="text"
-                  suffix="H"
-                  dense
-                  label="À"
-                ></v-text-field>
                   </div>
                   <v-btn
                     v-if="day.periods.length < 2"
@@ -159,7 +144,6 @@
                     Ajouter une plage
                   </v-btn>
                 </div>
-                <div v-else class="settings-hours-closed">Ferm&eacute;</div>
               </div>
             </div>
           </div>
@@ -349,60 +333,13 @@
         </v-col>
         <v-col cols="12" md="6">
           <v-card id="impression" outlined class="pa-4 fill-height settings-card">
-            <h3 class="mb-4 settings-section-title">
-              <v-icon small color="primary">mdi-printer-outline</v-icon>
-              Réglages de l'imprimante
-            </h3>
-            <div class="settings-printer-row">
-              <v-text-field
-                v-model="formShop.shop_printer_ip"
-                class="settings-field"
-                prepend-inner-icon="mdi-ip-network-outline"
-                label="Adresse IP de SmartPrint principal"
-                type="text"
-                :disabled="!formShop.smart_print_app"
-                :rules="[(v) => !formShop.smart_print_app || !!v || 'Adresse IP requise']"
-                required
-                dense
-                outlined
-              ></v-text-field>
-              <v-switch
-                v-model="formShop.smart_print_app"
-                class="mt-0"
-                label="Imprimer avec Smart Print App"
-                color="success"
-              ></v-switch>
-            </div>
-            <v-select
-              v-model="formShop.kitchen_printer_mode"
-              :items="kitchenPrinterModes"
-              label="Destination des tickets cuisine"
-              dense
-              outlined
-            ></v-select>
-            <v-text-field
-              v-if="formShop.kitchen_printer_mode === 'smartprint'"
-              v-model.trim="formShop.kitchen_printer_ip"
-              prepend-inner-icon="mdi-ip-network-outline"
-              label="Adresse IP du PC SmartPrint cuisine"
-              placeholder="192.168.1.20"
-              hint="Un seul PC garde SmartPrint actif. Les caisses du même réseau lui envoient les tickets cuisine."
-              :rules="[(value) => isKitchenPrinterIp(value) || 'Saisissez une adresse IPv4 locale.']"
-              persistent-hint
-              dense
-              outlined
-            ></v-text-field>
-            <div v-if="formShop.kitchen_printer_mode === 'cloud'" class="text-caption mb-3">
-              Dans Server Direct Print sur l’imprimante Epson, activez l’encodage URL et renseignez ces valeurs.
-              <div>URL <code>{{ staticURL }}/baseurl/api/v1/pullprintingjob?mode=epson-kitchen</code></div>
-              <div>ID <code>{{ kitchenPrinterShopId }}</code></div>
-            </div>
-            <v-switch
-              v-model="formShop.auto_print_order_tickets"
-              class="mt-0"
-              label="Imprimer automatiquement les tickets de commande validés"
-              color="success"
-            ></v-switch>
+            <PrinterSettings
+              :settings="printerSettings"
+              :save-settings="savePrinter"
+              :api-base="staticURL"
+              :shop-id="shopId"
+              :busy="!formReady || loadingBtn"
+            />
           </v-card>
         </v-col>
 
@@ -672,7 +609,7 @@
         </div>
         <div class="settings-actionbar__actions">
           <v-btn
-            :disabled="!isValue || !isDirty || !hasValidKitchenPrinter"
+            :disabled="!isValue || !isDirty || savingPrinter"
             :loading="loadingBtn"
             class="text-none"
             type="submit"
@@ -702,6 +639,8 @@ import Loading from '@/components/loading'
 import StripeTerminalReaders from '@/components/settings/StripeTerminalReaders'
 import MollieConnection from '@/components/settings/MollieConnection'
 import PaymentProviderSettings from '@/components/settings/PaymentProviderSettings'
+import ShopHourPicker from '@/components/settings/ShopHourPicker'
+import PrinterSettings from '@/components/settings/PrinterSettings'
 import formatdate from '@/helpers/formatdate'
 import {
   PAYMENT_METHOD_OPTIONS,
@@ -713,14 +652,15 @@ import {
   normalizeDiscountPercentages,
 } from '@/helpers/discount'
 import { SHOP_THEME_PRESETS, normalizeShopTheme } from '@/helpers/shopThemes'
-const { normalizeShopHours } = require('@/helpers/shopHours')
-const { isKitchenPrinterIp } = require('@/helpers/orderTicket')
+const { normalizeShopHours, validPeriods } = require('@/helpers/shopHours')
 export default {
   components: {
     Loading,
     StripeTerminalReaders,
     MollieConnection,
     PaymentProviderSettings,
+    ShopHourPicker,
+    PrinterSettings,
 
     // QrcodeVue,
   },
@@ -741,6 +681,7 @@ export default {
     isDirty: false,
     formReady: false,
     loadingBtn: false,
+    savingPrinter: false,
     shopId: localStorage.getItem('shopid'),
     copiedPublicUrlType: null,
     copyPublicUrlResetTimer: null,
@@ -757,11 +698,6 @@ export default {
     paymentProviderSettings: null,
     terminalProvider: null,
     imageUrl: null,
-    kitchenPrinterModes: [
-      { text: 'Réglage principal', value: 'default' },
-      { text: 'SmartPrint partagé sur le réseau', value: 'smartprint' },
-      { text: 'Epson Server Direct Print (cloud)', value: 'cloud' },
-    ],
     formShop: {
       shop_name: '',
       shop_description: '',
@@ -783,11 +719,6 @@ export default {
         twitter: '',
       },
       shop_profile_image: '',
-      shop_printer_ip: '',
-      smart_print_app: '',
-      kitchen_printer_mode: 'default',
-      kitchen_printer_ip: '',
-      auto_print_order_tickets: false,
       activate_tva: false,
       qr_payment_mode: 'stripe_before_order',
       shop_theme: normalizeShopTheme(),
@@ -842,9 +773,6 @@ export default {
     shop_status() {
       return this.$store.get('shop/shop_status')
     },
-    shop_printer_ip() {
-      return this.$store.get('shop/shop_printer_ip')
-    },
     shop_siret() {
       return this.$store.get('shop/shop_siret')
     },
@@ -863,18 +791,14 @@ export default {
     cash_register_number() {
       return this.$store.get('shop/cash_register_number')
     },
-    smart_print_app() {
-      return this.$store.get('shop/smart_print_app')
-    },
-    hasValidKitchenPrinter() {
-      return this.formShop.kitchen_printer_mode !== 'smartprint' ||
-        isKitchenPrinterIp(this.formShop.kitchen_printer_ip)
-    },
-    kitchenPrinterShopId() {
-      return this.$store.get('users/user')?.shopid
-    },
-    auto_print_order_tickets() {
-      return this.$store.get('shop/auto_print_order_tickets')
+    printerSettings() {
+      return {
+        shop_printer_ip: this.$store.get('shop/shop_printer_ip'),
+        smart_print_app: this.$store.get('shop/smart_print_app'),
+        kitchen_printer_mode: this.$store.get('shop/kitchen_printer_mode'),
+        kitchen_printer_ip: this.$store.get('shop/kitchen_printer_ip'),
+        auto_print_order_tickets: this.$store.get('shop/auto_print_order_tickets'),
+      }
     },
     activate_tva() {
       return this.$store.get('shop/activate_tva')
@@ -1044,18 +968,12 @@ export default {
           JSON.stringify(this.shop_social_media)
         )
         this.formShop.shop_profile_image = this.shop_profile_image
-        this.formShop.shop_printer_ip = this.shop_printer_ip
         this.formShop.shop_siret = this.shop_siret
         this.formShop.shop_naf = this.shop_naf
         this.formShop.shop_vat_number = this.shop_vat_number
         this.formShop.receipt_review_qr_url = this.receipt_review_qr_url
         this.formShop.receipt_review_qr_label = this.receipt_review_qr_label
         this.formShop.cash_register_number = this.cash_register_number
-        this.formShop.smart_print_app = this.smart_print_app
-        this.formShop.kitchen_printer_mode = this.$store.get('shop/kitchen_printer_mode')
-        this.formShop.kitchen_printer_ip = this.$store.get('shop/kitchen_printer_ip')
-        this.formShop.auto_print_order_tickets =
-          this.auto_print_order_tickets
         this.formShop.activate_tva = this.activate_tva
         this.formShop.qr_payment_mode = this.qr_payment_mode
         this.formShop.shop_theme = normalizeShopTheme(this.shop_theme)
@@ -1076,7 +994,15 @@ export default {
       })
   },
   methods: {
-    isKitchenPrinterIp,
+    async savePrinter(data) {
+      if (!this.formReady || this.loadingBtn || this.savingPrinter) return false
+      this.savingPrinter = true
+      try {
+        return await this.$store.dispatch('shop/updateShopInfo', { id: this.id, data })
+      } finally {
+        this.savingPrinter = false
+      }
+    },
     async copyPublicUrl(type) {
       const url =
         type === 'click-and-collect'
@@ -1140,7 +1066,22 @@ export default {
       }
     },
     async submitShopEdit() {
-      if (this.isValue && this.hasValidKitchenPrinter) {
+      if (this.isValue && !this.savingPrinter) {
+        const savedHours = normalizeShopHours(this.shop_hours)
+        const invalidDay = this.formShop.shop_hours.find((day, index) => {
+          if (!day.isOpen) return false
+          const savedDay = savedHours[index]
+          const changed = !savedDay?.isOpen
+            || JSON.stringify(day.periods) !== JSON.stringify(savedDay.periods)
+          return changed && validPeriods(day).length !== day.periods.length
+        })
+        if (invalidDay) {
+          this.$store.dispatch('notifications/error', {
+            message: `${invalidDay.dayName} : renseignez une heure de fermeture après l’ouverture pour chaque plage.`,
+          })
+          return
+        }
+
         this.loadingBtn = true
         this.formShop.shop_hours = normalizeShopHours(this.formShop.shop_hours)
         this.formShop.shop_payment_methods = normalizePaymentMethods(
@@ -1207,13 +1148,6 @@ export default {
         this.$store.dispatch('notifications/error', {
           message: 'JSON du theme invalide.',
         })
-      }
-    },
-    validateInput(event) {
-      const charCode = event.which ? event.which : event.keyCode
-      // Permet seulement les chiffres et interdit plus de 2 chiffres
-      if (charCode < 48 || charCode > 57 || event.target.value.length >= 2) {
-        event.preventDefault()
       }
     },
     addHourPeriod(day) {
@@ -1428,14 +1362,16 @@ export default {
 
 .settings-hours-row {
   align-items: center;
-  column-gap: 18px;
-  display: grid;
-  grid-template-columns: 112px 104px minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   min-height: 52px;
+  padding: 6px 0;
 }
 
 .settings-hours-day {
   color: var(--se-color-text, #121826);
+  flex: 0 0 80px;
   font-size: 0.95rem;
   font-weight: var(--se-weight-semibold, 600);
   line-height: 1.2;
@@ -1445,16 +1381,13 @@ export default {
 .settings-hours-switch {
   align-items: center;
   display: flex;
-}
-
-.settings-hours-time {
-  margin-top: 0 !important;
-  max-width: 72px;
+  flex: 0 0 78px;
 }
 
 .settings-hours-periods {
   align-items: center;
   display: flex;
+  flex: 1 1 238px;
   flex-wrap: wrap;
   gap: 6px 10px;
 }
@@ -1469,10 +1402,6 @@ export default {
   margin-left: 2px;
 }
 
-.settings-hours-closed {
-  grid-column: span 2;
-}
-
 .settings-hours-card ::v-deep .v-input--selection-controls {
   margin-top: 0;
   padding-top: 0;
@@ -1480,18 +1409,6 @@ export default {
 
 .settings-hours-card ::v-deep .v-input__slot {
   min-height: 36px !important;
-}
-
-.settings-hours-card ::v-deep .v-text-field__suffix {
-  color: var(--se-color-text, #121826);
-  padding-left: 4px;
-}
-
-.settings-printer-row {
-  align-items: start;
-  display: grid;
-  gap: 18px;
-  grid-template-columns: minmax(180px, 1fr) minmax(220px, 0.9fr);
 }
 
 .settings-social-grid {
@@ -1527,7 +1444,6 @@ export default {
 }
 
 @media (max-width: 960px) {
-  .settings-printer-row,
   .settings-social-grid {
     grid-template-columns: 1fr;
   }
@@ -1569,17 +1485,8 @@ export default {
     max-width: 100%;
   }
 
-  .settings-hours-row {
-    column-gap: 6px;
-    grid-template-columns: minmax(74px, 1fr) 86px minmax(0, 1fr);
-  }
-
   .settings-hours-day {
     font-size: 0.875rem;
-  }
-
-  .settings-hours-time {
-    max-width: 58px;
   }
 
   .settings-public-actions {

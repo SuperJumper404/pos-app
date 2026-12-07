@@ -17,24 +17,45 @@ const normalizeShopHours = (hours) => (Array.isArray(hours) ? hours : []).map((d
   periods: getDayPeriods(day),
 }))
 
+const timeInMinutes = (value) => {
+  if (typeof value !== 'number' && typeof value !== 'string') return null
+
+  const text = String(value).trim()
+  if (!text) return null
+
+  const clockTime = /^(\d{1,2}):([0-5]\d)$/.exec(text)
+  const minutes = clockTime
+    ? Number(clockTime[1]) * 60 + Number(clockTime[2])
+    : Number(text) * 60
+
+  return minutes >= 0 && minutes <= 1440 ? Math.round(minutes) : null
+}
+
+const formatShopTime = (value) => {
+  const minutes = timeInMinutes(value)
+  if (minutes === null) return ''
+
+  const hours = String(Math.floor(minutes / 60)).padStart(2, '0')
+  const remainder = String(minutes % 60).padStart(2, '0')
+  return `${hours}:${remainder}`
+}
+
 const validPeriods = (day) => getDayPeriods(day).filter((period) => {
-  const from = Number(period.from)
-  const to = Number(period.to)
-  return period.from !== ''
-    && period.to !== ''
-    && Number.isFinite(from)
-    && Number.isFinite(to)
-    && from >= 0
-    && to <= 24
-    && from < to
+  const from = timeInMinutes(period.from)
+  const to = timeInMinutes(period.to)
+  return from !== null && to !== null && from < to
 })
 
-const isHourInPeriods = (day, hour) => validPeriods(day).some((period) => (
-  hour >= Number(period.from) && hour < Number(period.to)
-))
+const isHourInPeriods = (day, time) => {
+  const minute = timeInMinutes(time)
+  return minute !== null && validPeriods(day).some((period) => (
+    minute >= timeInMinutes(period.from) && minute < timeInMinutes(period.to)
+  ))
+}
 
 module.exports = {
   MAX_DAILY_PERIODS,
+  formatShopTime,
   getDayPeriods,
   isHourInPeriods,
   normalizeShopHours,

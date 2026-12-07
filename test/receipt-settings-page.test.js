@@ -77,7 +77,7 @@ assert.ok(
   'La page reglages doit utiliser une grille stable pour les panneaux'
 )
 assert.ok(
-  /Horaires d'ouvertures[\s\S]*settings-hours-row[\s\S]*settings-hours-day[\s\S]*settings-hours-time/.test(
+  /Horaires d'ouvertures[\s\S]*settings-hours-row[\s\S]*settings-hours-day[\s\S]*<ShopHourPicker/.test(
     settingsSource
   ),
   'La section horaires doit utiliser une grille compacte dediee'
@@ -178,12 +178,12 @@ for (const heading of [
   "Informations de l'établissement",
   'Photo de votre établissement',
   "Horaires d'ouvertures",
-  "Réglages de l'imprimante",
   'Encaissement à table via mobile',
   'Réseaux Sociaux',
 ]) {
   assert.ok(settingsSource.includes(heading), `Groupe manquant: ${heading}`)
 }
+assert.match(settingsSource, /id="impression"[\s\S]*<PrinterSettings[\s\S]*:save-settings="savePrinter"/)
 assert.ok(
   (settingsSource.match(/<v-card(?: id="[^"]+")? outlined class="pa-4[^"]*"/g) || [])
     .length >= 7,
