@@ -44,9 +44,12 @@
           <v-list-item
             v-for="item in group.items"
             :key="`${group.key}-${item.routeName || item.name || item.title}`"
-            :to="item.to ? item.to : ''"
+            :to="item.moduleKey === 'website' ? undefined : item.to"
+            :tag="item.moduleKey === 'website' ? 'button' : undefined"
+            :type="item.moduleKey === 'website' ? 'button' : undefined"
             :title="item.title"
             :aria-label="navItemLabel(item)"
+            :aria-haspopup="item.moduleKey === 'website' || item.name === 'logout' ? 'dialog' : null"
             router
             exact
             active-class="side-nav-item--active"
@@ -59,7 +62,7 @@
                   miniVariant && groupIndex > 0 && item === group.items[0],
               },
             ]"
-            @click="item.name == 'logout' ? logout() : ''"
+            @click="onNavItemClick(item)"
           >
             <v-list-item-action class="side-nav-item__action">
               <span class="side-nav-item__icon">
@@ -196,8 +199,9 @@
           v-if="!isStaffUser"
           icon
           class="top-bar-icon-button top-bar-icon-button--danger"
-          aria-label="Deconnexion"
-          @click="logout"
+          aria-label="Déconnexion"
+          aria-haspopup="dialog"
+          @click="logoutDialog = true"
         >
           <v-icon>mdi-logout</v-icon>
         </v-btn>
@@ -209,6 +213,43 @@
       <!-- </v-container> -->
     </v-main>
     <AppNotifications />
+    <v-dialog
+      v-model="logoutDialog"
+      max-width="420"
+      :persistent="loggingOut"
+      aria-labelledby="logout-dialog-title"
+    >
+      <v-card class="se-modal">
+        <v-card-title id="logout-dialog-title" class="se-modal-title">
+          Voulez-vous vous déconnecter ?
+        </v-card-title>
+        <v-card-actions class="se-modal-actions">
+          <v-spacer />
+          <v-btn
+            outlined
+            class="se-modal-action se-modal-action--secondary text-none"
+            :disabled="loggingOut"
+            @click="logoutDialog = false"
+          >
+            Annuler
+          </v-btn>
+          <v-btn
+            depressed
+            color="error"
+            class="se-modal-action se-modal-action--danger text-none"
+            :loading="loggingOut"
+            :disabled="loggingOut"
+            @click="confirmLogout"
+          >
+            Se déconnecter
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+    <WebsiteConfirmDialog
+      :path="websitePath"
+      @close="websitePath = ''"
+    />
     <StandaloneTerminalDialog
       v-if="isStaffUser && !isKioskPage"
       v-model="terminalDialog"
@@ -220,6 +261,7 @@
 <script>
 import listdashboard from '@/helpers/listdashboard'
 import StandaloneTerminalDialog from '@/components/terminal/StandaloneTerminalDialog.vue'
+import WebsiteConfirmDialog from '@/components/navigation/WebsiteConfirmDialog.vue'
 import { operatorIdentity } from '@/store/delivery'
 const {
   canAccessModule: canUseModule,
@@ -235,7 +277,7 @@ const { isKioskRoute } = require('@/helpers/kioskAccess')
 const { attemptStorageKey, readAttempt, canUseStandaloneTerminal } = require('@/helpers/standaloneTerminal')
 const { terminalProvider } = require('@/helpers/stripeTerminal')
 export default {
-  components: { StandaloneTerminalDialog },
+  components: { StandaloneTerminalDialog, WebsiteConfirmDialog },
   mixins: [listdashboard],
   middleware: ['courier', 'delivery'],
   data() {
@@ -256,6 +298,9 @@ export default {
       pendingDeliveryCount: 0,
       terminalDialog: false,
       terminalRecovery: false,
+      websitePath: '',
+      logoutDialog: false,
+      loggingOut: false,
     }
   },
   computed: {
@@ -459,6 +504,10 @@ export default {
     if (typeof window !== 'undefined') window.removeEventListener('focus', this.syncTerminalAccess)
   },
   methods: {
+    onNavItemClick(item) {
+      if (item.name === 'logout') this.logoutDialog = true
+      if (item.moduleKey === 'website') this.websitePath = item.to
+    },
     navItemLabel(item) {
       if (item.routeName !== 'livraison' || !this.navigationBadges.livraison) return item.title
       const count = this.pendingDeliveryCount
@@ -563,10 +612,17 @@ export default {
     cartBtn() {
       this.$store.dispatch('setDialog', true)
     },
-    logout() {
-      const res = this.$store.dispatch('users/postLogout')
-      if (res) {
-        this.$router.push('/login')
+    async confirmLogout() {
+      if (!this.logoutDialog || this.loggingOut) return
+
+      this.loggingOut = true
+      try {
+        if (await this.$store.dispatch('users/postLogout')) {
+          this.logoutDialog = false
+          await this.$router.push('/login')
+        }
+      } finally {
+        this.loggingOut = false
       }
     },
   },
@@ -749,6 +805,11 @@ export default {
   line-height: 26px;
   padding: 12px 10px 4px !important;
   text-transform: none;
+}
+
+button.side-nav-item {
+  text-align: left;
+  width: 100%;
 }
 
 .side-nav-item {
