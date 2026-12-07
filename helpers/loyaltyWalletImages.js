@@ -7,12 +7,14 @@ async function decodeBlob(blob) {
   } finally { URL.revokeObjectURL(url) }
 }
 async function buildWalletImageVariants(blob, { kind, decodeImage = decodeBlob, createCanvas = () => document.createElement('canvas') } = {}) {
-  if (!['icon', 'logo', 'strip'].includes(kind)) throw new Error('Type de visuel invalide.')
+  const sizes = { icon: [38, 38], logo: [160, 50], strip: [375, 144], googleLogo: [660, 660] }
+  if (!Object.hasOwn(sizes, kind)) throw new Error('Type de visuel invalide.')
   const image = await decodeImage(blob)
   if (!image.width || !image.height) throw new Error('Image invalide.')
-  const [width, height] = { icon: [38, 38], logo: [160, 50], strip: [375, 144] }[kind]
+  const [width, height] = sizes[kind]
+  const variants = kind === 'googleLogo' ? 1 : 3
   const result = []
-  for (let scale = 1; scale <= 3; scale++) {
+  for (let scale = 1; scale <= variants; scale++) {
     const canvas = createCanvas(); canvas.width = width * scale; canvas.height = height * scale
     const ratio = Math.max(canvas.width / image.width, canvas.height / image.height)
     const sw = canvas.width / ratio; const sh = canvas.height / ratio

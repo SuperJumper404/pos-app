@@ -50,5 +50,61 @@ assert.ok(source.includes('mdi-printer'))
 assert.ok(source.includes('@click="printClosureDetail"'))
 assert.ok(source.includes('window.print()'))
 assert.ok(!source.includes("orders/getAllOrder"))
+assert.match(source, /@click="printClosureWithSmartPrint"/)
+assert.match(source, /Imprimer SmartPrint/)
 
-console.log('reports ticket z tests passed')
+const { buildClosurePrintJob, sendClosureToSmartPrint } = require('../helpers/cashClosureTicket')
+
+const closure = {
+  closure_number: 14,
+  opened_at: '2026-12-03T08:00:00Z',
+  closed_at: '2026-12-03T21:00:00Z',
+  closed_by_name: 'Zoé\u001b@',
+  total_revenue: '1234.56',
+  orders_count: 7,
+  payments_summary: [{ payment: 'Especes', orders_count: 3, total: '12.50' }],
+  vat_summary: [{ vat_rate: 10, total_ht: '100.00', total_vat: '10.00', total_ttc: '110.00' }],
+  reconciliation: { expected_cash_cents: 1250, declared_cash_cents: 1000, cash_difference_cents: -250 },
+  standalone_terminal_summary: { count: 2, total: '14.00' },
+}
+const shop = { name: 'Café & Resto', siret: '12345678901234' }
+const cashRows = [{ label: 'Remises physiques reçues en caisse', cents: 800 }]
+const job = buildClosurePrintJob({ closure, shop, cashRows })
+assert.equal(job.ticketType, 'caisse')
+assert.equal(job.ticketData.kind, 'cashier_receipt')
+assert.equal(job.ticketData.business.documentType, 'cash_closure')
+const textLines = job.ticketData.render.sections.flatMap(section => section.lines)
+  .filter(line => line.type === 'text').map(line => line.text)
+for (const value of ['Ticket Z #14', '1 234,56 EUR', 'Rapprochement de caisse', '-2,50 EUR',
+  'Paiements', 'TVA 10%', 'TPE autonomes', 'Remises physiques',
+  '8,00 EUR']) assert.ok(textLines.some(line => line.includes(value)), value)
+assert.ok(textLines.every(line => line.length <= 32 && !line.includes('\u001b')))
+assert.match(job.dataFormatXML, /Café &amp; Resto/)
+const escpos = Buffer.from(job.dataFormatESCPOS, 'base64')
+assert.deepEqual([...escpos.subarray(0, 5)], [27, 64, 27, 116, 16])
+assert.deepEqual([...escpos.subarray(-3)], [29, 86, 0])
+assert.throws(() => buildClosurePrintJob({ closure: { ...closure, closure_number: null } }), /clôturé/)
+
+async function checkSmartPrint() {
+  let submissions = 0
+  const options = { printerIp: ' 192.0.2.10 ', job }
+  const result = await sendClosureToSmartPrint({ ...options, fetchImplementation: async (url, request) => {
+    submissions++
+    assert.equal(url, 'http://192.0.2.10:8989/print')
+    assert.equal(request.method, 'POST')
+    assert.deepEqual(JSON.parse(request.body), job)
+    return { ok: true, json: async () => ({ success: true }) }
+  } })
+  assert.equal(submissions, 1)
+  assert.equal(result.partial, false)
+  const partial = await sendClosureToSmartPrint({
+    ...options, fetchImplementation: async () => ({ ok: true, json: async () => ({ success: true, partial: true }) }),
+  })
+  assert.equal(partial.partial, true)
+  await assert.rejects(sendClosureToSmartPrint({ ...options, fetchImplementation: async () => ({ ok: false }) }))
+  await assert.rejects(sendClosureToSmartPrint({ ...options, fetchImplementation: async () => {
+    throw new Error('device unavailable')
+  } }), /device unavailable/)
+  console.log('reports ticket z tests passed')
+}
+checkSmartPrint().catch(error => { console.error(error); process.exitCode = 1 })

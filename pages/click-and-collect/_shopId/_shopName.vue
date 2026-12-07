@@ -190,6 +190,7 @@
 
 <script>
 const {
+  formatShopTime,
   getDayPeriods,
   isHourInPeriods,
   validPeriods,
@@ -199,6 +200,8 @@ export default {
   layout: 'empty',
   data() {
     return {
+      hoursClock: new Date(),
+      hoursClockTimer: null,
       shopProfileImageFailed: false,
       loading: false,
       snackbar: false,
@@ -308,7 +311,7 @@ export default {
       )
     },
     currentDayIndex() {
-      const jsDay = new Date().getDay()
+      const jsDay = this.hoursClock.getDay()
       return jsDay === 0 ? 6 : jsDay - 1
     },
     isRestaurantOpen() {
@@ -318,7 +321,7 @@ export default {
         return false
       }
 
-      const currentHour = new Date().getHours()
+      const currentHour = this.hoursClock.getHours() + this.hoursClock.getMinutes() / 60
       return isHourInPeriods(today, currentHour)
     },
   },
@@ -335,40 +338,35 @@ export default {
       return
     }
 
+    this.updateHoursClock()
     this.$store.dispatch('shop/getShopInfoClickAndCollect', shopId)
   },
+  beforeDestroy() {
+    clearTimeout(this.hoursClockTimer)
+  },
   methods: {
+    updateHoursClock() {
+      this.hoursClock = new Date()
+      const delay = 60000 - (this.hoursClock.getTime() % 60000)
+      this.hoursClockTimer = setTimeout(this.updateHoursClock, delay)
+    },
     formatOpeningHours(day) {
       if (!day || !day.isOpen) {
         return 'Fermé'
       }
 
       const periods = validPeriods(day)
-      const hasClosedPeriod = getDayPeriods(day).some(
-        (period) => Number(period.from) === 0 && Number(period.to) === 0
-      )
-
-      if (
-        !periods.length && !hasClosedPeriod
-      ) {
-        return 'Horaires non renseign\u00E9s'
-      }
-
-      if (getDayPeriods(day).some(
-        (period) => Number(period.from) === 0 && Number(period.to) === 0
-      )) {
-        return 'Fermé'
+      if (!periods.length) {
+        const hasClosedPeriod = getDayPeriods(day).some(
+          (period) => formatShopTime(period.from) === '00:00'
+            && formatShopTime(period.to) === '00:00'
+        )
+        return hasClosedPeriod ? 'Fermé' : 'Horaires non renseignés'
       }
 
       return periods
-        .map((period) => {
-          const openingHour = Number(period.from)
-          const closingHour = Number(period.to)
-          return `${String(openingHour).padStart(2, '0')}:00 - ${String(
-            closingHour
-          ).padStart(2, '0')}:00`
-        })
-        .join(` ${String.fromCharCode(183)} `)
+        .map((period) => `${formatShopTime(period.from)} - ${formatShopTime(period.to)}`)
+        .join(' · ')
     },
     getDayName(day, index) {
       const weekDays = [

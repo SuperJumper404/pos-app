@@ -80,13 +80,17 @@ test('the rendered Wallet preview exposes numeric progress and preserves the res
   const definition = load('components/loyalty/LoyaltyCardEditor.vue').default
   const template = compiler.parseComponent(fs.readFileSync(path.join(__dirname, '../components/loyalty/LoyaltyCardEditor.vue'), 'utf8')).template.content
   const compiled = compiler.compileToFunctions(template)
-  const render = async rewards => {
+  const render = async (rewards, previewChanges) => {
     const instance = new Vue({ ...definition, ...compiled,
       components: { ImageCropper: { render: h => h('div') } },
       propsData: { program: { name: 'Le Bistrot', backgroundColor: '#173A32', foregroundColor: '#FFFFFF', rewards } },
       beforeCreate() { this.$store = { state: { loyalty: {} }, dispatch: () => Promise.resolve(null) } },
     })
     instance.stripPreview = 'https://example.test/original-restaurant-banner.png'
+    if (previewChanges) {
+      instance.backgroundColor = '#254D78'
+      instance.setArtwork('strip', new Blob(['cropped-banner'], { type: 'image/png' }))
+    }
     try { return await require('vue-server-renderer').createRenderer().renderToString(instance) }
     finally { instance.$destroy() }
   }
@@ -96,6 +100,10 @@ test('the rendered Wallet preview exposes numeric progress and preserves the res
   assert.match(html, /original-restaurant-banner\.png/)
   assert.match(html, /Dessert offert — 20 \/ 30 points/)
   assert(!html.includes('Prochain palier'))
+  const live = await render([{ name: 'Dessert offert', points: 30 }], true)
+  assert.match(live, /background-color:#254D78/)
+  assert.match(live, /src="blob:/)
+  assert(!live.includes('original-restaurant-banner.png'))
   const empty = await render([])
   assert(!empty.includes('role="progressbar"'))
   assert.match(empty, /récompense active/)
@@ -167,6 +175,7 @@ test('editor publishes a notification icon without requiring another logo or ban
       return { assetVersion: 'new-icon' }
     } },
   }
+  ctx.setArtwork = options.methods.setArtwork.bind(ctx)
   const oldImage = global.Image; const oldDocument = global.document
   global.Image = class { constructor() { this.width = 600; this.height = 600 } get src() { return this.source } set src(value) { this.source = value; this.onload() } }
   global.document = { createElement: () => ({ getContext: () => ({ drawImage() {} }), toBlob: callback => callback(new Blob(['png'])) }) }
@@ -174,6 +183,7 @@ test('editor publishes a notification icon without requiring another logo or ban
     await options.methods.publish.call(ctx)
     assert.match(ctx.message, /Visuel publié/)
     assert.equal(ctx.publishing, false)
+    assert.equal(ctx.icon, null)
   } finally { global.Image = oldImage; global.document = oldDocument }
   const source = fs.readFileSync(path.join(__dirname, '../components/loyalty/LoyaltyCardEditor.vue'), 'utf8')
   assert.match(source, /Icône des notifications Apple Wallet/)
