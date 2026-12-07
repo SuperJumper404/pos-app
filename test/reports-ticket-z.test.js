@@ -85,6 +85,24 @@ assert.deepEqual([...escpos.subarray(0, 5)], [27, 64, 27, 116, 16])
 assert.deepEqual([...escpos.subarray(-3)], [29, 86, 0])
 assert.throws(() => buildClosurePrintJob({ closure: { ...closure, closure_number: null } }), /clôturé/)
 
+const snapshot = {
+  opened_at: closure.opened_at,
+  closed_at: closure.closed_at,
+  total_revenue: closure.total_revenue,
+  orders_count: closure.orders_count,
+  payments_summary: closure.payments_summary,
+  vat_summary: closure.vat_summary,
+}
+const xJob = buildClosurePrintJob({ closure: snapshot, reportType: 'X', shop })
+assert.equal(xJob.ticketType, 'caisse')
+assert.equal(xJob.ticketData.business.documentType, 'cash_report')
+assert.equal(xJob.ticketData.business.closureNumber, undefined)
+assert.match(xJob.dataFormatXML, /Ticket X/)
+assert.match(xJob.dataFormatXML, /Période ouverte/)
+const xEscpos = Buffer.from(xJob.dataFormatESCPOS, 'base64')
+assert.match(xEscpos.toString('latin1'), /Total encaissé +1 234,56 EUR/)
+assert.deepEqual([...xEscpos.subarray(-3)], [29, 86, 0])
+
 async function checkSmartPrint() {
   let submissions = 0
   const options = { printerIp: ' 192.0.2.10 ', job }
