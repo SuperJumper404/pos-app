@@ -72,7 +72,7 @@ test('cash setting rejects duplicates and saves both named agents for distinct I
   vm.$destroy()
 })
 
-test('assigning an operator to a second cash printer moves the assignment', () => {
+test('an operator must be released from the first cash printer before assignment to a second', () => {
   const settings = {
     smart_print_app: true,
     cash_printer_destinations: [
@@ -84,7 +84,17 @@ test('assigning an operator to a second cash printer moves the assignment', () =
     settings, saveSettings: () => true, users: [{ id: 11, username: 'Caissier' }], usersLoaded: true,
   } })
   vm.openPrinter('cash')
-  vm.assignUsers(vm.draft.destinations[1], [11])
+  const [first, second] = vm.draft.destinations
+  const operator = vm.usersForDestination(second).find(user => user.id === 11)
+  assert.equal(operator.disabled, true)
+  assert.match(operator.username, /Caisse 1/)
+  assert.equal(vm.usersForDestination(first)[0].disabled, undefined)
+  vm.assignUsers(second, [11])
+  assert.deepEqual(Array.from(first.userIds), [11])
+  assert.deepEqual(Array.from(second.userIds), [])
+  vm.assignUsers(first, [])
+  assert.equal(vm.usersForDestination(second)[0].disabled, undefined)
+  vm.assignUsers(second, [11])
   assert.deepEqual(JSON.parse(JSON.stringify(vm.printerPatch.cash_printer_destinations)), [
     { name: 'Caisse 1', ip: '192.168.1.20' },
     { name: 'Caisse 2', ip: '192.168.1.21', userIds: [11] },

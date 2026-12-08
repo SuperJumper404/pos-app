@@ -96,9 +96,10 @@
                   v-if="draft.role === 'cash'"
                   class="printer-agent__users"
                   :value="agent.userIds"
-                  :items="users"
+                  :items="usersForDestination(agent)"
                   item-text="username"
                   item-value="id"
+                  item-disabled="disabled"
                   label="Utilisateurs affectés"
                   multiple chips deletable-chips small-chips
                   outlined dense
@@ -108,6 +109,7 @@
               </div>
               <template v-if="draft.role === 'cash'">
                 <p class="text-caption text--secondary mt-1">
+                  Pour changer l’imprimante d’un utilisateur, retirez d’abord son affectation actuelle.
                   La première imprimante est utilisée par les utilisateurs sans affectation.
                 </p>
                 <p v-if="!usersLoaded" class="text-caption text--secondary">
@@ -270,12 +272,20 @@ export default {
     addDestination() {
       this.draft.destinations.push({ name: '', ip: '', ...(this.draft.role === 'cash' && { userIds: [] }) })
     },
+    otherPrinterForUser(agent, userId) {
+      return this.draft.destinations.find(other => other !== agent &&
+        other.userIds.some(id => Number(id) === Number(userId)))
+    },
+    usersForDestination(agent) {
+      return this.users.map(user => {
+        const other = this.otherPrinterForUser(agent, user.id)
+        return other
+          ? { ...user, username: `${user.username} · ${other.name || 'Autre imprimante'}`, disabled: true }
+          : user
+      })
+    },
     assignUsers(agent, userIds) {
-      const assigned = new Set(userIds)
-      for (const other of this.draft.destinations) {
-        if (other !== agent) other.userIds = other.userIds.filter(id => !assigned.has(id))
-      }
-      agent.userIds = userIds
+      agent.userIds = userIds.filter(id => !this.otherPrinterForUser(agent, id))
     },
     destinationError(ip) {
       if (!ip) return ''
