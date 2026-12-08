@@ -7,6 +7,15 @@ const isLocalPrinterIp = (value) => {
     /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(ip)
 }
 
+function cashPrintDestinationForUser(shop, user) {
+  const destinations = shop.cash_printer_destinations
+  if (!destinations?.length) return shop.shop_printer_ip
+
+  const userId = user?.session_subject === 'service_point' ? null : Number(user?.id)
+  const assigned = userId > 0 && destinations.find(agent => agent.userIds?.includes(userId))
+  return [assigned || destinations[0]]
+}
+
 function requestSmartPrint(fetchPrint, destination, options) {
   if (!Array.isArray(destination)) {
     return fetchPrint(`http://${destination}:8989/print`, options)
@@ -44,4 +53,4 @@ function notifySmartPrint(dispatch, result) {
   return dispatch?.('notifications/success', 'Impression envoyée.', { root: true })
 }
 
-module.exports = { isLocalPrinterIp, requestSmartPrint, notifySmartPrint }
+module.exports = { cashPrintDestinationForUser, isLocalPrinterIp, requestSmartPrint, notifySmartPrint }

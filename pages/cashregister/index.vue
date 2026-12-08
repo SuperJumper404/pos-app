@@ -290,8 +290,12 @@ export default {
         smart_print_app: this.$store.get('shop/smart_print_app'),
       }
     },
+    cashDrawerPrinterIp() {
+      const destination = this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip
+      return Array.isArray(destination) ? destination[0]?.ip : destination
+    },
     canOpenCashDrawer() {
-      return Boolean(this.shopInfo.shop_printer_ip) &&
+      return Boolean(this.cashDrawerPrinterIp) &&
         [true, 1, '1', 'true'].includes(this.shopInfo.smart_print_app)
     },
     activeTables() {
@@ -543,7 +547,7 @@ export default {
       try {
         const sent = sendCashDrawerOpen({
           smartPrint: this.shopInfo.smart_print_app,
-          printerIp: this.shopInfo.shop_printer_ip,
+          printerIp: this.cashDrawerPrinterIp,
         })
         this.$store.dispatch(
           sent ? 'notifications/success' : 'notifications/error',

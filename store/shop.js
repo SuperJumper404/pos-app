@@ -4,6 +4,7 @@ import {
   normalizeDiscountPercentages,
 } from '../helpers/discount'
 import { normalizeShopTheme } from '../helpers/shopThemes'
+const { cashPrintDestinationForUser } = require('../helpers/smartPrint')
 const isEnabled = (value) => [true, 1, '1', 'true'].includes(value)
 
 function printerDestinations(value) {
@@ -56,7 +57,8 @@ export const state = () => ({
   stripe_account_id: '',
 })
 export const getters = {
-  cashPrintDestination: state => state.cash_printer_destinations?.length
+  cashPrintDestination: (state, getters, rootState) => cashPrintDestinationForUser(state, rootState.users?.user),
+  cashPrintGroup: state => state.cash_printer_destinations?.length
     ? state.cash_printer_destinations : state.shop_printer_ip,
   kitchenPrintDestination: state => state.kitchen_printer_destinations?.length
     ? state.kitchen_printer_destinations : state.kitchen_printer_ip,

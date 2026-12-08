@@ -92,7 +92,28 @@
                 >
                   <v-icon>mdi-minus-circle-outline</v-icon>
                 </v-btn>
+                <v-autocomplete
+                  v-if="draft.role === 'cash'"
+                  class="printer-agent__users"
+                  :value="agent.userIds"
+                  :items="users"
+                  item-text="username"
+                  item-value="id"
+                  label="Utilisateurs affectés"
+                  multiple chips deletable-chips small-chips
+                  outlined dense
+                  :disabled="saving || !usersLoaded"
+                  @input="assignUsers(agent, $event)"
+                />
               </div>
+              <template v-if="draft.role === 'cash'">
+                <p class="text-caption text--secondary mt-1">
+                  La première imprimante est utilisée par les utilisateurs sans affectation.
+                </p>
+                <p v-if="!usersLoaded" class="text-caption text--secondary">
+                  La liste des utilisateurs est indisponible. Rechargez les réglages pour modifier les affectations.
+                </p>
+              </template>
               <v-btn outlined color="primary" type="button" class="text-none" :disabled="saving" @click="addDestination">
                 <v-icon small left>mdi-plus</v-icon>
                 Ajouter une adresse
@@ -151,6 +172,8 @@ export default {
     saveSettings: { type: Function, required: true },
     apiBase: { type: String, default: '' },
     shopId: { type: [Number, String], default: '' },
+    users: { type: Array, default: () => [] },
+    usersLoaded: { type: Boolean, default: false },
     busy: { type: Boolean, default: false },
   },
   data: () => ({
@@ -203,7 +226,15 @@ export default {
         }
       }
       return mode === 'smartprint'
-        ? { smart_print_app: true, shop_printer_ip: ip, cash_printer_destinations: destinations }
+        ? {
+          smart_print_app: true,
+          shop_printer_ip: ip,
+          cash_printer_destinations: destinations.map(agent => ({
+            name: agent.name,
+            ip: agent.ip,
+            ...(agent.userIds?.length ? { userIds: agent.userIds } : {}),
+          })),
+        }
         : { smart_print_app: false }
     },
   },
@@ -221,18 +252,30 @@ export default {
       const savedIp = useKitchenSettings ? this.settings.kitchen_printer_ip : this.settings.shop_printer_ip
       const savedDestinations = useKitchenSettings
         ? this.settings.kitchen_printer_destinations : this.settings.cash_printer_destinations
+      const destinations = savedDestinations?.length
+        ? savedDestinations : [{ name: kitchen ? 'Cuisine' : 'Caisse', ip: String(savedIp || '').trim() }]
+      const availableUsers = new Set(this.users.map(user => user.id))
       this.draft = {
         role,
         mode: useKitchenSettings ? this.kitchenMode : cashMode,
-        destinations: savedDestinations?.length
-          ? savedDestinations.map(agent => ({ ...agent }))
-          : [{ name: kitchen ? 'Cuisine' : 'Caisse', ip: String(savedIp || '').trim() }],
+        destinations: destinations.map(agent => ({
+          name: agent.name,
+          ip: agent.ip,
+          ...(!kitchen && { userIds: (agent.userIds || []).filter(id => !this.usersLoaded || availableUsers.has(id)) }),
+        })),
         automatic: kitchen && (addingKitchen || this.automatic),
       }
       this.error = ''
     },
     addDestination() {
-      this.draft.destinations.push({ name: '', ip: '' })
+      this.draft.destinations.push({ name: '', ip: '', ...(this.draft.role === 'cash' && { userIds: [] }) })
+    },
+    assignUsers(agent, userIds) {
+      const assigned = new Set(userIds)
+      for (const other of this.draft.destinations) {
+        if (other !== agent) other.userIds = other.userIds.filter(id => !assigned.has(id))
+      }
+      agent.userIds = userIds
     },
     destinationError(ip) {
       if (!ip) return ''
@@ -274,6 +317,10 @@ export default {
 
 .printer-agent > .v-input {
   flex: 1 1 170px;
+}
+
+.printer-agent > .printer-agent__users {
+  flex-basis: 100%;
 }
 .printer-heading,
 .printer-row {

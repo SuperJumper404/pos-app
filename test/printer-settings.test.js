@@ -72,6 +72,27 @@ test('cash setting rejects duplicates and saves both named agents for distinct I
   vm.$destroy()
 })
 
+test('assigning an operator to a second cash printer moves the assignment', () => {
+  const settings = {
+    smart_print_app: true,
+    cash_printer_destinations: [
+      { name: 'Caisse 1', ip: '192.168.1.20', userIds: [11] },
+      { name: 'Caisse 2', ip: '192.168.1.21' },
+    ],
+  }
+  const vm = new Vue({ ...component, propsData: {
+    settings, saveSettings: () => true, users: [{ id: 11, username: 'Caissier' }], usersLoaded: true,
+  } })
+  vm.openPrinter('cash')
+  vm.assignUsers(vm.draft.destinations[1], [11])
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.printerPatch.cash_printer_destinations)), [
+    { name: 'Caisse 1', ip: '192.168.1.20' },
+    { name: 'Caisse 2', ip: '192.168.1.21', userIds: [11] },
+  ])
+  assert.deepEqual(Array.from(settings.cash_printer_destinations[0].userIds), [11])
+  vm.$destroy()
+})
+
 test('saving a cash printer without SmartPrint leaves the previous address and kitchen destination intact', async () => {
   const saved = []
   const vm = editor({ smart_print_app: 1, shop_printer_ip: '192.168.1.42' },

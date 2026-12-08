@@ -1557,7 +1557,7 @@ export default {
         const orderPrinted = sendOrderTicket({
           payload: orderPayload,
           smartPrint,
-          printerIp,
+          printerIp: this.shopInfo.service_point_printer_ip || this.$store.get('shop/cashPrintGroup') || this.shopInfo.shop_printer_ip,
           kitchenPrinterMode: this.$store.get('shop/kitchen_printer_mode'),
           kitchenPrinterIp: this.$store.get('shop/kitchenPrintDestination') || this.$store.get('shop/kitchen_printer_ip'),
           dispatch: this.$store.dispatch,
