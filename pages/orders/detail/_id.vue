@@ -1334,7 +1334,7 @@ export default {
                 fallbackPaymentMethod: paymentMethod,
               }),
               smartPrint: this.shopInfo.smart_print_app,
-              printerIp: this.shopInfo.shop_printer_ip,
+              printerIp: this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip,
               dispatch: this.$store.dispatch,
             })
           } catch (error) {
@@ -1373,9 +1373,9 @@ export default {
             shopInfo: this.shopInfo,
           }),
           smartPrint: this.shopInfo.smart_print_app,
-          printerIp: this.shopInfo.shop_printer_ip,
+          printerIp: this.$store.get('shop/cashPrintGroup') || this.shopInfo.shop_printer_ip,
           kitchenPrinterMode: this.$store.get('shop/kitchen_printer_mode'),
-          kitchenPrinterIp: this.$store.get('shop/kitchen_printer_ip'),
+          kitchenPrinterIp: this.$store.get('shop/kitchenPrintDestination') || this.$store.get('shop/kitchen_printer_ip'),
           dispatch: this.$store.dispatch,
         })
       } catch (error) {

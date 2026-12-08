@@ -1,7 +1,17 @@
 <template>
-  <v-card class="customization-wizard">
+  <ProductCustomizationWizard
+    v-if="linkedEditor"
+    :product="linkedEditor.product"
+    :value="linkedEditor.selectedIds"
+    :linked-choice-configurations="linkedEditor.configurations"
+    :parent-product-name="product.name || 'Produit parent'"
+    @confirm="confirmLinkedChoice"
+    @cancel="cancelLinkedChoice"
+  />
+  <v-card v-else class="customization-wizard">
     <v-card-title class="customization-wizard__header d-flex align-center se-modal-title">
       <div class="se-modal-title__copy">
+        <div v-if="parentProductName" class="text-caption grey--text">{{ parentProductName }}</div>
         <div class="se-modal-title__text">{{ product.name || 'Personnalisation' }}</div>
         <div v-if="!isProductOnly && !isSummary" class="text-caption grey--text">
           Étape {{ currentStepNumber }} / {{ visibleStepCount }}
@@ -10,12 +20,12 @@
       </div>
       <v-spacer></v-spacer>
       <div class="se-modal-title__meta text-right mr-2">
-        <div class="text-caption grey--text">{{ isProductOnly ? 'Prix' : 'Prix actuel' }}</div>
+        <div class="text-caption grey--text">{{ priceLabel }}</div>
         <div class="font-weight-bold primary--text">
           {{ formatCurrency(previewUnitPrice) }}
         </div>
       </div>
-      <v-btn icon aria-label="Fermer" @click="cancel">
+      <v-btn icon :aria-label="parentProductName ? 'Revenir au produit parent' : 'Fermer'" @click="cancel">
         <v-icon>mdi-close</v-icon>
       </v-btn>
     </v-card-title>
@@ -64,7 +74,12 @@
         <p v-if="currentStep.description" class="grey--text mb-2">
           {{ currentStep.description }}
         </p>
-        <p class="text-body-2 mb-4">{{ selectionInstruction }}</p>
+        <p class="text-body-2 mb-4">
+          {{ selectionInstruction }}
+          <span v-if="repeatCurrentStep" class="d-block mt-1" aria-live="polite">
+            {{ selectedForCurrentStep.length }} / {{ maximumChoices }} choix sélectionnés
+          </span>
+        </p>
 
         <v-alert
           v-if="blockingExplanation"
@@ -77,13 +92,57 @@
         </v-alert>
 
         <div class="customization-wizard__choice-grid">
-          <CustomizationChoiceCard
+          <div
             v-for="choice in currentStepChoices"
             :key="choice.product_step_choice_id"
-            :choice="choice"
-            :selected="isChoiceSelected(choice)"
-            @toggle="toggleChoice"
-          />
+            class="customization-wizard__choice"
+          >
+            <CustomizationChoiceCard
+              :choice="choice"
+              :selected="isChoiceSelected(choice)"
+              :repeatable="repeatCurrentStep"
+              :quantity="repeatCurrentStep ? choiceQuantity(choice) : 0"
+              :can-add="selectedForCurrentStep.length < maximumChoices"
+              @toggle="toggleChoice"
+              @change-quantity="changeChoiceQuantity"
+            />
+            <template v-if="hasLinkedOptions(choice) && choiceQuantity(choice) > 0">
+              <v-btn
+                v-if="choiceQuantity(choice) === 1"
+                text
+                small
+                color="primary"
+                class="text-none align-self-center mt-1"
+                @click="openLinkedChoice(choice, 0)"
+              >
+                Modifier les options
+              </v-btn>
+              <v-menu v-else offset-y>
+                <template #activator="{ on, attrs }">
+                  <v-btn
+                    text
+                    small
+                    color="primary"
+                    class="text-none align-self-center mt-1"
+                    v-bind="attrs"
+                    v-on="on"
+                  >
+                    Modifier les options
+                    <v-icon small right>mdi-chevron-down</v-icon>
+                  </v-btn>
+                </template>
+                <v-list dense>
+                  <v-list-item
+                    v-for="portion in choiceQuantity(choice)"
+                    :key="portion"
+                    @click="openLinkedChoice(choice, portion - 1)"
+                  >
+                    <v-list-item-title>Portion {{ portion }}</v-list-item-title>
+                  </v-list-item>
+                </v-list>
+              </v-menu>
+            </template>
+          </div>
         </div>
       </template>
 
@@ -92,6 +151,7 @@
         <CustomizationSummary
           :groups="summaryGroups"
           :unit-price="previewUnitPrice"
+          :total-label="parentProductName ? 'Suppléments' : 'Total'"
           editable
           show-total
           @edit="openStep"
@@ -123,8 +183,8 @@
         :disabled="!allStepsValid"
         @click="confirmCustomization"
       >
-        Ajouter au panier
-        <v-icon right>mdi-cart-plus</v-icon>
+        {{ parentProductName ? 'Valider les options' : 'Ajouter au panier' }}
+        <v-icon right>{{ parentProductName ? 'mdi-check' : 'mdi-cart-plus' }}</v-icon>
       </v-btn>
     </v-card-actions>
   </v-card>
@@ -133,24 +193,111 @@
 <script>
 import CustomizationChoiceCard from '@/components/products/CustomizationChoiceCard'
 import CustomizationSummary from '@/components/products/CustomizationSummary'
+import { parsePrice, roundPrice } from '@/helpers/price-functions'
 import {
   calculatePreviewUnitPrice,
   findStepIndexById,
   groupCustomizationSelections,
   nextVisibleStepIndex,
+  normalizeSelectedChoiceIds,
+  selectedChoicesForSteps,
   validateStep,
 } from '@/helpers/customizations'
 
 const isActive = (value) => ![false, 0, '0', 'false'].includes(value)
+const isChoiceAvailable = (choice) =>
+  Boolean(
+    choice && isActive(choice.active) &&
+    (choice.choice_type !== 'linked_product' || choice.available !== false)
+  )
 
-const normalizeIds = (values) =>
-  Array.from(
-    new Set(
-      (Array.isArray(values) ? values : [])
-        .map((value) => Number(value))
-        .filter((value) => Number.isInteger(value) && value > 0)
-    )
-  ).sort((left, right) => left - right)
+const linkedSteps = (choice) =>
+  choice?.choice_type === 'linked_product' &&
+  Array.isArray(choice.linked_product_customization_steps)
+    ? choice.linked_product_customization_steps
+    : []
+
+const configurationsForChoice = (configurations, choiceId) =>
+  (configurations || []).filter((entry) => Number(entry.choice_id) === choiceId)
+
+const configuredChoices = (steps, ids, configurations) => {
+  const occurrenceById = new Map()
+  const configurationsById = new Map()
+  for (const configuration of configurations || []) {
+    const id = Number(configuration.choice_id)
+    if (!configurationsById.has(id)) configurationsById.set(id, [])
+    configurationsById.get(id).push(configuration)
+  }
+  return selectedChoicesForSteps(steps, ids).map(({ step, choice }) => {
+    const id = Number(choice.product_step_choice_id)
+    const occurrence = occurrenceById.get(id) || 0
+    occurrenceById.set(id, occurrence + 1)
+    return {
+      step,
+      choice,
+      occurrence,
+      configuration: configurationsById.get(id)?.[occurrence],
+    }
+  })
+}
+
+const linkedConfigurationValid = (choice, configuration) => {
+  const steps = linkedSteps(choice)
+  const ids = normalizeSelectedChoiceIds(configuration?.selected_product_step_choice_ids)
+  if (!steps.length) return ids.length === 0
+
+  const entries = configuredChoices(steps, ids, configuration?.linked_choice_configurations)
+  if (entries.length !== ids.length || entries.some((entry) =>
+    !isActive(entry.step.active) || !isChoiceAvailable(entry.choice) ||
+    !linkedConfigurationValid(entry.choice, entry.configuration)
+  )) return false
+
+  return steps.filter((step) => isActive(step.active)).every((step) => {
+    const stepIds = entries
+      .filter((entry) => entry.step === step)
+      .map((entry) => entry.choice.product_step_choice_id)
+    return validateStep(step, stepIds).valid
+  })
+}
+
+const selectionRows = (steps, ids, configurations, parentPath = []) =>
+  configuredChoices(steps, ids, configurations).flatMap(({ step, choice, configuration }, index) => {
+    const path = [...parentPath, index]
+    const { linked_product_customization_steps: linked, ...option } = choice
+    const row = {
+      ...option,
+      product_step_choice_id: Number(choice.product_step_choice_id),
+      product_step_id: step.product_step_id,
+      step_id: step.step_id,
+      step_name: step.name || 'Personnalisation',
+      step_position: Number(step.position || 0),
+      choice_name: choice.choice_name || choice.name || 'Choix',
+      choice_position: Number(choice.position || 0),
+      ...(parentPath.length > 0 || configurations?.length ? { selection_path: path } : {}),
+    }
+    if (!configuration || !Array.isArray(linked)) return [row]
+    return [
+      row,
+      ...selectionRows(
+        linked,
+        configuration.selected_product_step_choice_ids,
+        configuration.linked_choice_configurations,
+        path
+      ),
+    ]
+  })
+
+const configurationsForSelectedChoices = (configurations, ids) => {
+  const quantities = new Map()
+  for (const id of ids) quantities.set(id, (quantities.get(id) || 0) + 1)
+  return (configurations || []).filter((configuration) => {
+    const id = Number(configuration.choice_id)
+    const quantity = quantities.get(id) || 0
+    if (!quantity) return false
+    quantities.set(id, quantity - 1)
+    return true
+  })
+}
 
 export default {
   name: 'ProductCustomizationWizard',
@@ -166,6 +313,14 @@ export default {
     value: {
       type: Array,
       default: () => [],
+    },
+    linkedChoiceConfigurations: {
+      type: Array,
+      default: () => [],
+    },
+    parentProductName: {
+      type: String,
+      default: '',
     },
     initialStepId: {
       type: [Number, String],
@@ -183,6 +338,8 @@ export default {
   data() {
     return {
       selectedChoiceIds: [],
+      selectedLinkedConfigurations: [],
+      linkedEditor: null,
       currentStepIndex: 0,
       descriptionExpanded: false,
     }
@@ -248,10 +405,15 @@ export default {
       if (this.isSummary || this.visibleStepCount === 0) return 100
       return (this.currentStepNumber / this.visibleStepCount) * 100
     },
+    priceLabel() {
+      if (this.parentProductName) return 'Suppléments'
+      return this.isProductOnly ? 'Prix' : 'Prix actuel'
+    },
     backButtonLabel() {
-      return this.isProductOnly || (this.currentStepNumber <= 1 && !this.isSummary)
-        ? 'Annuler'
-        : 'Retour'
+      if (this.isProductOnly || (this.currentStepNumber <= 1 && !this.isSummary)) {
+        return this.parentProductName ? 'Retour au produit parent' : 'Annuler'
+      }
+      return 'Retour'
     },
     currentStepChoices() {
       return this.currentStep
@@ -281,6 +443,12 @@ export default {
       return this.currentStep
         ? Math.max(1, Number(this.currentStep.maximum_choices) || 1)
         : 1
+    },
+    repeatCurrentStep() {
+      return (
+        this.currentStep?.allow_repeated_choices === true &&
+        this.maximumChoices > 1
+      )
     },
     selectedForCurrentStep() {
       const stepChoiceIds = new Set(
@@ -316,7 +484,10 @@ export default {
       const availableCount = this.currentStepChoices.filter((choice) =>
         this.choiceSelectable(choice)
       ).length
-      if (availableCount >= this.minimumChoices) return null
+      const enoughChoices = this.currentStep.allow_repeated_choices === true
+        ? availableCount > 0
+        : availableCount >= this.minimumChoices
+      if (enoughChoices && this.currentStep.available !== false) return null
       return 'Cette étape ne propose pas assez de choix disponibles. Ce produit ne peut pas être commandé pour le moment.'
     },
     validSelectedChoiceIds() {
@@ -325,31 +496,15 @@ export default {
       )
     },
     previewUnitPrice() {
-      return calculatePreviewUnitPrice(
-        this.product,
-        this.validSelectedChoiceIds
+      const currentPrice = calculatePreviewUnitPrice(this.product, this.validSelectedChoiceIds)
+      if (!this.selectedLinkedConfigurations?.length) return currentPrice
+      const nestedSupplements = this.selections.reduce((total, choice) =>
+        choice.selection_path?.length > 1 ? total + parsePrice(choice.extra_price) : total, 0
       )
+      return roundPrice(currentPrice + nestedSupplements)
     },
     selections() {
-      const selectedIds = new Set(this.validSelectedChoiceIds)
-      const selections = []
-      for (const step of this.steps) {
-        for (const choice of step.choices || []) {
-          const choiceId = Number(choice.product_step_choice_id)
-          if (!selectedIds.has(choiceId)) continue
-          selections.push({
-            ...choice,
-            product_step_choice_id: choiceId,
-            product_step_id: step.product_step_id,
-            step_id: step.step_id,
-            step_name: step.name || 'Personnalisation',
-            step_position: Number(step.position || 0),
-            choice_name: choice.choice_name || choice.name || 'Choix',
-            choice_position: Number(choice.position || 0),
-          })
-        }
-      }
-      return selections
+      return selectionRows(this.steps, this.validSelectedChoiceIds, this.selectedLinkedConfigurations)
     },
     allStepsValid() {
       return this.visibleStepIndexes.every((stepIndex) => {
@@ -362,12 +517,15 @@ export default {
         const selectedIds = this.validSelectedChoiceIds.filter((choiceId) =>
           choiceIds.has(choiceId)
         )
-        return validateStep(step, selectedIds).valid
+        return validateStep(step, selectedIds).valid && !this.incompleteLinkedChoice(step)
       })
     },
     confirmationPayload() {
       return {
         selectedChoiceIds: [...this.validSelectedChoiceIds],
+        ...(this.selectedLinkedConfigurations?.length && {
+          linkedChoiceConfigurations: this.selectedLinkedConfigurations,
+        }),
         unitPrice: this.previewUnitPrice,
         selections: this.selections.map((selection) => ({ ...selection })),
       }
@@ -379,13 +537,27 @@ export default {
       deep: true,
       handler(value) {
         this.selectedChoiceIds = this.sanitizeSelection(value)
+        this.selectedLinkedConfigurations = configurationsForSelectedChoices(
+          this.selectedLinkedConfigurations, this.selectedChoiceIds
+        )
+      },
+    },
+    linkedChoiceConfigurations: {
+      immediate: true,
+      deep: true,
+      handler(configurations) {
+        this.selectedLinkedConfigurations = configurationsForSelectedChoices(configurations, this.selectedChoiceIds)
       },
     },
     product: {
       immediate: true,
       handler() {
         this.descriptionExpanded = false
+        this.linkedEditor = null
         this.selectedChoiceIds = this.sanitizeSelection(this.value)
+        this.selectedLinkedConfigurations = configurationsForSelectedChoices(
+          this.linkedChoiceConfigurations, this.selectedChoiceIds
+        )
         this.resetWizardPosition()
       },
     },
@@ -395,15 +567,85 @@ export default {
   },
   methods: {
     choiceSelectable(choice) {
-      if (!choice || !isActive(choice.active)) return false
-      if (choice.choice_type === 'linked_product') {
-        return choice.available !== false
+      return isChoiceAvailable(choice)
+    },
+    hasLinkedOptions(choice) {
+      const steps = linkedSteps(choice)
+      return nextVisibleStepIndex(steps, -1) < steps.length
+    },
+    incompleteLinkedChoice(step) {
+      return configuredChoices([step], this.validSelectedChoiceIds, this.selectedLinkedConfigurations)
+        .find(({ choice, configuration }) => !linkedConfigurationValid(choice, configuration))
+    },
+    openLinkedChoice(choice, occurrence, selection = null) {
+      if (!this.choiceSelectable(choice) || !this.hasLinkedOptions(choice)) return
+      const choiceId = Number(choice.product_step_choice_id)
+      const configuration = configurationsForChoice(this.selectedLinkedConfigurations, choiceId)[occurrence]
+      this.linkedEditor = {
+        choiceId,
+        occurrence,
+        selection,
+        selectedIds: configuration?.selected_product_step_choice_ids || [],
+        configurations: configuration?.linked_choice_configurations || [],
+        product: {
+          id: choice.linked_product_id,
+          name: choice.choice_name || choice.name,
+          price: 0,
+          customization_steps: linkedSteps(choice),
+        },
       }
-      return true
+    },
+    cancelLinkedChoice() {
+      this.linkedEditor = null
+    },
+    confirmLinkedChoice(payload) {
+      if (!this.linkedEditor) return
+      const { choiceId, occurrence, selection } = this.linkedEditor
+      this.linkedEditor = null
+      if (selection) this.setSelection(selection)
+      const existing = configurationsForChoice(this.selectedLinkedConfigurations, choiceId)
+      while (existing.length <= occurrence) {
+        existing.push({
+          choice_id: choiceId,
+          selected_product_step_choice_ids: [],
+          linked_choice_configurations: [],
+        })
+      }
+      existing[occurrence] = {
+        choice_id: choiceId,
+        selected_product_step_choice_ids: payload.selectedChoiceIds,
+        linked_choice_configurations: payload.linkedChoiceConfigurations || [],
+      }
+      this.updateLinkedConfigurations([
+        ...this.selectedLinkedConfigurations.filter((entry) => Number(entry.choice_id) !== choiceId),
+        ...existing,
+      ])
+    },
+    updateLinkedConfigurations(configurations) {
+      this.selectedLinkedConfigurations = configurations
+      this.$emit('update:linkedChoiceConfigurations', configurations)
+    },
+    selectWithLinkedOptions(choice, selection) {
+      const choiceId = Number(choice.product_step_choice_id)
+      const existingCount = this.selectedChoiceIds.filter((id) => id === choiceId).length
+      const nextCount = selection.filter((id) => id === choiceId).length
+      if (nextCount > existingCount && this.hasLinkedOptions(choice)) {
+        this.openLinkedChoice(choice, existingCount, selection)
+      } else {
+        this.setSelection(selection)
+      }
     },
     sanitizeSelection(values) {
-      return normalizeIds(values).filter((choiceId) =>
-        this.selectableChoiceIds.has(choiceId)
+      const repeatableIds = new Set(
+        this.steps
+          .filter((step) => step.allow_repeated_choices === true)
+          .flatMap((step) =>
+            (step.choices || []).map((choice) => Number(choice.product_step_choice_id))
+          )
+      )
+      return normalizeSelectedChoiceIds(values).filter((id, index, ids) =>
+        this.selectableChoiceIds.has(id) &&
+        (id !== ids[index - 1] || repeatableIds.has(id))
       )
     },
     resetWizardPosition() {
@@ -429,6 +671,39 @@ export default {
       const normalizedSelection = this.sanitizeSelection(selection)
       this.selectedChoiceIds = normalizedSelection
       this.$emit('input', [...normalizedSelection])
+      if (this.selectedLinkedConfigurations?.length) {
+        const configurations = configurationsForSelectedChoices(
+          this.selectedLinkedConfigurations, normalizedSelection
+        )
+        if (configurations.length !== this.selectedLinkedConfigurations.length) {
+          this.updateLinkedConfigurations(configurations)
+        }
+      }
+    },
+    choiceQuantity(choice) {
+      const choiceId = Number(choice.product_step_choice_id)
+      return this.selectedForCurrentStep.filter((id) => id === choiceId).length
+    },
+    changeChoiceQuantity(choiceId, change) {
+      if (!this.repeatCurrentStep) return
+      const choice = this.currentStepChoices.find(
+        (candidate) => Number(candidate.product_step_choice_id) === choiceId
+      )
+      if (!this.choiceSelectable(choice)) return
+
+      if (
+        change === 1 &&
+        this.selectedForCurrentStep.length < this.maximumChoices
+      ) {
+        this.selectWithLinkedOptions(choice, [...this.selectedChoiceIds, choiceId])
+      } else if (change === -1) {
+        const index = this.selectedChoiceIds.lastIndexOf(choiceId)
+        if (index >= 0) {
+          this.setSelection(
+            this.selectedChoiceIds.filter((_, position) => position !== index)
+          )
+        }
+      }
     },
     toggleChoice(choiceId) {
       const normalizedChoiceId = Number(choiceId)
@@ -464,10 +739,23 @@ export default {
         selection = selection.concat(selectedInStep)
       }
 
-      this.setSelection(selection)
+      if (
+        this.maximumChoices === 1 &&
+        selectedInStep.includes(normalizedChoiceId) &&
+        this.hasLinkedOptions(choice)
+      ) {
+        this.openLinkedChoice(choice, 0)
+      } else {
+        this.selectWithLinkedOptions(choice, selection)
+      }
     },
     goForward() {
       if (this.continueDisabled) return
+      const incomplete = this.incompleteLinkedChoice(this.currentStep)
+      if (incomplete) {
+        this.openLinkedChoice(incomplete.choice, incomplete.occurrence)
+        return
+      }
       this.currentStepIndex = nextVisibleStepIndex(
         this.steps,
         this.currentStepIndex
@@ -510,7 +798,7 @@ export default {
             this.validSelectedChoiceIds.filter((choiceId) =>
               stepChoiceIds.has(choiceId)
             )
-          ).valid
+          ).valid || Boolean(this.incompleteLinkedChoice(step))
         })
         if (invalidIndex != null) this.currentStepIndex = invalidIndex
         return
@@ -564,6 +852,17 @@ export default {
   min-height: 0;
   overflow-y: auto;
   padding-top: 24px;
+}
+
+.customization-wizard__choice {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.customization-wizard__choice > .choice-card {
+  flex: 1 1 auto;
+  height: auto !important;
 }
 
 .customization-wizard__choice-grid {

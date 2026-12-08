@@ -5,6 +5,7 @@ const {
   formatReceiptProductLine,
   receiptHeaderLines,
 } = require('./cashierReceipt')
+const { requestSmartPrint, notifySmartPrint } = require('./smartPrint')
 const { groupCustomizationSelections } = require('./customizations')
 const { formatPrice, roundPrice } = require('./price-functions')
 const { CARD_TICKET_TITLE, cardTicketLines } = require('./cardTicket')
@@ -60,9 +61,9 @@ const receiptCustomizationLines = (item = {}) =>
       (group.choices || []).map((choice) => {
         const choiceName = optionalText(choice.name)
         if (!choiceName) return ''
-        return group.stepName
-          ? `  - ${group.stepName} : ${choiceName}`
-          : `  - ${choiceName}`
+        const label = [group.context?.replaceAll(' › ', ' / '), group.stepName]
+          .filter(Boolean).join(' / ')
+        return label ? `  - ${label} : ${choiceName}` : `  - ${choiceName}`
       })
     )
     .filter(Boolean)
@@ -299,7 +300,7 @@ const sendCashierSettlementReceipt = ({
     }
     let submission
     try {
-      submission = requestFetch(`http://${printerIp}:8989/print`, {
+      submission = requestSmartPrint(requestFetch, printerIp, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -313,6 +314,12 @@ const sendCashierSettlementReceipt = ({
       })
     } catch (error) {
       return Promise.resolve(failedPrintResult())
+    }
+    if (Array.isArray(printerIp)) {
+      return Promise.resolve(submission).then(async response => {
+        await notifySmartPrint(dispatch, response)
+        return response.partial ? { ok: true, status: 'partial' } : normalizePrintSubmission(response)
+      })
     }
     return normalizePrintSubmission(submission).then((result) => {
       if (result.ok && typeof dispatch === 'function') {

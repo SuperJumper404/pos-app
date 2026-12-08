@@ -97,6 +97,7 @@
           <button
             class="module-card module-card--secondary"
             type="button"
+            :aria-haspopup="module.moduleKey === 'website' ? 'dialog' : null"
             @click="goToModule(module)"
           >
             <span class="module-card__icon-wrap">
@@ -109,12 +110,17 @@
         </div>
       </div>
     </div>
+    <WebsiteConfirmDialog
+      :path="websitePath"
+      @close="websitePath = ''"
+    />
   </v-container>
 </template>
 
 <script>
 import Loading from '@/components/loading'
 import listdashboard from '@/helpers/listdashboard'
+import WebsiteConfirmDialog from '@/components/navigation/WebsiteConfirmDialog.vue'
 const {
   getAccessibleNavigationItems,
   getRoleLabel,
@@ -126,6 +132,7 @@ const { countPendingOrders } = require('@/helpers/orderNotifications')
 export default {
   components: {
     Loading,
+    WebsiteConfirmDialog,
   },
   mixins: [listdashboard],
   layout() {
@@ -140,6 +147,7 @@ export default {
       accessUser: 0,
       now: new Date(),
       clockTimer: null,
+      websitePath: '',
       moduleDescriptions: {
         statistics: 'Suivi du chiffre et activite',
         categories: 'Classer les produits',
@@ -292,6 +300,10 @@ export default {
   },
   methods: {
     goToModule(module) {
+      if (module.moduleKey === 'website') {
+        this.websitePath = module.to
+        return
+      }
       this.$router.push(module.to)
     },
     getModuleDescription(module) {

@@ -1,26 +1,94 @@
 const { parsePrice, roundPrice } = require('./price-functions')
 
-const normalizeNumericIds = (values) =>
-  Array.from(
-    new Set(
-      (Array.isArray(values) ? values : [])
-        .map((value) => Number(value))
-        .filter(
-          (value) =>
-            Number.isInteger(value) && Number.isFinite(value) && value > 0
-        )
+const normalizeSelectedChoiceIds = (values) =>
+  (Array.isArray(values) ? values : [])
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0)
+    .sort((left, right) => left - right)
+
+const normalizeLinkedChoiceConfigurations = (values) =>
+  (Array.isArray(values) ? values : [])
+    .filter((node) => Number.isInteger(Number(node?.choice_id)) && Number(node.choice_id) > 0)
+    .map((node) => {
+      const children = normalizeLinkedChoiceConfigurations(node.linked_choice_configurations)
+      return {
+        choice_id: Number(node.choice_id),
+        selected_product_step_choice_ids: normalizeSelectedChoiceIds(node.selected_product_step_choice_ids),
+        ...(children.length && { linked_choice_configurations: children }),
+      }
+    })
+
+const linkedChoiceConfigurationsForLine = (line) =>
+  line.linkedChoiceConfigurations ?? line.linked_choice_configurations
+
+const getLinkedChoiceConfigurations = (line) =>
+  normalizeLinkedChoiceConfigurations(linkedChoiceConfigurationsForLine(line))
+
+const compareText = (left, right) => (left < right ? -1 : Number(left > right))
+
+const compareLinkedChoiceConfigurations = (left, right) =>
+  compareText(JSON.stringify(left || []), JSON.stringify(right || []))
+
+// Optional skips may be tracked in the wizard, but the server gives them the flat identity.
+const canonicalizeLinkedChoiceConfigurations = (nodes) =>
+  nodes.filter((node) => node.selected_product_step_choice_ids.length)
+    .map(({ linked_choice_configurations: children, ...node }) => {
+      const linked = canonicalizeLinkedChoiceConfigurations(children || [])
+      return { ...node, ...(linked.length && { linked_choice_configurations: linked }) }
+    }).sort((left, right) =>
+      left.choice_id - right.choice_id ||
+      compareText(left.selected_product_step_choice_ids.join(','), right.selected_product_step_choice_ids.join(',')) ||
+      compareLinkedChoiceConfigurations(left.linked_choice_configurations, right.linked_choice_configurations)
     )
-  ).sort((left, right) => left - right)
+
+const selectedChoicesForSteps = (steps, selectedIds) => {
+  const counts = new Map()
+  for (const id of normalizeSelectedChoiceIds(selectedIds)) {
+    counts.set(id, (counts.get(id) || 0) + 1)
+  }
+
+  return (steps || []).flatMap((step) =>
+    (step.choices || []).flatMap((choice) => {
+      const count = counts.get(Number(choice.product_step_choice_id)) || 0
+      const occurrences = step.allow_repeated_choices === true
+        ? count
+        : Math.min(count, 1)
+      return Array.from({ length: occurrences }, () => ({ step, choice }))
+    })
+  )
+}
 
 const getSelectedChoiceIds = (line) =>
-  normalizeNumericIds(
+  normalizeSelectedChoiceIds(
     line.selectedChoiceIds || line.selected_product_step_choice_ids
   )
 
 const getProductId = (line) => Number(line.id || line.product_id)
 
+const cartLineBasePrice = (line) => {
+  if (line.basePrice != null) return roundPrice(line.basePrice)
+  const selections = line.selections || line.customizationList || []
+  const supplements = selections.reduce((total, choice) =>
+    total + parsePrice(choice.extra_price ?? choice.unit_extra_price ?? choice.price), 0
+  )
+  return roundPrice(parsePrice(line.price) - supplements)
+}
+
+const buildCartCustomizationProduct = (line, products) => {
+  const current = !line.usesOrderCustomizationSteps && Array.isArray(products) &&
+    products.find((product) => Number(product.id) === getProductId(line))
+  return {
+    ...line,
+    ...(Array.isArray(current?.customization_steps) && { customization_steps: current.customization_steps }),
+    price: cartLineBasePrice(line),
+  }
+}
+
 const validateStep = (step, selectedIds) => {
-  const selectedCount = normalizeNumericIds(selectedIds).length
+  const ids = normalizeSelectedChoiceIds(selectedIds)
+  const selectedCount = step.allow_repeated_choices === true
+    ? ids.length
+    : new Set(ids).size
   const minimumChoices = Number(step.minimum_choices) || 0
   const maximumChoices = Number(step.maximum_choices)
 
@@ -112,6 +180,13 @@ const editableStepId = (selection) => {
     : Number(stepId)
 }
 
+const getSelectionPath = (selection) =>
+  Array.isArray(selection?.selection_path) ? selection.selection_path : []
+
+const snapshotProductStepId = (selection) => selection && (
+  editableStepId(selection) ?? Number(selection.product_customization_step_id || 0)
+)
+
 const snapshotChoice = (selection, sourceIndex) => ({
   name:
     selectionText(selection.choice_name) ||
@@ -127,8 +202,57 @@ const snapshotChoice = (selection, sourceIndex) => ({
   position: numericPosition(
     firstDefined(selection.choice_position, selection.choicePosition)
   ),
+  choiceId:
+    selection.product_customization_step_choice_id ??
+    selection.product_step_choice_id,
   sourceIndex,
 })
+
+const selectionLabelsByPath = (snapshots) => {
+  const siblingsByChoice = new Map()
+  for (const { selection, index } of snapshots) {
+    const path = getSelectionPath(selection)
+    if (!path.length) continue
+    const { name, choiceId } = snapshotChoice(selection, index)
+    const key = JSON.stringify([path.slice(0, -1), choiceId ?? name])
+    if (!siblingsByChoice.has(key)) siblingsByChoice.set(key, [])
+    siblingsByChoice.get(key).push({ path, name, selection })
+  }
+
+  const labels = new Map()
+  for (const siblings of siblingsByChoice.values()) {
+    siblings.sort((left, right) => left.path[left.path.length - 1] - right.path[right.path.length - 1])
+    siblings.forEach(({ path, name, selection }, index) => {
+      labels.set(path.join('.'), {
+        label: siblings.length > 1 ? `${name} · Portion ${index + 1}` : name,
+        selection,
+      })
+    })
+  }
+  return labels
+}
+
+const summarizeSnapshotChoices = (choices) => {
+  const summaries = []
+  const byChoice = new Map()
+  for (const choice of choices) {
+    const { choiceId, name, price } = choice
+    const key = choiceId == null ? null : JSON.stringify([choiceId, name, price])
+    const match = byChoice.get(key)
+    if (match) {
+      match.quantity += 1
+    } else {
+      const summary = { name, price, quantity: 1 }
+      summaries.push(summary)
+      if (key !== null) byChoice.set(key, summary)
+    }
+  }
+
+  return summaries.map(({ name, price, quantity }) => ({
+    name: quantity > 1 ? `${quantity} × ${name}` : name,
+    price: roundPrice(price * quantity),
+  }))
+}
 
 const groupCustomizationSelections = (selections) => {
   const normalizedSelections = (Array.isArray(selections) ? selections : [])
@@ -148,15 +272,28 @@ const groupCustomizationSelections = (selections) => {
     return choices.length ? [{ stepName: 'Personnalisation', choices }] : []
   }
 
+  const hasNestedSelections = snapshots.some(({ selection }) => getSelectionPath(selection).length > 1)
+  const labelsByPath = hasNestedSelections ? selectionLabelsByPath(snapshots) : null
   const groupsByKey = new Map()
   for (const { selection, index } of snapshots) {
     const stepName = snapshotStepName(selection)
-    const groupKey = snapshotStepIdentity(selection, stepName)
+    const stepKey = snapshotStepIdentity(selection, stepName)
+    const parentPath = getSelectionPath(selection).slice(0, -1)
+    const isNested = parentPath.length > 0
+    const groupKey = isNested ? JSON.stringify([parentPath, stepKey]) : stepKey
     let group = groupsByKey.get(groupKey)
     if (!group) {
+      const rootStepId = isNested && snapshotProductStepId(labelsByPath.get(String(parentPath[0]))?.selection)
       group = {
         stepName,
-        stepId: editableStepId(selection),
+        stepId: isNested ? snapshotProductStepId(selection) || null : editableStepId(selection),
+        ...(isNested && {
+          key: groupKey,
+          context: parentPath.map((_, depth) =>
+            labelsByPath.get(parentPath.slice(0, depth + 1).join('.'))?.label
+          ).filter(Boolean).join(' › '),
+          ...(rootStepId && { rootStepId }),
+        }),
         position: numericPosition(
           firstDefined(selection.step_position, selection.stepPosition)
         ),
@@ -173,51 +310,45 @@ const groupCustomizationSelections = (selections) => {
     .filter((group) => group.choices.length)
     .sort(
       (left, right) =>
-        left.position - right.position || left.sourceIndex - right.sourceIndex
+        (!hasNestedSelections && left.position - right.position) ||
+        left.sourceIndex - right.sourceIndex
     )
     .map((group) => ({
       stepName: group.stepName,
       ...(group.stepId == null ? {} : { stepId: group.stepId }),
-      choices: group.choices
-        .slice()
-        .sort(
+      ...(group.key && { key: group.key, context: group.context }),
+      ...(group.rootStepId && { rootStepId: group.rootStepId }),
+      choices: summarizeSnapshotChoices(
+        group.choices.slice().sort(
           (left, right) =>
             left.position - right.position ||
             left.sourceIndex - right.sourceIndex
         )
-        .map(({ name, price }) => ({ name, price })),
+      ),
     }))
 }
 
 const calculatePreviewUnitPrice = (product, selectedIds) => {
-  const selectedChoiceIds = new Set(normalizeNumericIds(selectedIds))
-  const contextualChoices = new Map()
-
-  for (const step of product.customization_steps || []) {
-    for (const choice of step.choices || []) {
-      const choiceId = Number(choice.product_step_choice_id)
-      if (selectedChoiceIds.has(choiceId)) {
-        contextualChoices.set(choiceId, choice)
-      }
-    }
-  }
-
-  const supplementTotal = Array.from(contextualChoices.values()).reduce(
-    (total, choice) => total + parsePrice(choice.extra_price),
-    0
-  )
+  const supplementTotal = selectedChoicesForSteps(
+    product.customization_steps,
+    selectedIds
+  ).reduce((total, { choice }) => total + parsePrice(choice.extra_price), 0)
 
   return roundPrice(parsePrice(product.price) + supplementTotal)
 }
 
-const buildConfigurationSignature = (productId, selectedIds) =>
-  `${Number(productId)}:${normalizeNumericIds(selectedIds).join(',')}`
+const buildConfigurationSignature = (productId, selectedIds, linkedChoiceConfigurations) => {
+  const root = `${Number(productId)}:${normalizeSelectedChoiceIds(selectedIds).join(',')}`
+  const linked = canonicalizeLinkedChoiceConfigurations(normalizeLinkedChoiceConfigurations(linkedChoiceConfigurations))
+  return linked.length ? `${root}:${JSON.stringify(linked)}` : root
+}
 
 const mergeConfiguredCartLine = (cart, line) => {
   const selectedChoiceIds = getSelectedChoiceIds(line)
   const configurationSignature = buildConfigurationSignature(
     getProductId(line),
-    selectedChoiceIds
+    selectedChoiceIds,
+    linkedChoiceConfigurationsForLine(line)
   )
   let merged = false
 
@@ -225,7 +356,8 @@ const mergeConfiguredCartLine = (cart, line) => {
     const cartLineSelectedChoiceIds = getSelectedChoiceIds(cartLine)
     const cartLineSignature = buildConfigurationSignature(
       getProductId(cartLine),
-      cartLineSelectedChoiceIds
+      cartLineSelectedChoiceIds,
+      linkedChoiceConfigurationsForLine(cartLine)
     )
 
     if (cartLineSignature !== configurationSignature) {
@@ -278,32 +410,31 @@ const replaceConfiguredCartLine = (cart, lineIndex, line) => {
 }
 
 const buildCheckoutItems = (cart) =>
-  (Array.isArray(cart) ? cart : []).map((line) => ({
-    product_id: getProductId(line),
-    quantity: Number(line.qty || line.quantity),
-    selected_product_step_choice_ids: getSelectedChoiceIds(line),
-  }))
+  (Array.isArray(cart) ? cart : []).map((line) => {
+    const linked = canonicalizeLinkedChoiceConfigurations(getLinkedChoiceConfigurations(line))
+    return {
+      product_id: getProductId(line),
+      quantity: Number(line.qty || line.quantity),
+      selected_product_step_choice_ids: getSelectedChoiceIds(line),
+      ...(linked.length && { linked_choice_configurations: linked }),
+    }
+  })
 
 const normalizedText = (value) => (value == null ? '' : String(value).trim())
 
 const buildCheckoutPayloadSignature = (input = {}) => {
-  const items = buildCheckoutItems(input.dataCart)
-    .map((item) => ({
-      product_id: Number(item.product_id),
-      quantity: Number(item.quantity),
-      selected_product_step_choice_ids: normalizeNumericIds(
-        item.selected_product_step_choice_ids
-      ),
-    }))
-    .sort((left, right) => {
-      if (left.product_id !== right.product_id) {
-        return left.product_id - right.product_id
-      }
-      const leftChoices = left.selected_product_step_choice_ids.join(',')
-      const rightChoices = right.selected_product_step_choice_ids.join(',')
-      const choiceOrder = leftChoices.localeCompare(rightChoices)
-      return choiceOrder || left.quantity - right.quantity
-    })
+  const items = buildCheckoutItems(input.dataCart).sort((left, right) => {
+    if (left.product_id !== right.product_id) {
+      return left.product_id - right.product_id
+    }
+    const leftChoices = left.selected_product_step_choice_ids.join(',')
+    const rightChoices = right.selected_product_step_choice_ids.join(',')
+    const choiceOrder = leftChoices.localeCompare(rightChoices)
+    return choiceOrder || compareLinkedChoiceConfigurations(
+      left.linked_choice_configurations,
+      right.linked_choice_configurations
+    ) || left.quantity - right.quantity
+  })
   const customer = input.customer
   const customerName =
     customer && typeof customer === 'object' ? customer.name : customer
@@ -337,7 +468,8 @@ const applyServerQuoteToCart = (cart, serverQuote) => {
     quoteBySignature.set(
       buildConfigurationSignature(
         item.product_id,
-        item.selected_choice_ids || item.selected_product_step_choice_ids
+        item.selected_choice_ids || item.selected_product_step_choice_ids,
+        item.linked_choice_configurations
       ),
       item
     )
@@ -347,7 +479,8 @@ const applyServerQuoteToCart = (cart, serverQuote) => {
     const selectedChoiceIds = getSelectedChoiceIds(line)
     const configurationSignature = buildConfigurationSignature(
       getProductId(line),
-      selectedChoiceIds
+      selectedChoiceIds,
+      linkedChoiceConfigurationsForLine(line)
     )
     const quote = quoteBySignature.get(configurationSignature)
     if (!quote) {
@@ -356,15 +489,33 @@ const applyServerQuoteToCart = (cart, serverQuote) => {
 
     const price = roundPrice(quote.unit_price)
     const qty = Number(line.qty || quote.quantity || 0)
+    const hasLinkedCustomization = linkedChoiceConfigurationsForLine(line)?.length ||
+      selectedChoicesForSteps(line.customization_steps, selectedChoiceIds).some(
+        ({ choice }) => choice.linked_product_customization_steps?.length
+      )
+    const basePrice = quote.base_price ?? (hasLinkedCustomization
+      ? cartLineBasePrice({ ...line, price, basePrice: null })
+      : undefined)
     return {
       ...line,
       configurationSignature,
       selectedChoiceIds,
+      ...(basePrice == null ? {} : { basePrice: roundPrice(basePrice) }),
       price,
       qty,
       subtotal: roundPrice(price * qty),
     }
   })
+}
+
+const rootProductStepId = (selection, selections) => {
+  const path = getSelectionPath(selection)
+  if (path.length <= 1) return snapshotProductStepId(selection)
+  const root = selections.find((candidate) => {
+    const candidatePath = getSelectionPath(candidate)
+    return candidatePath.length === 1 && candidatePath[0] === path[0]
+  })
+  return snapshotProductStepId(root)
 }
 
 const findCartTargetForCheckoutError = (cart, error) => {
@@ -379,6 +530,8 @@ const findCartTargetForCheckoutError = (cart, error) => {
   const choiceId = positiveIdOrZero(
     details.product_step_choice_id || details.choice_id
   )
+  const serverRootStepId = positiveIdOrZero(details.root_product_step_id)
+  const serverRootChoiceId = positiveIdOrZero(details.root_product_step_choice_id)
   const targets = new Map()
   const addTarget = (lineIndex, stepId) => {
     const normalizedStepId = Number(stepId)
@@ -389,7 +542,7 @@ const findCartTargetForCheckoutError = (cart, error) => {
     })
   }
 
-  if (productStepId > 0 || choiceId > 0) {
+  if (productStepId > 0 || choiceId > 0 || serverRootStepId > 0) {
     normalizedCart.forEach((line, lineIndex) => {
       if (productId > 0 && getProductId(line) !== productId) return
       const selections = Array.isArray(line.selections) ? line.selections : []
@@ -400,20 +553,25 @@ const findCartTargetForCheckoutError = (cart, error) => {
       if (choiceId > 0) {
         const matchingSelections = selections.filter(
           (selection) =>
-            Number(selection.product_step_choice_id) === choiceId &&
+            Number(selection.product_step_choice_id ?? selection.product_customization_step_choice_id) === choiceId &&
             (productStepId <= 0 ||
-              Number(selection.product_step_id) === productStepId)
+              snapshotProductStepId(selection) === productStepId)
         )
-        matchingSelections.forEach((selection) =>
-          addTarget(lineIndex, productStepId || selection.product_step_id)
-        )
-        return
+        if (matchingSelections.length) {
+          matchingSelections.forEach((selection) =>
+            addTarget(lineIndex, rootProductStepId(selection, selections) || serverRootStepId)
+          )
+          return
+        }
+        if (!serverRootStepId) return
       }
 
+      const stepId = serverRootStepId || productStepId
       if (
-        steps.some((step) => Number(step.product_step_id) === productStepId)
+        steps.some((step) => Number(step.product_step_id) === stepId) &&
+        (!serverRootChoiceId || getSelectedChoiceIds(line).includes(serverRootChoiceId))
       ) {
-        addTarget(lineIndex, productStepId)
+        addTarget(lineIndex, stepId)
       }
     })
   } else if (Array.isArray(details.shortages)) {
@@ -428,7 +586,7 @@ const findCartTargetForCheckoutError = (cart, error) => {
         .filter((selection) =>
           shortageIds.has(Number(selection.linked_product_id))
         )
-        .forEach((selection) => addTarget(lineIndex, selection.product_step_id))
+        .forEach((selection) => addTarget(lineIndex, rootProductStepId(selection, selections)))
     })
   }
 
@@ -542,6 +700,12 @@ const serializeProductCustomizationConfig = (config) => {
 }
 
 module.exports = {
+  normalizeSelectedChoiceIds,
+  getSelectedChoiceIds,
+  getLinkedChoiceConfigurations,
+  selectedChoicesForSteps,
+  cartLineBasePrice,
+  buildCartCustomizationProduct,
   validateStep,
   calculatePreviewUnitPrice,
   buildConfigurationSignature,

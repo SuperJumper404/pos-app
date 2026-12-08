@@ -33,7 +33,12 @@
       color="success"
       inset
     ></v-switch>
-    <slot></slot>
+    <v-checkbox
+      v-model="form.allow_repeated_choices"
+      label="Autoriser plusieurs fois le même choix"
+      :disabled="saving"
+    ></v-checkbox>
+    <slot :allow-repeated-choices="form.allow_repeated_choices"></slot>
     <div class="d-flex justify-end" :class="{ 'se-modal-actions': showCancel }">
       <v-btn
         v-if="showCancel"
@@ -88,6 +93,7 @@ export default {
         name: '',
         description: '',
         active: true,
+        allow_repeated_choices: false,
       },
     }
   },
@@ -100,6 +106,7 @@ export default {
           name: (value && value.name) || '',
           description: (value && value.description) || '',
           active: value ? value.active !== false : true,
+          allow_repeated_choices: value?.allow_repeated_choices === true,
         }
       },
     },
@@ -112,6 +119,10 @@ export default {
         description: this.form.description
           ? this.form.description.trim()
           : null,
+      }
+      const previouslyAllowed = this.value?.allow_repeated_choices === true
+      if (!this.value || this.form.allow_repeated_choices !== previouslyAllowed) {
+        data.allow_repeated_choices = this.form.allow_repeated_choices
       }
       if (this.showActive) data.active = this.form.active
       this.$emit('save', data)

@@ -381,14 +381,26 @@ export const actions = {
     } catch (failure) { if (scope.current()) throw asError(failure); return null }
     finally { scope.stop() }
   },
-  async quote({ state, commit }, { cart, resolution, discount = { type: 'none', value: 0 }, deliveryFeeOverrideCents }) {
+  async quote({ state, commit }, { cart, resolution, discount = { type: 'none', value: 0 }, deliveryFeeOverrideCents, editDeliveryId }) {
     commit('QUOTE_START')
     const { epoch, quoteSequence } = state
     try {
-      const result = unwrap(await api(this).request({ method: 'post', path: '/delivery/quotes', body: {
-        items: buildCheckoutItems(cart), address_resolution_token: resolution.addressResolutionToken, discount,
-        ...(deliveryFeeOverrideCents !== undefined && { delivery_fee_override_cents: deliveryFeeOverrideCents }),
-      } }))
+      const address = { address_resolution_token: resolution.addressResolutionToken }
+      const request = editDeliveryId == null
+        ? {
+            path: '/delivery/quotes',
+            body: {
+              ...address,
+              items: buildCheckoutItems(cart),
+              discount,
+              ...(deliveryFeeOverrideCents !== undefined && { delivery_fee_override_cents: deliveryFeeOverrideCents }),
+            },
+          }
+        : {
+            path: `/deliveries/${encodeURIComponent(editDeliveryId)}/address-quote`,
+            body: address,
+          }
+      const result = unwrap(await api(this).request({ method: 'post', ...request }))
       if (epoch !== state.epoch || quoteSequence !== state.quoteSequence) return null
       if (!result || result.shopId !== state.shopId || !Number.isSafeInteger(result.grandTotalCents)) throw new Error('Devis invalide.')
       commit('QUOTE', result)

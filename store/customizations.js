@@ -18,19 +18,17 @@ const getErrorMessage = (error) =>
   (error.response && error.response.data && error.response.data.message) ||
   'Une erreur est survenue.'
 
-const saveStepProducts = async (axios, dispatch, { id, productIds }, method) => {
+const saveStepCatalog = async (axios, dispatch, { path, method, data, refreshSteps }) => {
   try {
     const response = await axios.request({
       method,
-      url: `/baseurl/api/v1/customization-steps/${id}/products`,
-      data: { product_ids: productIds },
+      url: `/baseurl/api/v1/customization-steps/${path}`,
+      data,
       headers: authorizationHeaders(),
     })
-    const refreshed = await dispatch(
-      'products/getProducts',
-      { preserveOnError: true },
-      { root: true }
-    )
+    const refreshes = [dispatch('products/getProducts', { preserveOnError: true }, { root: true })]
+    if (refreshSteps) refreshes.push(dispatch('getSteps', { preserveOnError: true }))
+    const refreshed = (await Promise.all(refreshes)).every(Boolean)
     dispatch(
       refreshed ? 'notifications/success' : 'notifications/warning',
       refreshed
@@ -44,6 +42,13 @@ const saveStepProducts = async (axios, dispatch, { id, productIds }, method) => 
     return false
   }
 }
+
+const saveStepProducts = (axios, dispatch, { id, productIds }, method) =>
+  saveStepCatalog(axios, dispatch, {
+    method,
+    path: `${id}/products`,
+    data: { product_ids: productIds },
+  })
 
 const mutationOptions = (params) => ({
   refresh: !params || params.refresh !== false,
@@ -130,6 +135,23 @@ export const actions = {
       dispatch('set/message', getErrorMessage(error))
       return null
     }
+  },
+
+  saveDefaultOrder({ dispatch }, stepIds) {
+    return saveStepCatalog(this.$axios, dispatch, {
+      method: 'patch',
+      path: 'default-order',
+      data: { step_ids: stepIds },
+      refreshSteps: true,
+    })
+  },
+
+  applyDefaultOrder({ dispatch }, productIds) {
+    return saveStepCatalog(this.$axios, dispatch, {
+      method: 'post',
+      path: 'apply-default-order',
+      data: { product_ids: productIds },
+    })
   },
 
   attachStepToProducts({ dispatch }, params) {

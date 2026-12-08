@@ -1415,7 +1415,7 @@ export default {
         const printResult = await sendCashierSettlementReceipt({
           payload,
           smartPrint: this.shopInfo.smart_print_app,
-          printerIp: this.shopInfo.shop_printer_ip,
+          printerIp: this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip,
           dispatch: (...args) => this.tableSettlementRequestIsCurrent(context)
             ? this.$store.dispatch(...args) : false,
         })
@@ -1455,7 +1455,7 @@ export default {
             receiptPayload: payload,
             cardTicketPayloads: index === 0 ? cardTickets : [],
             smartPrint: this.shopInfo.smart_print_app,
-            printerIp: this.shopInfo.shop_printer_ip,
+            printerIp: this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip,
             dispatch: this.$store.dispatch,
           })
         })
@@ -1547,7 +1547,7 @@ export default {
       try {
         return sendCashDrawerOpen({
           smartPrint: this.shopInfo.smart_print_app,
-          printerIp: this.shopInfo.shop_printer_ip,
+          printerIp: this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip,
         })
       } catch (error) {
         this.$store.dispatch(

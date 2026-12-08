@@ -1,4 +1,5 @@
 const { formatPrice } = require('./price-functions')
+const { requestSmartPrint } = require('./smartPrint')
 const { normalizePaymentSummary } = require('./paymentMethods')
 const { reconciliationRows } = require('./cashReconciliation')
 
@@ -30,8 +31,11 @@ const section = (id, title, lines) => ({
 
 const xmlEscape = value => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-const buildClosurePrintJob = ({ closure, shop = {}, cashRows = [] } = {}) => {
-  if (!Number.isSafeInteger(Number(closure?.closure_number)) || Number(closure.closure_number) <= 0) {
+const buildClosurePrintJob = ({ closure, reportType = 'Z', shop = {}, cashRows = [] } = {}) => {
+  const isOpenReport = reportType === 'X'
+  if (isOpenReport) {
+    if (!closure?.closed_at) throw new TypeError('Le Ticket X est indisponible.')
+  } else if (!Number.isSafeInteger(Number(closure?.closure_number)) || Number(closure.closure_number) <= 0) {
     throw new TypeError('Seul un Ticket Z clôturé peut être imprimé avec SmartPrint.')
   }
   const payments = normalizePaymentSummary(closure.payments_summary || [])
@@ -46,12 +50,12 @@ const buildClosurePrintJob = ({ closure, shop = {}, cashRows = [] } = {}) => {
       ...text(shop.siret && `SIRET ${shop.siret}`, { align: 'center' }),
       ...text(shop.naf && `NAF ${shop.naf}`, { align: 'center' }),
       ...text(shop.vatNumber && `TVA ${shop.vatNumber}`, { align: 'center' }),
-      ...text(`Ticket Z #${closure.closure_number}`, { align: 'center', bold: true }),
+      ...text(isOpenReport ? 'Ticket X' : `Ticket Z #${closure.closure_number}`, { align: 'center', bold: true }),
     ] },
-    section('period', 'Clôture de caisse', [
+    section('period', isOpenReport ? 'Période ouverte' : 'Clôture de caisse', [
       ...text(`Du ${formatDate(closure.opened_at)}`),
-      ...text(`Au ${formatDate(closure.closed_at)}`),
-      ...text(`Opérateur : ${closure.closed_by_name || closure.closed_by_user_id || '-'}`),
+      ...text(`${isOpenReport ? 'Situation au' : 'Au'} ${formatDate(closure.closed_at)}`),
+      ...(isOpenReport ? [] : text(`Opérateur : ${closure.closed_by_name || closure.closed_by_user_id || '-'}`)),
       ...amount('Commandes', closure.orders_count ?? 0),
       ...amount('Total encaissé', formatMoney(closure.total_revenue), { bold: true }),
     ]),
@@ -102,22 +106,24 @@ const buildClosurePrintJob = ({ closure, shop = {}, cashRows = [] } = {}) => {
     ticketData: {
       schemaVersion: 1,
       kind: 'cashier_receipt',
-      business: { documentType: 'cash_closure', closureNumber: closure.closure_number, shop },
+      business: isOpenReport
+        ? { documentType: 'cash_report', shop }
+        : { documentType: 'cash_closure', closureNumber: closure.closure_number, shop },
       render: { paperWidth: PAPER_WIDTH, sections },
     },
   }
 }
 
 const sendClosureToSmartPrint = async ({ printerIp, job, fetchImplementation = fetch }) => {
-  const host = String(printerIp || '').trim()
+  const host = Array.isArray(printerIp) ? printerIp : String(printerIp || '').trim()
   if (!host) throw new Error('Renseignez l’adresse SmartPrint dans les réglages.')
-  const response = await fetchImplementation(`http://${host}:8989/print`, {
+  const response = await requestSmartPrint(fetchImplementation, host, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     targetAddressSpace: 'local',
     body: JSON.stringify(job),
   })
-  if (!response?.ok) throw new Error('SmartPrint a rejeté le Ticket Z.')
+  if (!response?.ok) throw new Error('SmartPrint a rejeté le ticket.')
   const result = await response.json?.().catch(() => null)
   if (result?.success === false) throw new Error('SmartPrint signale un échec.')
   return { partial: result?.partial === true }

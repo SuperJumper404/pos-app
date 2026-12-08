@@ -63,6 +63,27 @@ test('a rejected or unreachable kitchen agent reports the failure and sends no s
   }
 })
 
+test('uses one POST per kitchen agent and reports a partial outage', async () => {
+  const calls = []
+  const actions = []
+  sendOrderTicket({
+    payload,
+    kitchenPrinterMode: 'smartprint',
+    kitchenPrinterIp: [{ ip: '192.168.1.20' }, { ip: '192.168.1.21' }],
+    fetchImplementation: (url, request) => {
+      calls.push([url, request.method, JSON.parse(request.body).ticketType])
+      return url.includes('.20:') ? Promise.reject(new Error('offline')) : Promise.resolve({ ok: true })
+    },
+    dispatch: action => actions.push(action),
+  })
+  await setImmediate()
+  assert.deepEqual(calls, [
+    ['http://192.168.1.20:8989/print', 'POST', 'cuisine'],
+    ['http://192.168.1.21:8989/print', 'POST', 'cuisine'],
+  ])
+  assert.deepEqual(actions, ['notifications/warning'])
+})
+
 test('explicit cloud mode queues only the kitchen ticket and default mode keeps the original routing', async () => {
   const actions = []
   const dispatch = (action, job) => actions.push({ action, job })

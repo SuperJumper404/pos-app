@@ -417,14 +417,14 @@ export default {
     },
     printReadinessStatus() {
       if (!this.urlPDF) return 'is-pending'
-      if (this.shopInfo.smart_print_app && !this.shopInfo.shop_printer_ip) {
+      if (this.shopInfo.smart_print_app && !(this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip)) {
         return 'is-warning'
       }
       return 'is-complete'
     },
     printReadinessText() {
       if (!this.urlPDF) return 'Impression disponible après génération'
-      if (this.shopInfo.smart_print_app && !this.shopInfo.shop_printer_ip) {
+      if (this.shopInfo.smart_print_app && !(this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip)) {
         return 'Vérifier l’adresse imprimante'
       }
       return `${this.printModeLabel} prêt`
@@ -549,7 +549,7 @@ export default {
           receiptPayload: this.receiptPayload,
           cardTicketPayload: this.cardTicketPayload,
           smartPrint: true,
-          printerIp: this.shopInfo.shop_printer_ip,
+          printerIp: this.$store.get('shop/cashPrintDestination') || this.shopInfo.shop_printer_ip,
           dispatch: this.$store.dispatch,
         })
         this.markReceiptPrintSent()

@@ -127,8 +127,10 @@
           <v-divider class="my-6"></v-divider>
           <ProductStepConfigurator
             v-model="customizationConfig"
+            :order-mode.sync="customizationOrderMode"
             :available-steps="availableSteps"
             :product-id="id"
+            collapsible
             @validity-change="setConfigurationValidity"
           />
 
@@ -141,7 +143,7 @@
             <v-icon small right>mdi-close-circle</v-icon>
           </v-btn>
           <v-btn
-            :disabled="!isValue || !configurationValid"
+            :disabled="!isValue || !canSaveCustomization"
             :loading="loadingBtn"
             class="ml-4 text-none mt-4"
             type="submit"
@@ -165,6 +167,88 @@ import price from '@/helpers/price'
 const PARTIAL_SAVE_MESSAGE =
   'Le produit a été enregistré, mais sa configuration n’a pas pu être mise à jour.'
 
+const buildCustomizationUpdate = (
+  config,
+  initial,
+  mode = 'custom',
+  initialMode = 'custom'
+) => {
+  const originalSteps = new Map(
+    (initial || []).map((step) => [step.step_id, step])
+  )
+  const addedSteps = config.filter((step) => !originalSteps.has(step.step_id))
+  const existingStepsUnchanged =
+    initial &&
+    config.length - addedSteps.length === initial.length &&
+    config.every((step) => {
+      const previous = originalSteps.get(step.step_id)
+      return (
+        !previous ||
+        JSON.stringify({ ...step, position: previous.position }) ===
+          JSON.stringify(previous)
+      )
+    })
+  const customOrderChanged =
+    mode === 'custom' &&
+    existingStepsUnchanged &&
+    [...initial, ...addedSteps].some(
+      (step, index) => step.step_id !== config[index].step_id
+    )
+  const order =
+    mode !== initialMode || customOrderChanged
+      ? { mode, step_ids: config.map((step) => step.step_id) }
+      : null
+
+  if (existingStepsUnchanged) {
+    const append = addedSteps.length ? { steps: addedSteps, append: true } : null
+    return order ? { ...append, order } : append
+  }
+
+  const steps = config.map((step) => {
+    const previous = originalSteps.get(step.step_id)
+    const keepChoiceOrder =
+      previous &&
+      previous.choices.length === step.choices.length &&
+      previous.choices.every(
+        (choice, index) =>
+          choice.step_choice_id === step.choices[index].step_choice_id
+      )
+    const previousPrices = new Map(
+      (previous?.choices || []).map((choice) => [
+        choice.step_choice_id,
+        choice.extra_price,
+      ])
+    )
+    return {
+      ...step,
+      ...(keepChoiceOrder ? { keep_choice_order: true } : {}),
+      ...(previous && {
+        ...(previous.minimum_choices === step.minimum_choices
+          ? { keep_minimum_choices: true }
+          : { expected_minimum_choices: previous.minimum_choices }),
+        ...(previous.maximum_choices === step.maximum_choices
+          ? { keep_maximum_choices: true }
+          : { expected_maximum_choices: previous.maximum_choices }),
+      }),
+      choices: step.choices.map((choice) =>
+        previousPrices.get(choice.step_choice_id) === choice.extra_price
+          ? { ...choice, keep_extra_price: true }
+          : choice
+      ),
+    }
+  })
+  return order ? { steps, order } : steps
+}
+
+const customizationUpdateFor = (product) => buildCustomizationUpdate(
+  serializeProductCustomizationConfig(product.customizationConfig),
+  product.initialCustomizationConfig,
+  product.customizationOrderMode,
+  product.initialCustomizationOrderMode
+)
+
+const isOrderOnlyUpdate = (update) => Boolean(update?.order && update.steps === undefined)
+
 export default {
   components: {
     Loading,
@@ -184,6 +268,8 @@ export default {
       configurationError: '',
       customizationConfig: [],
       initialCustomizationConfig: null,
+      customizationOrderMode: 'custom',
+      initialCustomizationOrderMode: 'custom',
       formeditproduct: {
         name: '',
         description: '',
@@ -215,6 +301,14 @@ export default {
     },
     availableSteps() {
       return this.$store.get('customizations/dataSteps') || []
+    },
+    canSaveCustomization() {
+      if (this.configurationValid) return true
+      try {
+        return isOrderOnlyUpdate(customizationUpdateFor(this))
+      } catch {
+        return false
+      }
     },
     detailProduct() {
       return this.$store.get('products/detailProduct')
@@ -256,6 +350,9 @@ export default {
             10
         ),
       }
+      this.customizationOrderMode =
+        product.customization_order_mode === 'default' ? 'default' : 'custom'
+      this.initialCustomizationOrderMode = this.customizationOrderMode
       this.customizationConfig = (product.customization_steps || []).map(
         (step, stepIndex) => ({
           step_id: step.step_id,
@@ -327,30 +424,16 @@ export default {
       return formData
     },
     async submitEditProduct() {
-      if (!this.configurationValid) return
-
-      let serializedConfig
+      let configUpdate
       try {
-        serializedConfig = serializeProductCustomizationConfig(
-          this.customizationConfig
-        )
+        configUpdate = customizationUpdateFor(this)
       } catch (error) {
         this.configurationValid = false
         this.configurationError = error.message
         this.stsMsg = true
         return
       }
-
-      const initial = this.initialCustomizationConfig
-      const existingStepsUnchanged =
-        initial &&
-        JSON.stringify(serializedConfig.slice(0, initial.length)) ===
-          JSON.stringify(initial)
-      const addedSteps = existingStepsUnchanged
-        ? serializedConfig.slice(initial.length)
-        : []
-      const configurationChanged =
-        !existingStepsUnchanged || addedSteps.length > 0
+      if (!this.configurationValid && !isOrderOnlyUpdate(configUpdate)) return
 
       this.loadingBtn = true
       this.stsMsg = false
@@ -359,8 +442,8 @@ export default {
         {
           id: this.id,
           data: this.buildProductPayload(),
-          refresh: !configurationChanged,
-          notify: !configurationChanged,
+          refresh: !configUpdate,
+          notify: !configUpdate,
         }
       )
 
@@ -371,51 +454,10 @@ export default {
       }
 
       let configurationSaved = true
-      if (configurationChanged) {
-        let data = { steps: addedSteps, append: true }
-        if (!existingStepsUnchanged) {
-          const originalPrices = new Map(
-            (initial || []).flatMap((step) =>
-              step.choices.map((choice) => [
-                choice.step_choice_id,
-                choice.extra_price,
-              ])
-            )
-          )
-          const originalSteps = new Map(
-            (initial || []).map((step) => [step.step_id, step])
-          )
-          data = serializedConfig.map((step) => {
-            const previous = originalSteps.get(step.step_id)
-            const keepChoiceOrder =
-              previous &&
-              previous.choices.length === step.choices.length &&
-              previous.choices.every(
-                (choice, index) =>
-                  choice.step_choice_id === step.choices[index].step_choice_id
-              )
-            return {
-              ...step,
-              ...(keepChoiceOrder ? { keep_choice_order: true } : {}),
-              ...(previous && {
-                ...(previous.minimum_choices === step.minimum_choices
-                  ? { keep_minimum_choices: true }
-                  : { expected_minimum_choices: previous.minimum_choices }),
-                ...(previous.maximum_choices === step.maximum_choices
-                  ? { keep_maximum_choices: true }
-                  : { expected_maximum_choices: previous.maximum_choices }),
-              }),
-              choices: step.choices.map((choice) =>
-                originalPrices.get(choice.step_choice_id) === choice.extra_price
-                  ? { ...choice, keep_extra_price: true }
-                  : choice
-              ),
-            }
-          })
-        }
+      if (configUpdate) {
         configurationSaved = await this.$store.dispatch(
           'products/updateProductCustomizationConfig',
-          { id: this.id, data }
+          { id: this.id, data: configUpdate }
         )
       }
       this.loadingBtn = false

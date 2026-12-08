@@ -4,7 +4,17 @@ import {
   normalizeDiscountPercentages,
 } from '../helpers/discount'
 import { normalizeShopTheme } from '../helpers/shopThemes'
+const { cashPrintDestinationForUser } = require('../helpers/smartPrint')
 const isEnabled = (value) => [true, 1, '1', 'true'].includes(value)
+
+function printerDestinations(value) {
+  try {
+    const destinations = typeof value === 'string' ? JSON.parse(value) : value
+    return Array.isArray(destinations) ? destinations : []
+  } catch {
+    return []
+  }
+}
 
 export const state = () => ({
   message: null,
@@ -30,6 +40,8 @@ export const state = () => ({
   smart_print_app: '',
   kitchen_printer_mode: 'default',
   kitchen_printer_ip: '',
+  cash_printer_destinations: [],
+  kitchen_printer_destinations: [],
   auto_print_order_tickets: false,
   activate_tva: false,
   kitchen_closed: false,
@@ -44,6 +56,14 @@ export const state = () => ({
   stripe_payouts_enabled: false,
   stripe_account_id: '',
 })
+export const getters = {
+  cashPrintDestination: (state, getters, rootState) => cashPrintDestinationForUser(state, rootState.users?.user),
+  cashPrintGroup: state => state.cash_printer_destinations?.length
+    ? state.cash_printer_destinations : state.shop_printer_ip,
+  kitchenPrintDestination: state => state.kitchen_printer_destinations?.length
+    ? state.kitchen_printer_destinations : state.kitchen_printer_ip,
+}
+
 export const mutations = { ...defaultMutations(state()) }
 export const plugins = [EasyAccess()]
 export const actions = {
@@ -120,6 +140,8 @@ export const actions = {
           normalizeShopTheme(response.data.data[0].shop_theme)
         )
         dispatch('set/shop_printer_ip', response.data.data[0].shop_printer_ip)
+        dispatch('set/cash_printer_destinations', printerDestinations(response.data.data[0].cash_printer_destinations))
+        dispatch('set/kitchen_printer_destinations', printerDestinations(response.data.data[0].kitchen_printer_destinations))
         dispatch('set/smart_print_app', response.data.data[0].smart_print_app)
         dispatch(
           'set/kitchen_printer_mode',
@@ -230,6 +252,8 @@ export const actions = {
         dispatch('set/shop_mail', response.data.data.shop_mail)
         dispatch('set/shop_description', response.data.data.shop_description)
         dispatch('set/shop_printer_ip', response.data.data.shop_printer_ip)
+        dispatch('set/cash_printer_destinations', printerDestinations(response.data.data.cash_printer_destinations))
+        dispatch('set/kitchen_printer_destinations', printerDestinations(response.data.data.kitchen_printer_destinations))
         dispatch('set/smart_print_app', response.data.data.smart_print_app)
         dispatch(
           'set/kitchen_printer_mode',

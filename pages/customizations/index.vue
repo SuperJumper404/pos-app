@@ -14,6 +14,11 @@
             <v-icon left>mdi-plus</v-icon>
             Nouvelle étape
           </v-btn>
+          <StepDefaultOrderActions
+            :steps="dataSteps"
+            :products="dataProducts"
+            :disabled="loadingPage || storeLoading"
+          />
           <v-btn
             outlined
             color="primary"
@@ -278,6 +283,7 @@
         <v-card-text>
           <StepEditor
             v-if="stepToUpdate"
+            v-slot="{ allowRepeatedChoices }"
             :value="stepToUpdate"
             :saving="savingStep"
             :show-active="false"
@@ -300,7 +306,7 @@
                   min="0"
                   step="1"
                   :disabled="savingStep"
-                  :rules="[validateStepMinimum]"
+                  :rules="[(value) => validateStepMinimum(value, allowRepeatedChoices)]"
                   @input="onStepLimitsInput"
                 ></v-text-field>
               </v-col>
@@ -670,6 +676,7 @@
 <script>
 import ChoiceEditor from '@/components/customizations/ChoiceEditor'
 import StepEditor from '@/components/customizations/StepEditor'
+import StepDefaultOrderActions from '@/components/customizations/StepDefaultOrderActions'
 
 const reorderChoices = (choices, index, direction) => {
   const target = index + direction
@@ -694,6 +701,7 @@ export default {
   components: {
     ChoiceEditor,
     StepEditor,
+    StepDefaultOrderActions,
   },
   middleware: 'auth',
   data() {
@@ -968,7 +976,7 @@ export default {
         'Saisissez un prix valide avec deux décimales au maximum.'
       )
     },
-    validateStepMinimum(value) {
+    validateStepMinimum(value, allowRepeatedChoices) {
       if (!isStepChoiceLimit(value, 0)) {
         return 'Saisissez un nombre entier positif ou nul.'
       }
@@ -978,8 +986,10 @@ export default {
           choice.active !== false &&
           (!this.stepToUpdate.active || choice.available !== false)
       ).length
+      const minimum = Number(value)
+      const requiredChoices = allowRepeatedChoices ? Math.min(minimum, 1) : minimum
       return (
-        Number(value) <= availableChoices ||
+        requiredChoices <= availableChoices ||
         'Ce minimum dépasse le nombre de choix disponibles.'
       )
     },

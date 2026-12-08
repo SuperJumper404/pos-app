@@ -1,4 +1,6 @@
 const moment = require('moment')
+const { isLocalPrinterIp: isKitchenPrinterIp, requestSmartPrint, notifySmartPrint } = require('./smartPrint')
+const { groupCustomizationSelections } = require('./customizations')
 
 const xmlEscape = (value) =>
   String(value == null ? '' : value)
@@ -55,10 +57,18 @@ const getCustomizationLabel = (choice = {}) => {
   return stepName ? `${stepName} : ${choiceName}` : choiceName
 }
 
-const customizationLines = (item = {}) =>
-  (Array.isArray(item.customizationList) ? item.customizationList : [])
-    .map(getCustomizationLabel)
-    .filter(Boolean)
+const customizationLines = (item = {}) => {
+  const choices = Array.isArray(item.customizationList) ? item.customizationList : []
+  if (!choices.some((choice) => choice.selection_path?.length > 1)) {
+    return choices.map(getCustomizationLabel).filter(Boolean)
+  }
+
+  return groupCustomizationSelections(choices).flatMap((group) => {
+    const label = [group.context?.replaceAll(' › ', ' / '), group.stepName]
+      .filter(Boolean).join(' / ')
+    return group.choices.map((choice) => label ? `${label} : ${choice.name}` : choice.name)
+  })
+}
 
 const getItemPrice = (item = {}) =>
   item.total === undefined || item.total === null ? item.price : item.total
@@ -451,19 +461,6 @@ const buildOrderTicketData = (payload = {}) => {
   }
 }
 
-const isKitchenPrinterIp = (value) => {
-  if (typeof value !== 'string') return false
-  const ip = value.trim()
-  const octets = ip.split('.')
-  return (
-    octets.length === 4 &&
-    octets.every((octet) =>
-      /^(0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255
-    ) &&
-    /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(ip)
-  )
-}
-
 const sendOrderTicket = ({
   payload,
   smartPrint,
@@ -482,14 +479,15 @@ const sendOrderTicket = ({
   if (sharedSmartPrint || (!kitchenCloud && isEnabled(smartPrint))) {
     const requestFetch =
       fetchImplementation || (typeof fetch === 'function' ? fetch : null)
-    if (sharedSmartPrint && !isKitchenPrinterIp(kitchenPrinterIp)) {
+    if (sharedSmartPrint && !Array.isArray(kitchenPrinterIp) && !isKitchenPrinterIp(kitchenPrinterIp)) {
       throw new TypeError('Renseignez l’adresse IP du SmartPrint partagé dans les réglages.')
     }
-    const host = sharedSmartPrint ? kitchenPrinterIp.trim() : printerIp
+    const destination = sharedSmartPrint ? kitchenPrinterIp : printerIp
+    const host = typeof destination === 'string' ? destination.trim() : destination
     if (!requestFetch || !host) {
       throw new TypeError("SmartPrint n'est pas configuré.")
     }
-    const send = () => requestFetch(`http://${host}:8989/print`, {
+    const send = () => requestSmartPrint(requestFetch, host, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       ...(sharedSmartPrint ? { targetAddressSpace: 'local' } : {}),
@@ -500,6 +498,10 @@ const sendOrderTicket = ({
         ticketData: buildOrderTicketData(payload),
       }),
     })
+    if (Array.isArray(host)) {
+      Promise.resolve().then(send).then(result => notifySmartPrint(dispatch, result)).catch(() => {})
+      return true
+    }
     if (sharedSmartPrint) {
       Promise.resolve().then(send).then(
         (response) => {

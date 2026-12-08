@@ -1,5 +1,6 @@
 const assert = require('assert')
 const { buildCashierReceiptPayload } = require('../helpers/cashierReceipt')
+const { cashPrintDestinationForUser } = require('../helpers/smartPrint')
 const { buildCardTicketPayload } = require('../helpers/cardTicket')
 const {
   buildReceiptBundle,
@@ -87,6 +88,51 @@ for (const printed of [smartPrintCalls[0].body.dataFormatXML,
   assert.ok(printed.indexOf('Ticket de paiement') < printed.indexOf('Terminal :'))
   assert.match(printed, /Paiement accepté/)
 }
+
+const multiAgentCalls = []
+sendReceiptBundle({
+  receiptPayload,
+  cardTicketPayload,
+  smartPrint: true,
+  printerIp: [{ ip: '192.168.1.20' }, { ip: '192.168.1.21' }, { ip: '192.168.1.20' }],
+  fetchImplementation: (url, request) => {
+    multiAgentCalls.push({ url, method: request.method, body: JSON.parse(request.body) })
+    return { ok: true }
+  },
+})
+assert.deepEqual(multiAgentCalls.map(call => [call.url, call.method]), [
+  ['http://192.168.1.20:8989/print', 'POST'],
+  ['http://192.168.1.21:8989/print', 'POST'],
+])
+assert.ok(multiAgentCalls.every(call => call.body.ticketType === 'caisse'))
+
+const shopPrinters = {
+  shop_printer_ip: '192.168.1.20',
+  cash_printer_destinations: [
+    { name: 'Comptoir', ip: '192.168.1.20', userIds: [11] },
+    { name: 'Caisse 2', ip: '192.168.1.21', userIds: [12] },
+  ],
+}
+for (const [user, ip] of [
+  [{ id: '12', session_subject: 'staff' }, '192.168.1.21'],
+  [{ id: 11, session_subject: 'staff' }, '192.168.1.20'],
+  [{ id: 99, session_subject: 'staff' }, '192.168.1.20'],
+  [{ id: 12, session_subject: 'service_point' }, '192.168.1.20'],
+]) {
+  const calls = []
+  sendReceiptBundle({
+    receiptPayload,
+    cardTicketPayload,
+    smartPrint: true,
+    printerIp: cashPrintDestinationForUser(shopPrinters, user),
+    fetchImplementation: (url, options) => {
+      calls.push([url, options.method])
+      return { ok: true }
+    },
+  })
+  assert.deepEqual(calls, [[`http://${ip}:8989/print`, 'POST']])
+}
+assert.equal(cashPrintDestinationForUser({ shop_printer_ip: '127.0.0.1' }), '127.0.0.1')
 
 const cloudCalls = []
 sendReceiptBundle({

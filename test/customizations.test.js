@@ -16,6 +16,12 @@ const {
   nextVisibleStepIndex,
   findStepIndexById,
   groupCustomizationSelections,
+  normalizeSelectedChoiceIds,
+  selectedChoicesForSteps,
+  cartLineBasePrice,
+  buildCartCustomizationProduct,
+  getLinkedChoiceConfigurations,
+  getSelectedChoiceIds,
 } = require('../helpers/customizations')
 const {
   parsePersistedState,
@@ -551,6 +557,8 @@ const wizardOptions = loadComponentOptions(
     'calculatePreviewUnitPrice',
     'findStepIndexById',
     'nextVisibleStepIndex',
+    'normalizeSelectedChoiceIds',
+    'selectedChoicesForSteps',
     'validateStep',
   ],
   [
@@ -560,6 +568,8 @@ const wizardOptions = loadComponentOptions(
     calculatePreviewUnitPrice,
     findStepIndexById,
     nextVisibleStepIndex,
+    normalizeSelectedChoiceIds,
+    selectedChoicesForSteps,
     validateStep,
   ]
 )
@@ -745,6 +755,7 @@ assert.strictEqual(
 )
 
 const singleSelectionVm = {
+  ...wizardOptions.methods,
   currentStepChoices: [
     { product_step_choice_id: 101 },
     { product_step_choice_id: 102 },
@@ -765,6 +776,7 @@ assert.deepStrictEqual(
 )
 
 const multipleSelectionVm = {
+  ...wizardOptions.methods,
   currentStepChoices: [
     { product_step_choice_id: 201 },
     { product_step_choice_id: 202 },
@@ -838,7 +850,7 @@ assert.strictEqual(calculatePreviewUnitPrice(product, [30, 10]), 9.75)
 assert.strictEqual(calculatePreviewUnitPrice(product, [30, 30, 999]), 9.25)
 
 assert.strictEqual(buildConfigurationSignature(5, [30, 10]), '5:10,30')
-assert.strictEqual(buildConfigurationSignature('5', ['10', 2, 10]), '5:2,10')
+assert.strictEqual(buildConfigurationSignature('5', ['10', 2, 10]), '5:2,10,10')
 
 const firstLine = {
   id: 5,
@@ -1360,8 +1372,8 @@ assert.match(stepConfiguratorSource, /<v-select[^>]*v-model="selectedStepIds"[^>
 
 const customizationAdmin = loadComponentOptions(
   customizationAdminPageSource,
-  ['ChoiceEditor', 'StepEditor'],
-  [{}, {}]
+  ['ChoiceEditor', 'StepEditor', 'StepDefaultOrderActions'],
+  [{}, {}, {}]
 )
 const stepUpdateCalls = []
 const testProductAttachments = async () => {
@@ -1800,12 +1812,15 @@ const menusOptions = loadComponentOptions(
     'Loading',
     'ProductCustomizationWizard',
     'DeliveryOrderDialog',
+    'buildCartCustomizationProduct',
+    'getLinkedChoiceConfigurations',
+    'getSelectedChoiceIds',
     'cashierDelivery',
     'price',
     'mergeConfiguredCartLine',
     'replaceConfiguredCartLine',
   ],
-  [{}, {}, {}, {}, {}, mergeConfiguredCartLine, replaceConfiguredCartLine]
+  [{}, {}, {}, buildCartCustomizationProduct, getLinkedChoiceConfigurations, getSelectedChoiceIds, {}, {}, mergeConfiguredCartLine, replaceConfiguredCartLine]
 )
 
 const menuProduct = {
@@ -2042,7 +2057,11 @@ const cartOptions = new Function(
   'CustomizationSummary',
   'price',
   'applyServerQuoteToCart',
+  'buildCartCustomizationProduct',
+  'cartLineBasePrice',
   'findCartTargetForCheckoutError',
+  'getLinkedChoiceConfigurations',
+  'getSelectedChoiceIds',
   'replaceConfiguredCartLine',
   'isCounterPaymentAllowed',
   'isQrClientAccess',
@@ -2061,7 +2080,11 @@ const cartOptions = new Function(
   {},
   {},
   applyServerQuoteToCart,
+  buildCartCustomizationProduct,
+  cartLineBasePrice,
   findCartTargetForCheckoutError,
+  getLinkedChoiceConfigurations,
+  getSelectedChoiceIds,
   replaceConfiguredCartLine,
   () => false,
   () => false,

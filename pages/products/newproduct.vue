@@ -129,6 +129,7 @@
           <v-divider class="my-6"></v-divider>
           <ProductStepConfigurator
             v-model="customizationConfig"
+            :order-mode.sync="customizationOrderMode"
             :available-steps="availableSteps"
             @validity-change="setConfigurationValidity"
           />
@@ -201,6 +202,7 @@ export default {
     configurationValid: true,
     configurationError: '',
     customizationConfig: [],
+    customizationOrderMode: 'default',
     formproduct: {
       name: '',
       description: '',
@@ -289,6 +291,7 @@ export default {
         fd.append('stock_unit', this.formproduct.stock_unit)
       }
       fd.append('customization_config', JSON.stringify(serializedConfig))
+      fd.append('customization_order_mode', this.customizationOrderMode)
 
       this.loadingBtn = true
       const saved = await this.$store.dispatch('products/postProducts', fd)

@@ -1,3 +1,5 @@
+const { buildCheckoutItems } = require('./customizations')
+
 const hasCartItems = (dataCart) =>
   Array.isArray(dataCart) && dataCart.length > 0
 
@@ -38,12 +40,18 @@ const buildStripeCheckoutSignature = ({
     selectedTable,
     total,
     ...(fulfillmentType === 'delivery' ? { fulfillmentType, deliveryQuoteToken, addressResolutionToken } : {}),
-    items: (Array.isArray(dataCart) ? dataCart : []).map((item) => ({
-      id: item.id,
-      price: item.price,
-      qty: item.qty,
-      customizationList: item.customizationList,
-    })),
+    items: (Array.isArray(dataCart) ? dataCart : []).map((item) => {
+      const { selected_product_step_choice_ids: selected, linked_choice_configurations: linked } = buildCheckoutItems([item])[0]
+      return {
+        id: item.id,
+        price: item.price,
+        qty: item.qty,
+        ...(linked ? {
+          selected_product_step_choice_ids: selected,
+          linked_choice_configurations: linked,
+        } : { customizationList: item.customizationList }),
+      }
+    }),
   })
 
 module.exports = {

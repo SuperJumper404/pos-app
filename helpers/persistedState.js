@@ -34,6 +34,8 @@ const sanitizePersistedState = (state) => {
     nextState.shop = { ...nextState.shop }
     delete nextState.shop.kitchen_printer_mode
     delete nextState.shop.kitchen_printer_ip
+    delete nextState.shop.cash_printer_destinations
+    delete nextState.shop.kitchen_printer_destinations
   }
   if (nextState.history) {
     nextState.history = { ...nextState.history }

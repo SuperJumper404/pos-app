@@ -338,6 +338,8 @@
               :save-settings="savePrinter"
               :api-base="staticURL"
               :shop-id="shopId"
+              :users="printerUsers"
+              :users-loaded="printerUsersLoaded || printerUsers.length > 0"
               :busy="!formReady || loadingBtn"
             />
           </v-card>
@@ -682,6 +684,7 @@ export default {
     formReady: false,
     loadingBtn: false,
     savingPrinter: false,
+    printerUsersLoaded: false,
     shopId: localStorage.getItem('shopid'),
     copiedPublicUrlType: null,
     copyPublicUrlResetTimer: null,
@@ -791,12 +794,20 @@ export default {
     cash_register_number() {
       return this.$store.get('shop/cash_register_number')
     },
+    printerUsers() {
+      return (this.$store.get('staff/data') || [])
+        .filter(user => String(user.shopid) === String(this.shopId) &&
+          [0, 1, 4, 5].includes(Number(user.access)) && Number(user.status) === 1)
+        .map(user => ({ id: Number(user.id), username: user.username }))
+    },
     printerSettings() {
       return {
         shop_printer_ip: this.$store.get('shop/shop_printer_ip'),
         smart_print_app: this.$store.get('shop/smart_print_app'),
         kitchen_printer_mode: this.$store.get('shop/kitchen_printer_mode'),
         kitchen_printer_ip: this.$store.get('shop/kitchen_printer_ip'),
+        cash_printer_destinations: this.$store.get('shop/cash_printer_destinations'),
+        kitchen_printer_destinations: this.$store.get('shop/kitchen_printer_destinations'),
         auto_print_order_tickets: this.$store.get('shop/auto_print_order_tickets'),
       }
     },
@@ -946,6 +957,9 @@ export default {
     const calls = [
       this.$store.dispatch('shop/getShopInfo'),
       this.$store.dispatch('shop/getStripeConnectStatus'),
+      this.$store.dispatch('staff/getAll', { silent: true }).then(loaded => {
+        this.printerUsersLoaded = loaded === true
+      }),
     ]
 
     Promise.all(calls)

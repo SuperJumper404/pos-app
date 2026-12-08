@@ -13,6 +13,7 @@
             :shop-id="Number(delivery.shopId)"
             hide-mode
             address-only
+            :edit-delivery-id="delivery.id"
             :cart="deliveryEditCart"
             :discount="deliveryEditDiscount"
             :disabled="editLocked"
@@ -36,6 +37,8 @@
 
 <script>
 import DeliveryCheckout from '@/components/delivery/DeliveryCheckout.vue'
+import { buildCheckoutItems } from '@/helpers/customizations'
+import { getEditableOrderChoiceIds } from '@/helpers/orderEdit'
 const { canEditDeliveryOrder, deliveryAddressLabel } = require('@/helpers/deliveryPresentation')
 
 export default {
@@ -60,8 +63,12 @@ export default {
     },
     editLocked() { return this.deliveryEditBusy || Boolean(this.deliveryEditAttempt) },
     deliveryEditCart() {
-      return (this.deliveryEdit?.items || []).map(item => ({ product_id: item.product_id, quantity: item.quantity,
-        selected_product_step_choice_ids: item.selections.map(selection => selection.product_customization_step_choice_id) }))
+      return buildCheckoutItems((this.deliveryEdit?.items || []).map(item => ({
+        product_id: item.product_id,
+        quantity: item.quantity,
+        selectedChoiceIds: getEditableOrderChoiceIds(item),
+        linked_choice_configurations: item.linked_choice_configurations,
+      })))
     },
     deliveryEditDiscount() {
       const order = this.deliveryEdit?.order

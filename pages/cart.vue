@@ -526,6 +526,7 @@
         </v-alert>
         <ProductCustomizationWizard
           v-model="editingSelectedChoiceIds"
+          :linked-choice-configurations.sync="editingLinkedChoiceConfigurations"
           :product="editingProduct"
           :initial-step-id="recoveryStepId"
           @confirm="confirmCartCustomization"
@@ -606,7 +607,11 @@ import { completePhone, phoneLookupMixin, matchingFrozenPhoneSession } from '@/h
 import { canUseStaffLoyalty, staffLoyaltyMixin } from '@/helpers/staffLoyalty'
 import {
   applyServerQuoteToCart,
+  buildCartCustomizationProduct,
+  cartLineBasePrice,
   findCartTargetForCheckoutError,
+  getLinkedChoiceConfigurations,
+  getSelectedChoiceIds,
   groupCustomizationSelections,
   replaceConfiguredCartLine,
 } from '@/helpers/customizations'
@@ -726,6 +731,8 @@ export default {
     editingCartIndex: null,
     editingProduct: null,
     editingSelectedChoiceIds: [],
+    editingLinkedChoiceConfigurations: [],
+    customizationCatalogRequest: null,
     recoveryStepId: null,
     customizationRecoveryMessage: '',
     checkoutErrorMessage: '',
@@ -1571,25 +1578,42 @@ export default {
       if (!(await this.resetCheckoutAttempt())) return
       this.syncCartState(nextCart)
     },
-    editCartLine(lineIndex, productStepId = null, message = '') {
+    editCartLine(lineIndex, productStepId = null, message = '', refreshCatalog = false) {
       if (this.deliveryAttemptLocked || this.orderEditDeliveryLocked) return
       const line = Array.isArray(this.dataCart)
         ? this.dataCart[lineIndex]
         : null
-      if (!line || !(line.customization_steps || []).length) return
+      if (!line) return
 
-      this.editingCartIndex = lineIndex
-      this.editingProduct = { ...line }
-      this.editingSelectedChoiceIds = [...(line.selectedChoiceIds || [])]
-      this.recoveryStepId = productStepId
-      this.customizationRecoveryMessage = message
-      this.customizationDialog = true
+      const request = {}
+      this.customizationCatalogRequest = request
+      const openEditor = () => {
+        if (this._isDestroyed || this.customizationCatalogRequest !== request ||
+          this.dataCart?.[lineIndex] !== line || this.deliveryAttemptLocked || this.orderEditDeliveryLocked) return
+        this.customizationCatalogRequest = null
+        const product = buildCartCustomizationProduct(line, this.$store?.get('products/dataProduct'))
+        if (!product.customization_steps?.length && !line.customization_steps?.length) return
+
+        this.editingCartIndex = lineIndex
+        this.editingProduct = product
+        this.editingSelectedChoiceIds = getSelectedChoiceIds(line)
+        this.editingLinkedChoiceConfigurations = getLinkedChoiceConfigurations(line)
+        this.recoveryStepId = productStepId
+        this.customizationRecoveryMessage = message
+        this.customizationDialog = true
+      }
+      if (refreshCatalog && !line.usesOrderCustomizationSteps) {
+        return this.$store.dispatch('products/getProducts', { preserveOnError: true }).then(openEditor)
+      }
+      openEditor()
     },
     closeCartCustomization() {
       this.customizationDialog = false
+      this.customizationCatalogRequest = null
       this.editingCartIndex = null
       this.editingProduct = null
       this.editingSelectedChoiceIds = []
+      this.editingLinkedChoiceConfigurations = []
       this.recoveryStepId = null
       this.customizationRecoveryMessage = ''
     },
@@ -1604,7 +1628,10 @@ export default {
       }))
       const editedLine = {
         ...sourceLine,
+        basePrice: cartLineBasePrice(sourceLine),
+        customization_steps: this.editingProduct?.customization_steps || sourceLine.customization_steps,
         selectedChoiceIds: [...(customization.selectedChoiceIds || [])],
+        linkedChoiceConfigurations: getLinkedChoiceConfigurations(customization),
         selections,
         customizationList: selections.map((selection) => ({
           ...selection,
@@ -1861,11 +1888,15 @@ export default {
 
       const target = findCartTargetForCheckoutError(this.dataCart, error)
       if (target) {
-        this.editCartLine(
+        return this.editCartLine(
           target.lineIndex,
           target.productStepId,
-          this.checkoutErrorMessage
+          this.checkoutErrorMessage,
+          Boolean(error.root_product_step_id)
         )
+      }
+      if (error.root_product_step_id) {
+        return this.$store.dispatch('products/getProducts', { preserveOnError: true })
       }
     },
     async confirmReprice() {
@@ -2074,8 +2105,11 @@ export default {
           this.editCartLine(
             target.lineIndex,
             target.productStepId,
-            this.checkoutErrorMessage
+            this.checkoutErrorMessage,
+            Boolean(error?.root_product_step_id)
           )
+        } else if (error?.root_product_step_id) {
+          await this.$store.dispatch('products/getProducts', { preserveOnError: true })
         }
         return
       }

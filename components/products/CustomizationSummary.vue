@@ -2,11 +2,14 @@
   <div class="customization-summary">
     <div
       v-for="(group, groupIndex) in groups"
-      :key="group.stepId || `${group.stepName}-${groupIndex}`"
+      :key="group.key || group.stepId || `${group.stepName}-${groupIndex}`"
       class="customization-summary__group mb-3"
     >
       <div class="d-flex align-center mb-1">
-        <span class="font-weight-bold">{{ group.stepName }}</span>
+        <div>
+          <div v-if="group.context" class="text-caption grey--text">{{ group.context }}</div>
+          <span class="font-weight-bold">{{ group.stepName }}</span>
+        </div>
         <v-spacer></v-spacer>
         <v-btn
           v-if="canEditGroup(group)"
@@ -42,7 +45,7 @@
     <template v-if="showTotal">
       <v-divider class="mb-3"></v-divider>
       <div class="d-flex justify-space-between align-center text-subtitle-1">
-        <span class="font-weight-bold">Total</span>
+        <span class="font-weight-bold">{{ totalLabel }}</span>
         <span class="font-weight-bold primary--text">
           {{ formattedPrice(unitPrice) }} €
         </span>
@@ -73,14 +76,18 @@ export default {
       type: [Number, String],
       default: 0,
     },
+    totalLabel: {
+      type: String,
+      default: 'Total',
+    },
   },
   methods: {
     canEditGroup(group) {
-      return this.editable && group && group.stepId != null
+      return this.editable && group && (group.rootStepId ?? group.stepId) != null
     },
     editGroup(group) {
       if (!this.canEditGroup(group)) return
-      this.$emit('edit', group.stepId)
+      this.$emit('edit', group.rootStepId ?? group.stepId)
     },
     choiceKey(choice, index) {
       return choice.product_step_choice_id || choice.choice_id || index

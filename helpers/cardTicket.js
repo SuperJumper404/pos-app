@@ -1,4 +1,5 @@
 const moment = require('moment')
+const { requestSmartPrint, notifySmartPrint } = require('./smartPrint')
 const { formatPrice, roundPrice } = require('./price-functions')
 
 const { terminalReaderLabel } = require('./stripeTerminal')
@@ -201,33 +202,27 @@ const sendCardTicket = ({
   if (isEnabled(smartPrint)) {
     const requestFetch = fetchImplementation || (typeof fetch === 'function' ? fetch : null)
     if (!requestFetch || !printerIp) throw new TypeError("SmartPrint n'est pas configure.")
+    const send = () => requestSmartPrint(requestFetch, printerIp, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ticketType: 'caisse',
+        dataFormatESCPOS: buildCardTicketEscPos(payload).toString('base64'),
+        dataFormatXML: buildCardTicketCloudXml(payload),
+        ticketData: buildCardTicketData(payload),
+      }),
+    })
     if (checked) {
-      return Promise.resolve().then(() => requestFetch(`http://${printerIp}:8989/print`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ticketType: 'caisse',
-          dataFormatESCPOS: buildCardTicketEscPos(payload).toString('base64'),
-          dataFormatXML: buildCardTicketCloudXml(payload),
-          ticketData: buildCardTicketData(payload),
-        }),
-      })).then(response => {
+      return Promise.resolve().then(send).then(async (response) => {
         if (!response || response.ok !== true) throw new Error("L'impression n'a pas pu être envoyée.")
+        if (response.partial) await notifySmartPrint(dispatch, response)
         return true
       })
     }
-    Promise.resolve(
-      requestFetch(`http://${printerIp}:8989/print`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ticketType: 'caisse',
-          dataFormatESCPOS: buildCardTicketEscPos(payload).toString('base64'),
-          dataFormatXML: buildCardTicketCloudXml(payload),
-          ticketData: buildCardTicketData(payload),
-        }),
-      })
-    ).catch(() => {})
-    if (typeof dispatch === 'function') {
+    Promise.resolve(send()).then(async (response) => {
+      if (Array.isArray(printerIp)) await notifySmartPrint(dispatch, response)
+    }).catch(() => {})
+    if (!Array.isArray(printerIp) && typeof dispatch === 'function') {
       dispatch('notifications/success', 'Impression envoyee.', { root: true })
     }
     return true

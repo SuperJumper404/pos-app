@@ -532,8 +532,10 @@ export default {
       return !this.loadPage && !this.reportsError && cashClosureCanClose(this.currentClosure)
     },
     canPrintClosureWithSmartPrint() {
-      return this.detailTicketType === 'Z' && Number(this.selectedClosureDetail.closure_number) > 0 &&
-        smartPrintEnabled(this.$store.get('shop/smart_print_app'))
+      const hasReport = this.detailTicketType === 'X'
+        ? Boolean(this.selectedClosureDetail.closed_at)
+        : Number(this.selectedClosureDetail.closure_number) > 0
+      return hasReport && smartPrintEnabled(this.$store.get('shop/smart_print_app'))
     },
     cashDeclarationCents() {
       return parseDeclarationCents(this.declarationCash)
@@ -675,7 +677,8 @@ export default {
     async printClosureWithSmartPrint() {
       if (!this.canPrintClosureWithSmartPrint || this.printingClosure) return
       const { get, dispatch } = this.$store
-      const printerIp = get('shop/shop_printer_ip')
+      const reportType = this.detailTicketType
+      const printerIp = get('shop/cashPrintDestination') || get('shop/shop_printer_ip')
       if (!String(printerIp || '').trim()) {
         dispatch('notifications/error', 'Renseignez l’adresse SmartPrint dans les réglages.')
         return
@@ -684,6 +687,7 @@ export default {
       try {
         const job = buildClosurePrintJob({
           closure: this.selectedClosureDetail,
+          reportType,
           cashRows: this.closureCashRows(this.selectedClosureDetail),
           shop: {
             name: get('shop/shop_name'), address: get('shop/shop_adress'), phone: get('shop/shop_phone'),
@@ -694,10 +698,10 @@ export default {
         if (result.partial) {
           dispatch('notifications/warning', 'Impression partielle. Vérifiez le journal SmartPrint.')
         } else {
-          dispatch('notifications/success', 'Ticket Z transmis à SmartPrint.')
+          dispatch('notifications/success', `Ticket ${reportType} transmis à SmartPrint.`)
         }
       } catch (_) {
-        dispatch('notifications/error', 'Impression du Ticket Z non confirmée. Vérifiez SmartPrint et son journal.')
+        dispatch('notifications/error', `Impression du Ticket ${reportType} non confirmée. Vérifiez SmartPrint et son journal.`)
       } finally {
         this.printingClosure = false
       }
