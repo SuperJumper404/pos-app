@@ -129,9 +129,10 @@ export default {
       const image = this.choice.image
       if (image && /^(?:https?:|data:|\/)/.test(image)) return image
       if (!image) return `${this.staticurl}/api/v1/imgproducts/default.png`
-      const directory = this.isLinkedProduct
-        ? 'imgproducts'
-        : 'imgcustomizations'
+      const directory =
+        this.choice.image_kind === 'choice' || !this.isLinkedProduct
+          ? 'imgcustomizations'
+          : 'imgproducts'
       return `${this.staticurl}/api/v1/${directory}/${image}`
     },
   },
