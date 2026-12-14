@@ -65,6 +65,16 @@
           Gérer les étapes
         </v-btn>
         <v-btn
+          v-if="canImportCatalogue"
+          outlined
+          color="primary"
+          class="text-none"
+          @click="catalogImportOpen = true"
+        >
+          <v-icon left>mdi-file-upload-outline</v-icon>
+          Importer un catalogue
+        </v-btn>
+        <v-btn
           color="primary"
           class="primaryWhite--text text--lighten-1 text-none"
           @click="$router.push('/products/newproduct')"
@@ -330,6 +340,11 @@
         @input="pageProduct('')"
       ></v-pagination>
     </v-row>
+    <CatalogImportDialog
+      v-if="canImportCatalogue && catalogImportOpen"
+      v-model="catalogImportOpen"
+      @applied="refreshImportedCatalogue"
+    />
   </v-container>
 </template>
 <script>
@@ -338,12 +353,15 @@ import price from '@/helpers/price'
 export default {
   components: {
     Loading,
+    CatalogImportDialog: () =>
+      import('@/components/products/CatalogImportDialog.vue'),
   },
   mixins: [price],
   middleware: 'auth',
   data() {
     return {
       loadPage: false,
+      catalogImportOpen: false,
       visibilityLoadingId: null,
       duplicatingProductId: null,
       orderLoading: false,
@@ -353,6 +371,10 @@ export default {
   },
 
   computed: {
+    canImportCatalogue() {
+      const user = this.$store.get('users/user')
+      return Boolean(user && [0, '0'].includes(user.access) && user.session_subject !== 'service_point')
+    },
     staticurl() {
       return this.$store.get('staticURL').replace(/\/+$/, '')
     },
@@ -421,6 +443,18 @@ export default {
     if (this.fitRaf) cancelAnimationFrame(this.fitRaf)
   },
   methods: {
+    async refreshImportedCatalogue() {
+      this.$store.dispatch('notifications/success', 'Catalogue importé.')
+      const refreshed = await this.$store.dispatch('products/getProducts', {
+        preserveOnError: true,
+      })
+      if (!refreshed) {
+        this.$store.dispatch(
+          'notifications/warning',
+          'Actualisez la page pour afficher les produits importés.'
+        )
+      }
+    },
     openNewCategory() {
       this.$router.push('/categories')
     },
