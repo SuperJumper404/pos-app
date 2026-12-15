@@ -645,7 +645,7 @@ assert.match(
 )
 assert.match(
   menusSource,
-  /\.express-cashout-total[\s\S]*?font-size:\s*1\.35rem/,
+  /\.express-cashout-total\s*\{[^}]*font-size:\s*var\(--se-font-title\)[^}]*white-space:\s*nowrap/,
   'express checkout total must stay prominent inside the cash-out button'
 )
 assert.match(

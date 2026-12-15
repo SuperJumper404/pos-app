@@ -4,10 +4,10 @@
       <v-btn
         v-bind="attrs"
         :disabled="disabled"
-        :aria-label="buttonLabel"
+        :aria-label="label"
+        :aria-description="value || null"
         :title="buttonLabel"
-        :color="value ? 'primary' : 'grey lighten-3'"
-        :dark="Boolean(value)"
+        :class="{ 'pickup-time-button--selected': value }"
         width="44"
         height="44"
         min-width="44"
@@ -75,6 +75,29 @@ export default {
 </script>
 
 <style scoped>
+.pickup-time-button.v-btn {
+  border: 1px solid var(--se-color-border);
+  border-radius: var(--se-radius-sm);
+  transition: background-color var(--se-transition-fast), border-color var(--se-transition-fast);
+}
+
+.pickup-time-button.v-btn:not(.v-btn--disabled) {
+  background: var(--se-color-surface) !important;
+  color: var(--se-color-text-body);
+}
+
+.pickup-time-button.v-btn:not(.v-btn--disabled):hover,
+.pickup-time-button--selected.v-btn:not(.v-btn--disabled) {
+  background: var(--se-color-primary-soft) !important;
+  border-color: var(--se-color-primary);
+  color: var(--se-color-primary-hover);
+}
+
+.pickup-time-button:focus-visible {
+  outline: 2px solid var(--se-color-primary);
+  outline-offset: 2px;
+}
+
 .pickup-time-button__content {
   display: flex;
   flex-direction: column;
@@ -82,7 +105,9 @@ export default {
 }
 
 .pickup-time-button__value {
-  font-size: 11px;
-  line-height: 1.2;
+  font-size: var(--se-font-caption);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--se-weight-semibold);
+  line-height: var(--se-line-tight);
 }
 </style>

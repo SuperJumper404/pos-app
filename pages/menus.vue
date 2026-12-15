@@ -778,7 +778,7 @@
                   dense
                   outlined
                   hide-details
-                  rows="2"
+                  rows="1"
                   auto-grow
                   label="Note commande"
                   placeholder="Optionnel"
@@ -790,7 +790,7 @@
                   compact
                   :hours="$store.get('shop/shop_hours') || []"
                   :disabled="expressCartLocked"
-                  label="Heure de préparation"
+                  label="Choisir l’heure de préparation"
                 />
               </div>
               <div class="express-checkout-actions">
@@ -3658,7 +3658,7 @@ export default {
 .express-note-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--se-space-2);
 }
 
 .express-note-field {
@@ -3667,8 +3667,15 @@ export default {
 }
 
 .express-note-field ::v-deep textarea {
-  line-height: 1.25;
-  min-height: 34px;
+  line-height: var(--se-line-body);
+  min-height: calc(var(--se-touch-target) - var(--se-space-3));
+}
+
+@supports (field-sizing: content) {
+  .express-note-field ::v-deep textarea {
+    field-sizing: content;
+    height: auto !important;
+  }
 }
 
 .express-choice-row,
@@ -3720,13 +3727,25 @@ export default {
 }
 
 .express-cashout-button {
-  min-height: 68px !important;
+  border-radius: var(--se-radius-sm);
+  min-height: calc(var(--se-touch-target) + var(--se-space-3)) !important;
   min-width: 0 !important;
+  width: 100%;
+}
+
+.express-cashout-button:not(.v-btn--disabled) {
+  color: var(--se-color-text) !important;
+}
+
+.express-cashout-button:focus-visible {
+  outline: 2px solid var(--se-color-primary);
+  outline-offset: 2px;
 }
 
 .express-cashout-button ::v-deep .v-btn__content {
   align-items: center;
   display: flex;
+  gap: var(--se-space-2);
   justify-content: space-between;
   min-width: 0;
   width: 100%;
@@ -3735,14 +3754,18 @@ export default {
 .express-cashout-label {
   align-items: center;
   display: inline-flex;
+  line-height: var(--se-line-tight);
   min-width: 0;
+  text-align: left;
+  white-space: normal;
 }
 
 .express-cashout-total {
-  font-size: 1.35rem;
-  font-weight: 900;
-  line-height: 1.1;
-  margin-left: 12px;
+  flex: none;
+  font-size: var(--se-font-title);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--se-weight-bold);
+  line-height: var(--se-line-tight);
   white-space: nowrap;
 }
 
