@@ -182,6 +182,16 @@
             @ready="deliveryConfirmed = $event"
             @customer="selectDeliveryCustomer"
           />
+          <v-text-field
+            v-if="canChooseReadyTime && dataCart"
+            v-model="requestedReadyTime"
+            :disabled="loadingBtn || stripePreparing || qrOrderFormLocked"
+            type="time"
+            :label="isSiteCheckout ? 'Heure de retrait (facultatif)' : 'Prête à (facultatif)'"
+            dense
+            outlined
+            clearable
+          />
           <v-alert v-if="deliveryAttemptLocked" type="info" text>
             Cette tentative reste liee a son adresse et a son total initial.
             <p v-if="pendingDeliveryAddress">{{ pendingDeliveryAddress }}</p>
@@ -689,6 +699,7 @@ export default {
     siteLoyaltyMember: null,
     siteLoyaltySequence: 0,
     fulfillmentType: localStorage.getItem('order_source') === 'web' ? 'takeaway' : 'dine_in',
+    requestedReadyTime: '',
     deliveryQuote: null,
     deliveryResolution: null,
     deliveryConfirmed: false,
@@ -807,6 +818,9 @@ export default {
     },
     deliveryContext() { return this.isSiteCheckout || [0, 1, 4, 5].includes(this.access) },
     isDelivery() { return this.fulfillmentType === 'delivery' },
+    canChooseReadyTime() {
+      return this.deliveryContext && this.fulfillmentType === 'takeaway' && !this.isOrderEditActive
+    },
     deliveryDiscount() { return this.$store.state.delivery && this.$store.state.delivery.discount || { type: 'none', value: 0 } },
     deliverySession() {
       const user = this.$store.state.users && this.$store.state.users.user || {}
@@ -1202,9 +1216,13 @@ export default {
     fulfillmentType(value) {
       if (this.restoringCheckoutPayload) return
       this.formuser.isTakeaway = value !== 'dine_in'
+      if (value !== 'takeaway') this.requestedReadyTime = ''
       this.deliveryConfirmed = false
       if (value !== 'delivery') this.total = this.totalCart
       this.handleStripeCheckoutChange()
+    },
+    requestedReadyTime() {
+      if (!this.restoringCheckoutPayload) this.handleStripeCheckoutChange()
     },
     deliveryPayment() { this.handleStripeCheckoutChange() },
     qrPaymentMode() {
@@ -1686,6 +1704,8 @@ export default {
       }
       this.formuser.notes = payload.remark || ''
       this.formuser.isTakeaway = [true, 1, '1'].includes(payload.is_takeaway)
+      this.requestedReadyTime = payload.requested_ready_time || ''
+      if (this.requestedReadyTime && payload.fulfillment_type !== 'delivery') this.fulfillmentType = 'takeaway'
       if (payload.service_point_id != null) {
         this.selectedTable = payload.service_point_id
       } else if (payload.customerID != null) {
@@ -2372,6 +2392,7 @@ export default {
         ...(this.canRequestLoyaltyGift && this.loyaltyGiftRewardId && { loyaltyGiftRewardId: this.loyaltyGiftRewardId }),
         ...(this.phoneLookupEnabled ? { tableCheckout: true } : {}),
         ...(this.deliveryContext ? { fulfillmentType: this.fulfillmentType } : {}),
+        ...(this.canChooseReadyTime && this.requestedReadyTime && { requestedReadyTime: this.requestedReadyTime }),
         ...(this.isSiteCheckout || [2, 3].includes(this.access) ? { customerSession: this.deliverySession } : {}),
         ...(reward ? {
           loyaltyRewardId: reward.rewardId,
@@ -2399,7 +2420,7 @@ export default {
         phone: this.formuser.phone,
         isTakeaway: this.isDelivery ? true : this.isOrderEditActive
           ? this.orderEditTakeaway
-          : this.formuser.isTakeaway,
+          : (this.canChooseReadyTime && Boolean(this.requestedReadyTime)) || this.formuser.isTakeaway,
         dataCart: this.dataCart,
         stripe,
         ...(stripe && this.isMollieQr ? { qrPaymentProvider: 'mollie' } : {}),

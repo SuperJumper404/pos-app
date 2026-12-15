@@ -62,12 +62,17 @@ test('held checkout replays its original body for the same cashier and skips the
   }
   const params = {
     payment: 'counter_split_prepaid', total: 25, servicePointId: 1, dataCart: [{ id: 4, qty: 1 }],
+    isTakeaway: true, requestedReadyTime: '19:30',
   }
   const first = await actions.checkoutOrder.call(transport, context, params)
   assert.equal(first.ok, false)
   assert.equal(state.clientOrderStatus, 'uncertain')
   assert.equal(state.clientOrderPayload.expressPrepaymentScope, '2:8')
   assert.equal(requests[0].body.payment_mode, 'counter_split_prepaid')
+  assert.equal(requests[0].body.requested_ready_time, '19:30')
+  const { buildCheckoutIntentSignature } = require('../helpers/counterCheckout')
+  assert.notEqual(buildCheckoutIntentSignature(params),
+    buildCheckoutIntentSignature({ ...params, requestedReadyTime: '19:45' }))
   assert.ok(!Object.hasOwn(requests[0].body, 'payment'))
   rootState.users.user = { ...user, id: 9 }
   assert.equal((await actions.retryCheckout(context)).ok, false)

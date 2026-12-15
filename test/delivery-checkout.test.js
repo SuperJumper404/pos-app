@@ -1840,8 +1840,13 @@ test('explicit switch from delivery to takeaway retains the verified context for
     page.fulfillmentType = 'delivery'
     await drainVue()
     page.fulfillmentType = 'takeaway'
+    page.requestedReadyTime = '20:15'
     const payload = page.buildOrderPayload('cash', false)
     assert.equal(payload.customerSession.customerId, personal.customerId)
+    assert.equal(payload.requestedReadyTime, '20:15')
+    assert.equal(payload.isTakeaway, true)
+    page.fulfillmentType = 'delivery'
+    assert.equal(page.buildOrderPayload('cash', false).requestedReadyTime, undefined)
     assert.equal(payload.customerSession.csrfToken, personal.csrfToken)
     assert.equal(payload.fulfillmentType, 'takeaway')
     assert.equal(payload.deliveryQuoteToken, undefined)

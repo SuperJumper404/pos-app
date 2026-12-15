@@ -728,6 +728,17 @@
                   {{ expressSelectedServiceLabel }}
                 </v-btn>
               </div>
+              <v-text-field
+                v-if="expressIsTakeaway && !expressIsDelivery && !isOrderEditActive"
+                v-model="requestedReadyTime"
+                :disabled="expressCartLocked"
+                dense
+                outlined
+                hide-details
+                clearable
+                type="time"
+                label="Prête à (facultatif)"
+              />
               <div class="express-customer-fields">
                 <v-text-field
                   v-model="expressCustomer"
@@ -1441,6 +1452,7 @@ export default {
     expressPhone: '',
     expressRemark: '',
     expressIsTakeaway: false,
+    requestedReadyTime: '',
     expressPaymentLoading: null,
     expressPaymentDialog: false,
     expressPrepayments: [],
@@ -1645,6 +1657,9 @@ export default {
     selectedExpressTableName() {
       if (this.selectedExpressTable) return this.selectedExpressTable.name
       return 'Choisir une destination'
+    },
+    expressPickupReadyTime() {
+      return this.expressIsTakeaway && !this.expressIsDelivery ? this.requestedReadyTime : null
     },
     expressSelectedServiceLabel() {
       if (this.expressIsDelivery) return 'Livraison'
@@ -2157,6 +2172,7 @@ export default {
       if (this.canUseDeliveryService && this.expressDeliveryLocked) return
       this.resetExpressDelivery()
       this.expressIsTakeaway = value === true
+      if (!this.expressIsTakeaway) this.requestedReadyTime = ''
     },
     isProductHidden(product) {
       return [true, 1, '1'].includes(product.is_hidden)
@@ -2357,6 +2373,7 @@ export default {
     },
     clearMenuCart() {
       this.resetExpressDelivery()
+      this.requestedReadyTime = ''
       this.cartItem = []
       this.total = 0
       this.idxCart = 0
@@ -2432,6 +2449,7 @@ export default {
           remark: this.buildExpressRemark(),
           phone: String(this.expressPhone || '').trim(),
           isTakeaway: this.expressIsTakeaway,
+          requestedReadyTime: this.expressPickupReadyTime,
           dataCart: this.cartItem,
           ...this.expressLoyaltyCheckoutPayload,
         }))
@@ -2521,6 +2539,7 @@ export default {
         remark: this.buildExpressRemark(),
         phone: String(this.expressPhone || '').trim(),
         isTakeaway: this.expressIsTakeaway,
+        requestedReadyTime: this.expressPickupReadyTime,
         dataCart: this.cartItem,
         stripe: false,
         ...deliveryPayload,
@@ -2679,6 +2698,7 @@ export default {
         remark: this.buildExpressRemark(),
         phone: String(this.expressPhone || '').trim(),
         isTakeaway: this.expressIsTakeaway,
+        requestedReadyTime: this.expressPickupReadyTime,
         dataCart: this.cartItem,
         ...deliveryPayload,
         ...this.expressLoyaltyCheckoutPayload,

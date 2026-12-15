@@ -793,6 +793,8 @@ test('cashier sends confirmed loyalty with pre-loyalty total for paid, deferred,
     const f = loyaltyCashier()
     const free = payment === 'loyalty_zero_total'
     try {
+      f.page.setExpressTakeaway(true)
+      f.page.requestedReadyTime = '19:30'
       f.identify()
       await nextLookup()
       f.page.setExpressLoyaltyReward(reward(free ? 0 : 800))
@@ -806,6 +808,8 @@ test('cashier sends confirmed loyalty with pre-loyalty total for paid, deferred,
       const [, body] = f.calls.find(([name]) => name === action)
       assert.equal(body.total, 10)
       assert.equal(body.payment, wirePayment)
+      assert.equal(body.isTakeaway, true)
+      assert.equal(body.requestedReadyTime, '19:30')
       assert.equal(body.loyaltyMemberId, memberId)
       assert.equal(body.loyaltyRewardId, 'coffee')
       assert.equal(body.loyaltyConfirmed, true)

@@ -163,6 +163,7 @@ const buildCheckoutPayload = (params, clientOrderToken) => ({
   ...(isExpressPrepayment(params.payment) ? { payment_mode: params.payment } : { payment: params.payment }),
   ...(params.mollieBankMethod && { mollie_bank_method: params.mollieBankMethod }),
   is_takeaway: params.isTakeaway === true,
+  ...(params.requestedReadyTime && { requested_ready_time: params.requestedReadyTime }),
   remark: params.remark,
   phone: params.phone,
   ...(params.source ? { source: params.source } : {}),
