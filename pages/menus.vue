@@ -3734,7 +3734,7 @@ export default {
 }
 
 .express-cashout-button:not(.v-btn--disabled) {
-  color: var(--se-color-text) !important;
+  color: var(--se-color-surface) !important;
 }
 
 .express-cashout-button:focus-visible {
