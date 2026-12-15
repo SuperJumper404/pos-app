@@ -7,12 +7,7 @@
     <Loading v-if="loadPage" />
     <v-row v-else class="mt-5">
       <v-col md="4" sm="5" cols="12">
-        <v-card outlined>
-          <ImageCropper
-            v-model="productImg"
-            :preview-url-prop="productImageUrl"
-          />
-        </v-card>
+        <ProductImagePanel v-model="productImg" :preview-url="productImageUrl" />
       </v-col>
       <v-col md="8" sm="7" cols="12">
         <v-form v-model="isValue" @submit.prevent="submitEditProduct">
@@ -161,6 +156,7 @@
 <script>
 import Loading from '@/components/loading'
 import ProductStepConfigurator from '@/components/customizations/ProductStepConfigurator'
+import ProductImagePanel from '@/components/products/ProductImagePanel'
 import { serializeProductCustomizationConfig } from '@/helpers/customizations'
 import price from '@/helpers/price'
 
@@ -252,6 +248,7 @@ const isOrderOnlyUpdate = (update) => Boolean(update?.order && update.steps === 
 export default {
   components: {
     Loading,
+    ProductImagePanel,
     ProductStepConfigurator,
   },
   mixins: [price],

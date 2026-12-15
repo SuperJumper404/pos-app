@@ -11,15 +11,22 @@ const cropper = fs.readFileSync(
   path.join(__dirname, '..', 'components', 'ImageCropper.vue'),
   'utf8'
 )
+const editProduct = fs.readFileSync(
+  path.join(__dirname, '..', 'pages', 'products', 'edit', '_id', 'index.vue'),
+  'utf8'
+)
+const panel = fs.readFileSync(
+  path.join(__dirname, '..', 'components', 'products', 'ProductImagePanel.vue'),
+  'utf8'
+)
 
-assert.match(newProduct, /ProductImageLibraryPicker/)
-assert.match(newProduct, /@select="useLibraryImage"/)
-assert.match(newProduct, /ref="productImageCropper"/)
-assert.match(newProduct, /v-dialog\s+v-model="imageLibraryDialog"/)
-assert.match(newProduct, /@click="openImageLibrary"/)
-assert.match(newProduct, /imageLibraryDialog: false/)
-assert.match(newProduct, /loadFile\(file\)/)
-assert.match(newProduct, /this\.imageLibraryDialog = false/)
+assert.match(newProduct, /<ProductImagePanel v-model="productImg"/)
+assert.match(editProduct, /<ProductImagePanel v-model="productImg" :preview-url="productImageUrl"/)
+assert.match(panel, /ProductImageLibraryPicker @select="useLibraryImage"/)
+assert.match(panel, /v-dialog v-model="libraryOpen"/)
+assert.match(panel, /:preview-url-prop="previewUrl"/)
+assert.match(panel, /this\.\$refs\.cropper\.loadFile\(file\)/)
+assert.match(panel, /this\.libraryOpen = false/)
 assert.match(
   fs.readFileSync(
     path.join(
