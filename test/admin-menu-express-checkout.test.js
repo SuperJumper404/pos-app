@@ -320,8 +320,8 @@ assert.match(
 )
 assert.match(
   menusSource,
-  /v-model="expressRemark"[\s\S]*?prepend-inner-icon="mdi-note-text-outline"/,
-  'express order note field must reuse a form-style icon'
+  /<OrderNoteDialog v-model="expressRemark"/,
+  'express staff open the optional order note in a dialog'
 )
 assert.match(
   menusSource,
@@ -793,7 +793,7 @@ test('cashier sends confirmed loyalty with pre-loyalty total for paid, deferred,
     const f = loyaltyCashier()
     const free = payment === 'loyalty_zero_total'
     try {
-      f.page.setExpressTakeaway(true)
+      f.page.setExpressTakeaway(false)
       f.page.requestedReadyTime = '19:30'
       f.identify()
       await nextLookup()
@@ -808,7 +808,7 @@ test('cashier sends confirmed loyalty with pre-loyalty total for paid, deferred,
       const [, body] = f.calls.find(([name]) => name === action)
       assert.equal(body.total, 10)
       assert.equal(body.payment, wirePayment)
-      assert.equal(body.isTakeaway, true)
+      assert.equal(body.isTakeaway, false)
       assert.equal(body.requestedReadyTime, '19:30')
       assert.equal(body.loyaltyMemberId, memberId)
       assert.equal(body.loyaltyRewardId, 'coffee')

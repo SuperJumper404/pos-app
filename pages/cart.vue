@@ -182,13 +182,6 @@
             @ready="deliveryConfirmed = $event"
             @customer="selectDeliveryCustomer"
           />
-          <PickupReadyTimeSelect
-            v-if="canChooseReadyTime && dataCart"
-            v-model="requestedReadyTime"
-            :hours="$store.get('shop/shop_hours') || []"
-            :disabled="loadingBtn || stripePreparing || qrOrderFormLocked"
-            :label="isSiteCheckout ? 'Heure de retrait (facultatif)' : 'Prête à (facultatif)'"
-          />
           <v-alert v-if="deliveryAttemptLocked" type="info" text>
             Cette tentative reste liee a son adresse et a son total initial.
             <p v-if="pendingDeliveryAddress">{{ pendingDeliveryAddress }}</p>
@@ -310,15 +303,21 @@
               label="Méthodes de paiement"
               :rules="[(v) => !!v || 'Méthodes de paiement requises']"
             ></v-select> -->
-              <v-textarea
-                v-model="formuser.notes"
-                :disabled="deliveryAttemptLocked || qrOrderFormLocked"
-                label="Note à la commande"
-                :rows="2"
-                filled
-                prepend-inner-icon="mdi-comment"
-                placeholder="Ajouter une note à la commande"
-              ></v-textarea>
+              <div class="d-flex flex-wrap mb-3">
+                <OrderNoteDialog
+                  v-model="formuser.notes"
+                  class="mr-2 mb-2"
+                  :disabled="loadingBtn || stripePreparing || deliveryAttemptLocked || qrOrderFormLocked"
+                />
+                <PreparationTimeDialog
+                  v-if="canChooseReadyTime && dataCart"
+                  v-model="requestedReadyTime"
+                  class="mb-2"
+                  :hours="$store.get('shop/shop_hours') || []"
+                  :disabled="loadingBtn || stripePreparing || deliveryAttemptLocked || qrOrderFormLocked"
+                  :label="isSiteCheckout ? 'Heure de retrait' : 'Prête à'"
+                />
+              </div>
               <v-select v-if="isDelivery && isSiteCheckout" v-model="deliveryPayment" :items="deliveryPaymentOptions" label="Paiement" outlined :disabled="deliveryAttemptLocked || loadingBtn" />
               <template v-if="isDelivery && !isSiteCheckout">
                 <v-select v-model="deliverySettlement" :items="[{ text: 'Paiement a la livraison', value: 'on_delivery' }, { text: 'Encaisser a la caisse', value: 'counter' }]" label="Reglement" outlined :disabled="deliveryAttemptLocked || loadingBtn" />
@@ -604,7 +603,8 @@ import { qrProvider, qrPaymentEndpoint, loadMollie, mountMollieCheckout } from '
 import Loading from '@/components/loading'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
 import CustomizationSummary from '@/components/products/CustomizationSummary'
-import PickupReadyTimeSelect from '@/components/orders/PickupReadyTimeSelect.vue'
+import OrderNoteDialog from '@/components/orders/OrderNoteDialog.vue'
+import PreparationTimeDialog from '@/components/orders/PreparationTimeDialog.vue'
 import price from '@/helpers/price'
 import { buildCheckoutIntentSignature as buildCheckoutPayloadSignature, buildCounterPayBeforePayment, getCounterPayBeforeMethod } from '@/helpers/counterCheckout'
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
@@ -636,7 +636,8 @@ export default {
     Loading,
     ProductCustomizationWizard,
     CustomizationSummary,
-    PickupReadyTimeSelect,
+    OrderNoteDialog,
+    PreparationTimeDialog,
     DeliveryCheckout: () => import('@/components/delivery/DeliveryCheckout.vue'),
     CustomerCodeLogin: () => import('@/components/customer/CustomerCodeLogin.vue'),
     LoyaltyCheckout: () => import('@/components/loyalty/LoyaltyCheckout.vue'),
@@ -818,7 +819,8 @@ export default {
     deliveryContext() { return this.isSiteCheckout || [0, 1, 4, 5].includes(this.access) },
     isDelivery() { return this.fulfillmentType === 'delivery' },
     canChooseReadyTime() {
-      return this.deliveryContext && this.fulfillmentType === 'takeaway' && !this.isOrderEditActive
+      return this.deliveryContext && !this.isOrderEditActive &&
+        (!this.isSiteCheckout || this.fulfillmentType === 'takeaway')
     },
     deliveryDiscount() { return this.$store.state.delivery && this.$store.state.delivery.discount || { type: 'none', value: 0 } },
     deliverySession() {
@@ -1215,7 +1217,7 @@ export default {
     fulfillmentType(value) {
       if (this.restoringCheckoutPayload) return
       this.formuser.isTakeaway = value !== 'dine_in'
-      if (value !== 'takeaway') this.requestedReadyTime = ''
+      if (this.isSiteCheckout && value !== 'takeaway') this.requestedReadyTime = ''
       this.deliveryConfirmed = false
       if (value !== 'delivery') this.total = this.totalCart
       this.handleStripeCheckoutChange()
@@ -1704,7 +1706,9 @@ export default {
       this.formuser.notes = payload.remark || ''
       this.formuser.isTakeaway = [true, 1, '1'].includes(payload.is_takeaway)
       this.requestedReadyTime = payload.requested_ready_time || ''
-      if (this.requestedReadyTime && payload.fulfillment_type !== 'delivery') this.fulfillmentType = 'takeaway'
+      if (this.requestedReadyTime && payload.fulfillment_type !== 'delivery') {
+        this.fulfillmentType = this.isSiteCheckout || this.formuser.isTakeaway ? 'takeaway' : 'dine_in'
+      }
       if (payload.service_point_id != null) {
         this.selectedTable = payload.service_point_id
       } else if (payload.customerID != null) {
@@ -2419,7 +2423,7 @@ export default {
         phone: this.formuser.phone,
         isTakeaway: this.isDelivery ? true : this.isOrderEditActive
           ? this.orderEditTakeaway
-          : (this.canChooseReadyTime && Boolean(this.requestedReadyTime)) || this.formuser.isTakeaway,
+          : (this.isSiteCheckout && this.canChooseReadyTime && Boolean(this.requestedReadyTime)) || this.formuser.isTakeaway,
         dataCart: this.dataCart,
         stripe,
         ...(stripe && this.isMollieQr ? { qrPaymentProvider: 'mollie' } : {}),

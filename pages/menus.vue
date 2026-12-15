@@ -728,13 +728,6 @@
                   {{ expressSelectedServiceLabel }}
                 </v-btn>
               </div>
-              <PickupReadyTimeSelect
-                v-if="expressIsTakeaway && !expressIsDelivery && !isOrderEditActive"
-                v-model="requestedReadyTime"
-                :hours="$store.get('shop/shop_hours') || []"
-                :disabled="expressCartLocked"
-                label="Prête à (facultatif)"
-              />
               <div class="express-customer-fields">
                 <v-text-field
                   v-model="expressCustomer"
@@ -777,19 +770,16 @@
                   Réessayer
                 </v-btn>
               </div>
-              <v-textarea
-                v-model="expressRemark"
-                :disabled="expressCartLocked"
-                class="express-note-field"
-                dense
-                outlined
-                hide-details
-                rows="2"
-                auto-grow
-                label="Note commande"
-                placeholder="Optionnel"
-                prepend-inner-icon="mdi-note-text-outline"
-              />
+              <div class="express-order-fields">
+                <OrderNoteDialog v-model="expressRemark" :disabled="expressCartLocked" />
+                <PreparationTimeDialog
+                  v-if="!isOrderEditActive"
+                  v-model="requestedReadyTime"
+                  :hours="$store.get('shop/shop_hours') || []"
+                  :disabled="expressCartLocked"
+                  label="Prête à"
+                />
+              </div>
               <div class="express-checkout-actions">
                 <v-btn
                   color="success"
@@ -1343,7 +1333,8 @@
 <script>
 import Loading from '@/components/loading'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
-import PickupReadyTimeSelect from '@/components/orders/PickupReadyTimeSelect.vue'
+import OrderNoteDialog from '@/components/orders/OrderNoteDialog.vue'
+import PreparationTimeDialog from '@/components/orders/PreparationTimeDialog.vue'
 import price from '@/helpers/price'
 import {
   buildCartCustomizationProduct,
@@ -1377,7 +1368,8 @@ export default {
   components: {
     Loading,
     ProductCustomizationWizard,
-    PickupReadyTimeSelect,
+    OrderNoteDialog,
+    PreparationTimeDialog,
     DeliveryOrderDialog,
     LoyaltyGiftRequest,
     SplitPaymentDialog: () => import('@/components/cashregister/SplitPaymentDialog.vue'),
@@ -1655,9 +1647,6 @@ export default {
     selectedExpressTableName() {
       if (this.selectedExpressTable) return this.selectedExpressTable.name
       return 'Choisir une destination'
-    },
-    expressPickupReadyTime() {
-      return this.expressIsTakeaway && !this.expressIsDelivery ? this.requestedReadyTime : null
     },
     expressSelectedServiceLabel() {
       if (this.expressIsDelivery) return 'Livraison'
@@ -2170,7 +2159,6 @@ export default {
       if (this.canUseDeliveryService && this.expressDeliveryLocked) return
       this.resetExpressDelivery()
       this.expressIsTakeaway = value === true
-      if (!this.expressIsTakeaway) this.requestedReadyTime = ''
     },
     isProductHidden(product) {
       return [true, 1, '1'].includes(product.is_hidden)
@@ -2447,7 +2435,7 @@ export default {
           remark: this.buildExpressRemark(),
           phone: String(this.expressPhone || '').trim(),
           isTakeaway: this.expressIsTakeaway,
-          requestedReadyTime: this.expressPickupReadyTime,
+          requestedReadyTime: this.requestedReadyTime,
           dataCart: this.cartItem,
           ...this.expressLoyaltyCheckoutPayload,
         }))
@@ -2537,7 +2525,7 @@ export default {
         remark: this.buildExpressRemark(),
         phone: String(this.expressPhone || '').trim(),
         isTakeaway: this.expressIsTakeaway,
-        requestedReadyTime: this.expressPickupReadyTime,
+        requestedReadyTime: this.requestedReadyTime,
         dataCart: this.cartItem,
         stripe: false,
         ...deliveryPayload,
@@ -2696,7 +2684,7 @@ export default {
         remark: this.buildExpressRemark(),
         phone: String(this.expressPhone || '').trim(),
         isTakeaway: this.expressIsTakeaway,
-        requestedReadyTime: this.expressPickupReadyTime,
+        requestedReadyTime: this.requestedReadyTime,
         dataCart: this.cartItem,
         ...deliveryPayload,
         ...this.expressLoyaltyCheckoutPayload,
@@ -3647,8 +3635,8 @@ export default {
 
 .express-customer-fields {
   display: grid;
-  gap: 12px;
-  grid-template-columns: 1fr;
+  gap: 8px;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
 }
 
 .express-checkout ::v-deep .v-input__slot {
@@ -3656,9 +3644,10 @@ export default {
   min-height: 44px !important;
 }
 
-.express-note-field ::v-deep textarea {
-  line-height: 1.25;
-  min-height: 34px;
+.express-order-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .express-choice-row,

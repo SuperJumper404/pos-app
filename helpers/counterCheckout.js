@@ -33,6 +33,7 @@ const buildCheckoutIntentSignature = (params = {}) => {
       : legacy
   }
   return JSON.stringify({ legacy, fulfillmentType: 'delivery',
+    ...(params.requestedReadyTime && { requestedReadyTime: params.requestedReadyTime }),
     addressResolutionToken: params.addressResolutionToken,
     deliveryQuoteToken: params.deliveryQuoteToken,
     deliveryDetails: deliveryDetails(params.deliveryDetails),

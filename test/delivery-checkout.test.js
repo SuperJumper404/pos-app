@@ -1736,7 +1736,9 @@ test('cashier can explicitly collect delivery using the existing counter-paid mo
     page.deliverySettlement = 'counter'
     page.formuser.payment = 'Especes'
     page.total = 29
+    page.requestedReadyTime = '19:30'
     const payload = page.buildOrderPayload('Especes', false)
+    assert.equal(payload.requestedReadyTime, '19:30')
     assert.equal(payload.payment, 'counter_pay_before:Especes')
     assert.equal(payload.total, 29)
   } finally { page.$destroy() }
