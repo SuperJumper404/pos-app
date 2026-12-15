@@ -320,8 +320,13 @@ assert.match(
 )
 assert.match(
   menusSource,
-  /<OrderNoteDialog v-model="expressRemark"/,
-  'express staff open the optional order note in a dialog'
+  /<v-textarea\s+v-model="expressRemark"/,
+  'express staff edit the order note directly in the form'
+)
+assert.match(
+  menusSource,
+  /<PickupReadyTimeSelect\s+v-if="!isOrderEditActive"\s+v-model="requestedReadyTime"/,
+  'express staff choose a preparation time for any new order directly in the form'
 )
 assert.match(
   menusSource,

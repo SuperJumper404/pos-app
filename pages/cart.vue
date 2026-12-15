@@ -182,6 +182,13 @@
             @ready="deliveryConfirmed = $event"
             @customer="selectDeliveryCustomer"
           />
+          <PickupReadyTimeSelect
+            v-if="canChooseReadyTime && dataCart"
+            v-model="requestedReadyTime"
+            :hours="$store.get('shop/shop_hours') || []"
+            :disabled="loadingBtn || stripePreparing || deliveryAttemptLocked || qrOrderFormLocked"
+            :label="isSiteCheckout ? 'Heure de retrait (facultatif)' : 'Prête à (facultatif)'"
+          />
           <v-alert v-if="deliveryAttemptLocked" type="info" text>
             Cette tentative reste liee a son adresse et a son total initial.
             <p v-if="pendingDeliveryAddress">{{ pendingDeliveryAddress }}</p>
@@ -303,21 +310,15 @@
               label="Méthodes de paiement"
               :rules="[(v) => !!v || 'Méthodes de paiement requises']"
             ></v-select> -->
-              <div class="d-flex flex-wrap mb-3">
-                <OrderNoteDialog
-                  v-model="formuser.notes"
-                  class="mr-2 mb-2"
-                  :disabled="loadingBtn || stripePreparing || deliveryAttemptLocked || qrOrderFormLocked"
-                />
-                <PreparationTimeDialog
-                  v-if="canChooseReadyTime && dataCart"
-                  v-model="requestedReadyTime"
-                  class="mb-2"
-                  :hours="$store.get('shop/shop_hours') || []"
-                  :disabled="loadingBtn || stripePreparing || deliveryAttemptLocked || qrOrderFormLocked"
-                  :label="isSiteCheckout ? 'Heure de retrait' : 'Prête à'"
-                />
-              </div>
+              <v-textarea
+                v-model="formuser.notes"
+                :disabled="loadingBtn || stripePreparing || deliveryAttemptLocked || qrOrderFormLocked"
+                label="Note à la commande"
+                :rows="2"
+                filled
+                prepend-inner-icon="mdi-comment"
+                placeholder="Ajouter une note à la commande"
+              ></v-textarea>
               <v-select v-if="isDelivery && isSiteCheckout" v-model="deliveryPayment" :items="deliveryPaymentOptions" label="Paiement" outlined :disabled="deliveryAttemptLocked || loadingBtn" />
               <template v-if="isDelivery && !isSiteCheckout">
                 <v-select v-model="deliverySettlement" :items="[{ text: 'Paiement a la livraison', value: 'on_delivery' }, { text: 'Encaisser a la caisse', value: 'counter' }]" label="Reglement" outlined :disabled="deliveryAttemptLocked || loadingBtn" />
@@ -603,8 +604,7 @@ import { qrProvider, qrPaymentEndpoint, loadMollie, mountMollieCheckout } from '
 import Loading from '@/components/loading'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
 import CustomizationSummary from '@/components/products/CustomizationSummary'
-import OrderNoteDialog from '@/components/orders/OrderNoteDialog.vue'
-import PreparationTimeDialog from '@/components/orders/PreparationTimeDialog.vue'
+import PickupReadyTimeSelect from '@/components/orders/PickupReadyTimeSelect.vue'
 import price from '@/helpers/price'
 import { buildCheckoutIntentSignature as buildCheckoutPayloadSignature, buildCounterPayBeforePayment, getCounterPayBeforeMethod } from '@/helpers/counterCheckout'
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
@@ -636,8 +636,7 @@ export default {
     Loading,
     ProductCustomizationWizard,
     CustomizationSummary,
-    OrderNoteDialog,
-    PreparationTimeDialog,
+    PickupReadyTimeSelect,
     DeliveryCheckout: () => import('@/components/delivery/DeliveryCheckout.vue'),
     CustomerCodeLogin: () => import('@/components/customer/CustomerCodeLogin.vue'),
     LoyaltyCheckout: () => import('@/components/loyalty/LoyaltyCheckout.vue'),

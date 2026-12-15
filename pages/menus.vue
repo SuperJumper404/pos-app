@@ -728,6 +728,13 @@
                   {{ expressSelectedServiceLabel }}
                 </v-btn>
               </div>
+              <PickupReadyTimeSelect
+                v-if="!isOrderEditActive"
+                v-model="requestedReadyTime"
+                :hours="$store.get('shop/shop_hours') || []"
+                :disabled="expressCartLocked"
+                label="Prête à (facultatif)"
+              />
               <div class="express-customer-fields">
                 <v-text-field
                   v-model="expressCustomer"
@@ -770,16 +777,19 @@
                   Réessayer
                 </v-btn>
               </div>
-              <div class="express-order-fields">
-                <OrderNoteDialog v-model="expressRemark" :disabled="expressCartLocked" />
-                <PreparationTimeDialog
-                  v-if="!isOrderEditActive"
-                  v-model="requestedReadyTime"
-                  :hours="$store.get('shop/shop_hours') || []"
-                  :disabled="expressCartLocked"
-                  label="Prête à"
-                />
-              </div>
+              <v-textarea
+                v-model="expressRemark"
+                :disabled="expressCartLocked"
+                class="express-note-field"
+                dense
+                outlined
+                hide-details
+                rows="2"
+                auto-grow
+                label="Note commande"
+                placeholder="Optionnel"
+                prepend-inner-icon="mdi-note-text-outline"
+              />
               <div class="express-checkout-actions">
                 <v-btn
                   color="success"
@@ -1333,8 +1343,7 @@
 <script>
 import Loading from '@/components/loading'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
-import OrderNoteDialog from '@/components/orders/OrderNoteDialog.vue'
-import PreparationTimeDialog from '@/components/orders/PreparationTimeDialog.vue'
+import PickupReadyTimeSelect from '@/components/orders/PickupReadyTimeSelect.vue'
 import price from '@/helpers/price'
 import {
   buildCartCustomizationProduct,
@@ -1368,8 +1377,7 @@ export default {
   components: {
     Loading,
     ProductCustomizationWizard,
-    OrderNoteDialog,
-    PreparationTimeDialog,
+    PickupReadyTimeSelect,
     DeliveryOrderDialog,
     LoyaltyGiftRequest,
     SplitPaymentDialog: () => import('@/components/cashregister/SplitPaymentDialog.vue'),
@@ -3635,8 +3643,8 @@ export default {
 
 .express-customer-fields {
   display: grid;
-  gap: 8px;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 12px;
+  grid-template-columns: 1fr;
 }
 
 .express-checkout ::v-deep .v-input__slot {
@@ -3644,10 +3652,9 @@ export default {
   min-height: 44px !important;
 }
 
-.express-order-fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.express-note-field ::v-deep textarea {
+  line-height: 1.25;
+  min-height: 34px;
 }
 
 .express-choice-row,
