@@ -1,5 +1,5 @@
 const assert = require('assert')
-const { buildCashierReceiptPayload } = require('../helpers/cashierReceipt')
+const { buildCashierReceiptPayload, buildCashierCloudXml, buildCashierTicketData } = require('../helpers/cashierReceipt')
 const { cashPrintDestinationForUser } = require('../helpers/smartPrint')
 const { buildCardTicketPayload } = require('../helpers/cardTicket')
 const {
@@ -23,6 +23,24 @@ const receiptPayload = buildCashierReceiptPayload({
     activate_tva: false,
   },
 })
+
+const splitPaymentParts = [
+  { paymentMethod: 'Carte bancaire', amountCents: 2000, status: 'succeeded' },
+  { paymentMethod: 'Espèces', amountCents: 500, status: 'succeeded' },
+  { paymentMethod: 'Chèque', amountCents: 500, status: 'failed' },
+]
+for (const payload of [
+  buildCashierReceiptPayload({ order: { id: 7, subtotal: 25 }, paymentParts: splitPaymentParts }),
+  buildCashierReceiptPayload({
+    order: { id: 7, subtotal: 25, payment_parts: JSON.stringify(splitPaymentParts.slice(0, 2)) },
+  }),
+]) {
+  for (const ticket of [buildCashierCloudXml(payload), JSON.stringify(buildCashierTicketData(payload))]) {
+    assert.match(ticket, /Carte bancaire : 20,00/)
+    assert.match(ticket, /Espèces : 5,00/)
+    assert.doesNotMatch(ticket, /Chèque/)
+  }
+}
 
 const cardTicketPayload = buildCardTicketPayload({
   payment: {

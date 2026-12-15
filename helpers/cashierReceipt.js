@@ -35,6 +35,26 @@ const splitByWords = (value, maxLength = 30) => {
 
 const formatTicketNumber = (value) => formatPrice(value)
 
+const normalizeReceiptParts = (value) => {
+  let parts = value
+  if (typeof parts === 'string') {
+    try { parts = JSON.parse(parts) } catch (_) { return [] }
+  }
+  if (!Array.isArray(parts)) return []
+  return parts.filter(part => part?.paymentMethod && Number.isSafeInteger(part.amountCents) &&
+    part.amountCents > 0 && (part.status == null || part.status === 'succeeded'))
+    .map(({ paymentMethod, amountCents }) => ({ paymentMethod, amountCents }))
+}
+
+const receiptPaymentLines = (payload) => {
+  if (payload.ticketKind === 'commande') return ['A PAYER AU COMPTOIR']
+  return [
+    `Paiement : ${payload.paymentMethod}`,
+    ...(payload.paymentParts || []).map(({ paymentMethod, amountCents }) =>
+      `${paymentMethod} : ${formatTicketNumber(amountCents / 100)} EUR`),
+  ]
+}
+
 const formatVatRate = (value) => `${String(value).replace('.', ',')} %`
 
 const getItemVatRate = (item = {}) =>
@@ -140,6 +160,7 @@ const buildCashierReceiptPayload = ({
   fallbackRemark = '',
   ticketKind = 'caisse',
   deliveryCharge,
+  paymentParts,
 } = {}) => {
   const normalizedDetails = Array.isArray(details) ? details : []
   const charge = deliveryCharge === undefined ? deliveryChargeFor(order) : normalizeDeliveryCharge(deliveryCharge)
@@ -157,7 +178,8 @@ const buildCashierReceiptPayload = ({
       ? Math.max(0, subtotalBeforeDiscount - totalAmount)
       : order.discount_amount
   )
-  const paymentMethod = receiptPaymentMethod(order, fallbackPaymentMethod)
+  const confirmedParts = normalizeReceiptParts(paymentParts ?? order.payment_parts)
+  const paymentMethod = confirmedParts.length ? 'Paiement fractionné' : receiptPaymentMethod(order, fallbackPaymentMethod)
   const normalizedTicketKind = ticketKind === 'commande' ? 'commande' : 'caisse'
 
   return {
@@ -177,6 +199,7 @@ const buildCashierReceiptPayload = ({
       .local()
       .format('DD/MM/YYYY [à] HH:mm'),
     paymentMethod,
+    ...(confirmedParts.length && { paymentParts: confirmedParts }),
     remark: order.remark || fallbackRemark || '',
     details: normalizedDetails,
     deliveryCharge: charge,
@@ -500,11 +523,7 @@ const buildCashierEscPos = (payload) => {
     boldOff(),
     esc('\n'),
     alignRight(),
-    esc(
-      payload.ticketKind === 'commande'
-        ? 'A PAYER AU COMPTOIR\n'
-        : `Paiement : ${payload.paymentMethod}\n`
-    ),
+    esc(`${receiptPaymentLines(payload).join('\n')}\n`),
     line(),
     alignCenter()
   )
@@ -631,7 +650,7 @@ const buildCashierCloudXml = (payload) => {
     '<feed line="2"/>' +
     (payload.ticketKind === 'commande'
       ? '<text align="center" em="true">A PAYER AU COMPTOIR</text>'
-      : `<text>Paiement : ${xmlEscape(payload.paymentMethod)}</text>`) +
+      : receiptPaymentLines(payload).map(text => `<text>${xmlEscape(text)}</text>`).join('<feed line="1"/>')) +
     '<feed line="1"/><text>--------------------------------</text><feed line="2"/>' +
     (payload.ticketKind !== 'commande' && optionalText(shopInfo.receipt_review_qr_url)
       ? `<text align="center">${xmlEscape(shopInfo.receipt_review_qr_label || 'Votre avis nous intéresse')}</text><feed line="1"/>` +
@@ -811,12 +830,7 @@ const buildCashierTicketData = (payload = {}) => {
           )} EUR`,
           { align: 'right', bold: true, size: 'double' }
         ),
-        renderText(
-          payload.ticketKind === 'commande'
-            ? 'A PAYER AU COMPTOIR'
-            : `Paiement : ${payload.paymentMethod}`,
-          { align: 'right' }
-        ),
+        ...receiptPaymentLines(payload).map(text => renderText(text, { align: 'right' })),
         renderSeparator(),
       ],
     },
@@ -895,6 +909,7 @@ const buildCashierTicketData = (payload = {}) => {
       created: payload.created,
       currentDate: payload.currentDate,
       paymentMethod: payload.paymentMethod,
+      ...(payload.paymentParts?.length && { paymentParts: payload.paymentParts }),
       saleMode: payload.saleMode,
       sellerName: payload.sellerName,
       cashRegisterNumber: payload.cashRegisterNumber,

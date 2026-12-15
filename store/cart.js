@@ -38,10 +38,12 @@ const writeStoredOrdersSent = (ordersSent) => {
   localStorage.setItem('ordersSent', JSON.stringify(ordersSent))
 }
 
+const { isExpressPrepayment, expressPrepaymentScope } = require('../helpers/expressPrepayment')
 const CHECKOUT_ATTEMPT_UNRESOLVED = 'CHECKOUT_ATTEMPT_UNRESOLVED'
 // A remount shares this live guard; persisted/reloaded attempts have no surviving request.
 const liveDeliveryCheckouts = new WeakSet()
 const liveTableCheckouts = new WeakSet()
+const liveExpressPrepayments = new WeakSet()
 const tableDraftFields = [...tableCheckoutDraftFields, 'clientOrderAuthRedirect']
 const tableKey = ({ shopId, servicePointId }) => `${shopId}:${servicePointId}`
 const deliveryConfirmations = new WeakMap()
@@ -158,7 +160,7 @@ const buildCheckoutPayload = (params, clientOrderToken) => ({
   ...(params.servicePointId || params.service_point_id
     ? { service_point_id: params.servicePointId || params.service_point_id }
     : { customerID: params.customerID }),
-  payment: params.payment,
+  ...(isExpressPrepayment(params.payment) ? { payment_mode: params.payment } : { payment: params.payment }),
   ...(params.mollieBankMethod && { mollie_bank_method: params.mollieBankMethod }),
   is_takeaway: params.isTakeaway === true,
   remark: params.remark,
@@ -181,6 +183,7 @@ const cloneCheckoutCart = (cart) => {
 
 const buildCheckoutAttemptPayload = (params, publicPayload) => ({
   ...publicPayload,
+  ...(params.expressPrepaymentScope && { expressPrepaymentScope: params.expressPrepaymentScope }),
   dataCart: cloneCheckoutCart(params.dataCart),
   stripe: params.stripe === true,
   ...(params.tableCheckout === true && { tableCheckoutProtocol: 1 }),
@@ -195,7 +198,7 @@ const buildCheckoutAttemptPayload = (params, publicPayload) => ({
 })
 
 const publicAttemptPayload = (payload) => {
-  const { dataCart, stripe, tableCheckoutProtocol, qrPaymentProvider, customerContextId, customerContextShopId, customerContextSubject, loyaltyContextMemberId, deliveryAddressSnapshot, ...body } = payload
+  const { dataCart, stripe, tableCheckoutProtocol, qrPaymentProvider, customerContextId, customerContextShopId, customerContextSubject, loyaltyContextMemberId, deliveryAddressSnapshot, expressPrepaymentScope, ...body } = payload
   return JSON.parse(JSON.stringify(body))
 }
 
@@ -411,6 +414,12 @@ export const actions = {
   },
   async checkoutOrder({ state, rootState, dispatch, commit }, params = {}) {
     const stripe = params.stripe === true
+    const prepaid = isExpressPrepayment(params.retryOriginal === true ? state.clientOrderPayload?.payment_mode : params.payment)
+    const cashierScope = prepaid ? expressPrepaymentScope(rootState.users?.user) : null
+    if (prepaid && (!cashierScope || liveExpressPrepayments.has(state) ||
+      (params.retryOriginal === true && state.clientOrderPayload.expressPrepaymentScope !== cashierScope))) {
+      return unresolvedCheckoutResult(state)
+    }
     const signature = params.retryOriginal === true
       ? state.clientOrderSignature : buildCheckoutIntentSignature(params)
     const previousAttemptStatus = state.clientOrderStatus || 'idle'
@@ -486,7 +495,9 @@ export const actions = {
 
     dispatch('set/clientOrderSignature', signature)
     if (!preserveDeliveryAttempt && params.retryOriginal !== true && !isTableReplay) dispatch(
-      'set/clientOrderPayload', buildCheckoutAttemptPayload({ ...params, ...(table && { tableCheckout: true }) }, payload))
+      'set/clientOrderPayload', buildCheckoutAttemptPayload({
+        ...params, ...(table && { tableCheckout: true }), expressPrepaymentScope: cashierScope,
+      }, payload))
     if (payload.fulfillment_type === 'delivery') liveDeliveryCheckouts.add(state)
     dispatch('set/clientOrderAuthRedirect', false)
     dispatch('set/clientOrderStatus', 'pending')
@@ -502,7 +513,10 @@ export const actions = {
     const tableScope = state.tableCheckoutScope
     const currentTable = () => state.tableCheckoutScope === tableScope &&
       state.clientOrderToken === clientOrderToken && sameTableCheckout(table, tableCheckoutIdentity(rootState.users?.user))
+    const currentCashier = () => !prepaid || (state.clientOrderToken === clientOrderToken &&
+      expressPrepaymentScope(rootState.users?.user) === cashierScope)
     if (table) liveTableCheckouts.add(state)
+    if (prepaid) liveExpressPrepayments.add(state)
     try {
       if (table) {
         const request = tableTransport(dispatch, rootState, table, currentTable)
@@ -538,7 +552,9 @@ export const actions = {
           Authorization: `Bearer ${readAuthToken()}`,
         },
       })
+      if (!currentCashier()) return { ok: false, data: null, error: null }
       let data = response && response.data ? response.data.data : null
+      if (prepaid && !hasOrderId(data?.orderId)) throw new Error('Impossible de vérifier la commande à encaisser.')
       const trackingCurrent = currentTracking()
       if (tracking) tracking.pending = null
       if (tracking && data) {
@@ -557,7 +573,7 @@ export const actions = {
           data = financialData
         }
       }
-      if (data && data.orderId && (!payload.mollie_bank_method || data.state === 'paid')) {
+      if (!prepaid && data && data.orderId && (!payload.mollie_bank_method || data.state === 'paid')) {
         commit('ADD_ORDER_SENT', data.orderId)
       }
       dispatch('set/message', response?.data?.message || '')
@@ -568,16 +584,22 @@ export const actions = {
         dispatch('set/clientOrderStatus', 'stripe_prepared')
       } else {
         clearCheckoutAttempt(dispatch)
-        dispatch('notifications/success', 'Commande envoyée avec succès.', {
+        if (!prepaid) dispatch('notifications/success', 'Commande envoyée avec succès.', {
           root: true,
         })
       }
       return { ok: true, data, error: null }
     } catch (error) {
+      if (!currentCashier()) return { ok: false, data: null, error: null }
       const trackingCurrent = currentTracking()
       if (tracking) tracking.pending = null
       const checkoutError = buildCheckoutError(error)
       if (!checkoutError.code && typeof error?.response?.data?.error === 'string') checkoutError.code = error.response.data.error
+      if (prepaid && params.retryOriginal === true && Number(checkoutError.status) === 409 &&
+        checkoutError.code === 'COUNTER_CHECKOUT_CLOSED') {
+        clearCheckoutAttempt(dispatch)
+        return { ok: true, data: { checkoutClosed: true, message: checkoutError.message }, error: null }
+      }
       if (table) {
         if (!currentTable()) return { ok: false, data: null, error: null }
         const canEdit = !previousOrderId && ((!isTableReplay && !error.qrRecoveryAttempted) || error.qrCheckoutVerifiedMissing)
@@ -630,14 +652,16 @@ export const actions = {
     } finally {
       liveDeliveryCheckouts.delete(state)
       if (table) liveTableCheckouts.delete(state)
+      if (prepaid) liveExpressPrepayments.delete(state)
     }
   },
   retryCheckout({ state, rootState, dispatch }) {
     const payload = state.clientOrderPayload
     const table = tableCheckoutIdentity(rootState.users?.user) && payload?.fulfillment_type !== 'delivery'
-    if (!payload || !state.clientOrderToken || liveDeliveryCheckouts.has(state) ||
+    if (!payload || !state.clientOrderToken || liveDeliveryCheckouts.has(state) || liveExpressPrepayments.has(state) ||
       liveTableCheckouts.has(state) ||
-      (!table && state.clientOrderStatus === 'pending' && payload.fulfillment_type !== 'delivery')) return unresolvedCheckoutResult(state)
+      (!table && state.clientOrderStatus === 'pending' && payload.fulfillment_type !== 'delivery' &&
+        !isExpressPrepayment(payload.payment_mode))) return unresolvedCheckoutResult(state)
     const customer = rootState.customer
     let session = null
     if (payload.customerContextId) {

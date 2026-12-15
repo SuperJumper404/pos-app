@@ -622,6 +622,7 @@ const {
 } = require('@/helpers/checkoutAccess')
 const { shouldAutoPrepareStripeCheckout } = require('@/helpers/stripeCheckout')
 const { qrPaymentResponse, createQrAutoResume, isQrAutoRetryable } = require('@/helpers/qrCheckoutRecovery')
+const { expressPrepaymentScope, isExpressPrepayment } = require('@/helpers/expressPrepayment')
 export default {
   components: {
     Loading,
@@ -1232,6 +1233,15 @@ export default {
             error?.message || 'Impossible d’initialiser le paiement Stripe.'
         }
       }
+      return
+    }
+    const savedCheckout = this.$store.get('cart/clientOrderPayload')
+    const expressIdentity = this.$store.get('authenticated') && expressPrepaymentScope(this.$store.get('users/user'))
+    if (expressIdentity && savedCheckout?.expressPrepaymentScope === expressIdentity &&
+      isExpressPrepayment(savedCheckout.payment_mode) &&
+      ['pending', 'uncertain'].includes(this.$store.get('cart/clientOrderStatus'))) {
+      this.allowRouteLeave = true
+      await this.$router.replace('/menus')
       return
     }
     if (this.isQrClient) {

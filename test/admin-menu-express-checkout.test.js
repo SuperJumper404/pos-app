@@ -515,7 +515,7 @@ assert.doesNotMatch(
 )
 assert.match(
   menusSource,
-  /async printExpressReceipt\(result, paymentMethod, checkoutContext = null\)[\s\S]*?orders\/getAllOrder[\s\S]*?orders\/getDetailOrder/,
+  /async printExpressReceipt\(result, paymentMethod, checkoutContext = null[\s\S]*?orders\/getAllOrder[\s\S]*?orders\/getDetailOrder/,
   'express receipt printing must reload the created order and its details'
 )
 assert.match(
@@ -683,11 +683,15 @@ const nextLookup = () => new Promise(resolve => setImmediate(resolve))
 
 const loyaltyCashier = (lookup = () => Promise.resolve(member)) => {
   const calls = []
-  const state = Vue.observable({ profile: null, owner: 'shop:cashier', status: 'idle' })
+  const state = Vue.observable({
+    profile: null, owner: 'shop:cashier', status: 'idle', attempt: null,
+    user: { id: 8, shopid: 2, session_subject: 'staff', access: 0, module_permissions: [] },
+  })
   const store = {
     get: name => ({
-      'cart/clientOrderStatus': state.status, 'shop/shop_payment_methods': ['Espèces'], 'products/dataProduct': [],
-      'users/user': { session_subject: 'staff', access: 0 },
+      'cart/clientOrderStatus': state.status, 'cart/clientOrderPayload': state.attempt,
+      'shop/shop_payment_methods': ['Espèces'], 'products/dataProduct': [],
+      'users/user': state.user, authenticated: true,
     }[name]),
     dispatch: (name, payload) => {
       calls.push([name, payload])
@@ -783,7 +787,7 @@ test('cashier sends confirmed loyalty with pre-loyalty total for paid, deferred,
   for (const [payment, action, wirePayment] of [
     ['Espèces', 'cart/checkoutCounterPayBefore', 'Espèces'],
     ['later', 'cart/checkoutOrder', 'Paiement au comptoir'],
-    ['stripe_terminal', 'cart/checkoutOrder', 'Paiement au comptoir'],
+    ['stripe_terminal', 'cart/checkoutOrder', 'counter_terminal_prepaid'],
     ['loyalty_zero_total', 'cart/checkoutOrder', 'loyalty_zero_total'],
   ]) {
     const f = loyaltyCashier()
@@ -812,6 +816,110 @@ test('cashier sends confirmed loyalty with pre-loyalty total for paid, deferred,
       if (free) assert.ok(f.calls.some(([name, value]) => name === 'receipt' && value === 'loyalty_zero_total'))
     } finally { f.page.$destroy() }
   }
+})
+
+test('cashier starts a held split from Encaisser and announces preparation only on paid', async () => {
+  const f = loyaltyCashier()
+  try {
+    assert.match(paymentDialogSource, /@click="startExpressSplitPayment"[\s\S]*?Diviser le paiement/)
+    f.page.$axios = { get: async () => ({ data: { data: [] } }) }
+    await f.page.startExpressSplitPayment()
+    const [, body] = f.calls.find(([name]) => name === 'cart/checkoutOrder')
+    assert.equal(body.payment, 'counter_split_prepaid')
+    assert.equal(body.total, 10)
+    assert.equal(f.page.expressSplitOrder.id, 22)
+    assert.equal(f.page.cartItem.length, 0)
+    assert.ok(!f.calls.some(([name]) => name === 'notifications/success' || name === 'receipt'))
+    f.page.expressSplitPaid({ orderId: 22, remainingCents: 500, parts: [] })
+    assert.ok(!f.calls.some(([name]) => name === 'notifications/success'))
+    f.page.expressSplitPaid({ orderId: 22, paid: true, remainingCents: 0, parts: [] })
+    assert.ok(f.calls.some(([name]) => name === 'notifications/success'))
+  } finally { f.page.$destroy() }
+})
+
+test('manual express checkout confirms money received in the ticket choice', async () => {
+  const f = loyaltyCashier()
+  try {
+    assert.match(menusSource, /Confirmer l’encaissement[\s\S]*?Confirmez une fois le paiement reçu/)
+    f.page.submitExpressPayment('Espèces')
+    assert.equal(f.page.expressManualPaymentConfirmation, true)
+    assert.equal(f.page.pendingExpressPaymentMethod, 'Espèces')
+    assert.ok(!f.calls.some(([name]) => name.startsWith('cart/checkout')))
+    f.page.closeExpressReceiptChoice()
+    assert.equal(f.page.expressReceiptDialog, false)
+    assert.equal(f.page.expressPaymentDialog, true)
+    assert.ok(!f.calls.some(([name]) => name.startsWith('cart/checkout')))
+    f.page.submitExpressPayment('Espèces')
+    await f.page.confirmExpressReceipt(false)
+    assert.equal(f.calls.find(([name]) => name === 'cart/checkoutCounterPayBefore')[1].payment, 'Espèces')
+  } finally { f.page.$destroy() }
+})
+
+test('cashier resumes a saved hold by id and never checks out the new basket again', async () => {
+  const f = loyaltyCashier()
+  try {
+    f.page.expressPrepayments = [{ id: 21, orderNumber: 52, kind: 'split', remainingCents: 500 }]
+    f.page.resumeExpressPrepayment(f.page.expressPrepayments[0])
+    assert.equal(f.page.expressSplitOrder.id, 21)
+    assert.equal(f.page.cartItem.length, 1)
+    assert.ok(!f.calls.some(([name]) => name === 'cart/checkoutOrder'))
+  } finally { f.page.$destroy() }
+})
+
+test('a late pending order list from the previous cashier cannot restore their holds', async () => {
+  const f = loyaltyCashier()
+  try {
+    let reply
+    f.page.$axios = { get: () => new Promise(resolve => { reply = resolve }) }
+    const pending = f.page.loadExpressPrepayments()
+    f.state.user.shopid = 3
+    reply({ data: { data: [{ id: 21, orderNumber: 52, kind: 'split', remainingCents: 500 }] } })
+    await pending
+    assert.deepEqual(f.page.expressPrepayments, [])
+    assert.equal(f.page.expressPrepaymentsLoading, false)
+    assert.equal(f.page.expressSplitOrder, null)
+  } finally { f.page.$destroy() }
+})
+
+test('a checkout already paid and closed clears the reserved basket without taking payment', async () => {
+  const f = loyaltyCashier()
+  try {
+    f.state.status = 'uncertain'
+    f.state.attempt = { payment_mode: 'counter_split_prepaid', expressPrepaymentScope: '2:8' }
+    f.page.$axios = { get: async () => ({ data: { data: [] } }) }
+    const dispatch = f.store.dispatch
+    f.store.dispatch = (name, payload) => {
+      if (name !== 'cart/retryCheckout') return dispatch(name, payload)
+      f.state.status = 'idle'
+      f.state.attempt = null
+      return Promise.resolve({ ok: true, data: { checkoutClosed: true, message: 'Déjà encaissée et clôturée.' } })
+    }
+    await f.page.retryExpressPrepayment()
+    assert.equal(f.page.cartItem.length, 0)
+    assert.equal(f.page.expressSplitOrder, null)
+    assert.equal(f.page.expressReceiptDialog, false)
+    assert.ok(!f.calls.some(([name]) => name === 'receipt' || name === 'navigate'))
+    assert.ok(f.calls.some(([name, alert]) => name === 'alert' && alert.message === 'Déjà encaissée et clôturée.'))
+  } finally { f.page.$destroy() }
+})
+
+test('only an admin or a cashier with the cash register module can open an express hold', async () => {
+  const f = loyaltyCashier()
+  try {
+    f.state.user.access = 4
+    f.state.user.module_permissions = ['cashregister']
+    assert.equal(f.page.canStartExpressSplit, false)
+    f.state.user.access = 1
+    f.state.user.module_permissions = ['orders']
+    assert.equal(f.page.canStartExpressSplit, false)
+    assert.ok(f.page.expressPaymentMethods.some(method => method.value === 'Espèces'))
+    assert.ok(!f.page.expressPaymentMethods.some(method => method.value === 'stripe_terminal'))
+    f.page.$axios = { get: () => { throw new Error('Unapproved cashiers must not query held orders') } }
+    await f.page.loadExpressPrepayments()
+    assert.equal(f.page.expressPrepaymentsError, '')
+    f.state.user.module_permissions = ['cashregister']
+    assert.equal(f.page.canStartExpressSplit, true)
+  } finally { f.page.$destroy() }
 })
 
 test('cashier offers offline payment for a small balance and cancels a stale receipt choice', async () => {
