@@ -53,10 +53,36 @@ const isHourInPeriods = (day, time) => {
   ))
 }
 
+const getPickupTimeOptions = (hours, now = new Date(), selected = '') => {
+  const day = Array.isArray(hours) ? hours[(now.getDay() + 6) % 7] : null
+  const minutesNow = now.getHours() * 60 + now.getMinutes()
+  const interval = 15
+  const firstSlot = (Math.floor(minutesNow / interval) + 1) * interval
+  const slots = new Set()
+
+  for (let minute = firstSlot; minute < 1440; minute += interval) {
+    if (!day || (day.isOpen && isHourInPeriods(day, minute / 60))) slots.add(minute)
+  }
+
+  const selectedMinute = timeInMinutes(selected)
+  if (selectedMinute !== null && selectedMinute < 1440 && formatShopTime(selected) === selected) {
+    slots.add(selectedMinute)
+  }
+
+  return [
+    { text: 'Dès que possible', value: '' },
+    ...[...slots].sort((a, b) => a - b).map((minute) => {
+      const time = formatShopTime(minute / 60)
+      return { text: time, value: time }
+    }),
+  ]
+}
+
 module.exports = {
   MAX_DAILY_PERIODS,
   formatShopTime,
   getDayPeriods,
+  getPickupTimeOptions,
   isHourInPeriods,
   normalizeShopHours,
   validPeriods,

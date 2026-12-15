@@ -182,15 +182,12 @@
             @ready="deliveryConfirmed = $event"
             @customer="selectDeliveryCustomer"
           />
-          <v-text-field
+          <PickupReadyTimeSelect
             v-if="canChooseReadyTime && dataCart"
             v-model="requestedReadyTime"
+            :hours="$store.get('shop/shop_hours') || []"
             :disabled="loadingBtn || stripePreparing || qrOrderFormLocked"
-            type="time"
             :label="isSiteCheckout ? 'Heure de retrait (facultatif)' : 'Prête à (facultatif)'"
-            dense
-            outlined
-            clearable
           />
           <v-alert v-if="deliveryAttemptLocked" type="info" text>
             Cette tentative reste liee a son adresse et a son total initial.
@@ -607,6 +604,7 @@ import { qrProvider, qrPaymentEndpoint, loadMollie, mountMollieCheckout } from '
 import Loading from '@/components/loading'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
 import CustomizationSummary from '@/components/products/CustomizationSummary'
+import PickupReadyTimeSelect from '@/components/orders/PickupReadyTimeSelect.vue'
 import price from '@/helpers/price'
 import { buildCheckoutIntentSignature as buildCheckoutPayloadSignature, buildCounterPayBeforePayment, getCounterPayBeforeMethod } from '@/helpers/counterCheckout'
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
@@ -638,6 +636,7 @@ export default {
     Loading,
     ProductCustomizationWizard,
     CustomizationSummary,
+    PickupReadyTimeSelect,
     DeliveryCheckout: () => import('@/components/delivery/DeliveryCheckout.vue'),
     CustomerCodeLogin: () => import('@/components/customer/CustomerCodeLogin.vue'),
     LoyaltyCheckout: () => import('@/components/loyalty/LoyaltyCheckout.vue'),

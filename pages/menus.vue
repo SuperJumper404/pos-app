@@ -728,15 +728,11 @@
                   {{ expressSelectedServiceLabel }}
                 </v-btn>
               </div>
-              <v-text-field
+              <PickupReadyTimeSelect
                 v-if="expressIsTakeaway && !expressIsDelivery && !isOrderEditActive"
                 v-model="requestedReadyTime"
+                :hours="$store.get('shop/shop_hours') || []"
                 :disabled="expressCartLocked"
-                dense
-                outlined
-                hide-details
-                clearable
-                type="time"
                 label="Prête à (facultatif)"
               />
               <div class="express-customer-fields">
@@ -1347,6 +1343,7 @@
 <script>
 import Loading from '@/components/loading'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
+import PickupReadyTimeSelect from '@/components/orders/PickupReadyTimeSelect.vue'
 import price from '@/helpers/price'
 import {
   buildCartCustomizationProduct,
@@ -1380,6 +1377,7 @@ export default {
   components: {
     Loading,
     ProductCustomizationWizard,
+    PickupReadyTimeSelect,
     DeliveryOrderDialog,
     LoyaltyGiftRequest,
     SplitPaymentDialog: () => import('@/components/cashregister/SplitPaymentDialog.vue'),
