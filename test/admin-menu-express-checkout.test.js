@@ -325,8 +325,8 @@ assert.match(
 )
 assert.match(
   menusSource,
-  /<PickupReadyTimeSelect\s+v-if="!isOrderEditActive"\s+v-model="requestedReadyTime"/,
-  'express staff choose a preparation time for any new order directly in the form'
+  /<div class="express-note-row">\s*<v-textarea\s+v-model="expressRemark"[\s\S]*?\/>\s*<PickupReadyTimeSelect\s+v-if="!isOrderEditActive"\s+v-model="requestedReadyTime"\s+compact/,
+  'express staff can open the clock picker next to the inline note field'
 )
 assert.match(
   menusSource,

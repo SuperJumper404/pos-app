@@ -728,13 +728,6 @@
                   {{ expressSelectedServiceLabel }}
                 </v-btn>
               </div>
-              <PickupReadyTimeSelect
-                v-if="!isOrderEditActive"
-                v-model="requestedReadyTime"
-                :hours="$store.get('shop/shop_hours') || []"
-                :disabled="expressCartLocked"
-                label="Prête à (facultatif)"
-              />
               <div class="express-customer-fields">
                 <v-text-field
                   v-model="expressCustomer"
@@ -777,19 +770,29 @@
                   Réessayer
                 </v-btn>
               </div>
-              <v-textarea
-                v-model="expressRemark"
-                :disabled="expressCartLocked"
-                class="express-note-field"
-                dense
-                outlined
-                hide-details
-                rows="2"
-                auto-grow
-                label="Note commande"
-                placeholder="Optionnel"
-                prepend-inner-icon="mdi-note-text-outline"
-              />
+              <div class="express-note-row">
+                <v-textarea
+                  v-model="expressRemark"
+                  :disabled="expressCartLocked"
+                  class="express-note-field"
+                  dense
+                  outlined
+                  hide-details
+                  rows="2"
+                  auto-grow
+                  label="Note commande"
+                  placeholder="Optionnel"
+                  prepend-inner-icon="mdi-note-text-outline"
+                />
+                <PickupReadyTimeSelect
+                  v-if="!isOrderEditActive"
+                  v-model="requestedReadyTime"
+                  compact
+                  :hours="$store.get('shop/shop_hours') || []"
+                  :disabled="expressCartLocked"
+                  label="Heure de préparation"
+                />
+              </div>
               <div class="express-checkout-actions">
                 <v-btn
                   color="success"
@@ -3650,6 +3653,17 @@ export default {
 .express-checkout ::v-deep .v-input__slot {
   background: var(--se-color-surface) !important;
   min-height: 44px !important;
+}
+
+.express-note-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.express-note-field {
+  flex: 1;
+  min-width: 0;
 }
 
 .express-note-field ::v-deep textarea {
