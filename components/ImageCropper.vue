@@ -28,7 +28,6 @@
           </div>
         </v-hover>
         <v-btn
-          :loading="loadingBtnImg"
           :disabled="disabled"
           color="success"
           class="text-none mt-5 mb-5"
@@ -176,9 +175,8 @@ export default {
     },
 
     loadFile(file) {
-      // Nettoyage URLs précédentes
+      if (!file || this.disabled) return
       this.cleanup()
-      if (!file) return
 
       this.rawInput = file
       this.inputUrl = URL.createObjectURL(file)
@@ -187,6 +185,7 @@ export default {
       // reset preview + valeur v-model (on n'a pas encore crop)
       this.previewUrl = null
       this.previewUrlLocal = null
+      this.$emit('crop-pending', true)
       this.$emit('input', null)
     },
 
@@ -198,9 +197,10 @@ export default {
       const canvas = result && result.canvas
       if (!canvas) return
 
+      const source = this.src
       canvas.toBlob(
         (blob) => {
-          if (!blob) return
+          if (!blob || this.src !== source || this._isDestroyed) return
 
           // Preview interne (optionnel, mais utile)
           if (this.previewObjUrl) URL.revokeObjectURL(this.previewObjUrl)
@@ -209,6 +209,7 @@ export default {
 
           // >>> v-model mis à jour ici <<<
           this.$emit('input', blob)
+          this.$emit('crop-pending', false)
         },
         this.outputMimeType,
         0.9
@@ -222,6 +223,7 @@ export default {
       this.previewUrl = null
       this.previewUrlLocal = null
       this.$emit('input', null)
+      this.$emit('crop-pending', false)
     },
   },
 }
