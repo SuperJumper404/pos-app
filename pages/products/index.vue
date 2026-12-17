@@ -75,6 +75,19 @@
           Importer un catalogue
         </v-btn>
         <v-btn
+          v-if="canImportCatalogue"
+          outlined
+          color="primary"
+          class="text-none"
+          :loading="exportingCatalogue"
+          :disabled="exportingCatalogue"
+          title="Télécharger l’état complet du menu en JSON, tous filtres confondus"
+          @click="downloadCatalogue"
+        >
+          <v-icon left>mdi-file-download-outline</v-icon>
+          Télécharger le catalogue
+        </v-btn>
+        <v-btn
           color="primary"
           class="primaryWhite--text text--lighten-1 text-none"
           @click="$router.push('/products/newproduct')"
@@ -350,6 +363,7 @@
 <script>
 import Loading from '@/components/loading'
 import price from '@/helpers/price'
+import { fetchCatalogSnapshot, saveCatalogSnapshot } from '@/helpers/catalogExport'
 export default {
   components: {
     Loading,
@@ -362,6 +376,7 @@ export default {
     return {
       loadPage: false,
       catalogImportOpen: false,
+      exportingCatalogue: false,
       visibilityLoadingId: null,
       duplicatingProductId: null,
       orderLoading: false,
@@ -443,6 +458,25 @@ export default {
     if (this.fitRaf) cancelAnimationFrame(this.fitRaf)
   },
   methods: {
+    async downloadCatalogue() {
+      if (!this.canImportCatalogue || this.exportingCatalogue) return
+      this.exportingCatalogue = true
+      try {
+        const snapshot = await fetchCatalogSnapshot(
+          this.$axios,
+          localStorage.getItem('token'),
+          this.staticurl
+        )
+        saveCatalogSnapshot(snapshot)
+      } catch {
+        this.$store.dispatch(
+          'notifications/error',
+          'Impossible de télécharger le catalogue. Réessayez.'
+        )
+      } finally {
+        this.exportingCatalogue = false
+      }
+    },
     async refreshImportedCatalogue() {
       this.$store.dispatch('notifications/success', 'Catalogue importé.')
       const refreshed = await this.$store.dispatch('products/getProducts', {
@@ -863,6 +897,16 @@ export default {
 
   .products-action-bar ::v-deep .v-btn {
     width: 100%;
+  }
+}
+
+@media (max-width: 599px) {
+  .product-page-card {
+    min-width: 0;
+  }
+
+  .products-action-bar ::v-deep .v-btn {
+    min-height: 44px;
   }
 }
 
