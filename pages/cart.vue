@@ -20,7 +20,7 @@
     <v-row class="mt-8">
       <v-col md="8" sm="12" cols="12">
         <v-card outlined height="100%" class="pa-2 overflow-y-auto">
-          <v-card-text v-if="!dataCart" class="row justify-center">
+          <v-card-text v-if="!dataCart || !dataCart.length" class="row justify-center">
             <p style="margin-top: 30vh">
               <v-icon size="90">mdi-room-service-outline</v-icon> Votre assiette
               est vide !
@@ -229,7 +229,10 @@
             >
               La cuisine est fermée. Aucune nouvelle commande possible.
             </v-alert>
-            <v-alert v-if="isOrderEditActive" type="info" text dense>
+            <v-alert v-if="orderEditAdditionsOnly" type="info" text dense>
+              Articles à ajouter à la commande #{{ orderEditNumber }}.
+            </v-alert>
+            <v-alert v-else-if="isOrderEditActive" type="info" text dense>
               Commande #{{ orderEditNumber }} — seuls les produits et leurs
               suppléments seront modifiés.
             </v-alert>
@@ -326,7 +329,7 @@
               </template>
             </template>
             <v-checkbox
-              v-if="isOrderEditActive && !orderEditDelivery"
+              v-if="isOrderEditActive && !orderEditDelivery && !orderEditAdditionsOnly && !orderEditPreparationDiscount"
               :input-value="orderEditTakeaway"
               label="À emporter"
               color="primary"
@@ -438,7 +441,7 @@
             <v-card-title>
               <h5>Total</h5>
               <v-spacer></v-spacer>
-              <h5>{{ formatCurrency(orderEditDelivery ? orderEditDeliveryTotal : payableCheckoutTotal) }}</h5>
+              <h5>{{ formatCurrency(isOrderEditActive ? orderEditDisplayTotal : payableCheckoutTotal) }}</h5>
             </v-card-title>
             <v-alert v-if="loyaltyOnlinePaymentUnavailable && isStripeCheckout" type="info" text dense>
               Le montant restant est trop faible pour le paiement en ligne.
@@ -462,7 +465,7 @@
                 :disabled="orderEditDeliveryLocked"
                 @click="showOrderEditMenu"
               >
-                Retour au menu
+                {{ orderEditPreparationDiscount ? 'Menu' : 'Retour au menu' }}
                 <v-icon small right>mdi-arrow-left</v-icon>
               </v-btn>
 
@@ -547,7 +550,7 @@
         <v-card-title class="se-modal-title">Le prix de la commande a changé</v-card-title>
         <v-card-text>
           Le nouveau total est de
-          <strong>{{ formatCurrency(orderEditDelivery ? orderEditDeliveryTotal : total) }}</strong
+          <strong>{{ formatCurrency(isOrderEditActive ? orderEditDisplayTotal : total) }}</strong
           >. Voulez-vous continuer ?
         </v-card-text>
         <v-card-actions>
@@ -609,6 +612,7 @@ import price from '@/helpers/price'
 import { buildCheckoutIntentSignature as buildCheckoutPayloadSignature, buildCounterPayBeforePayment, getCounterPayBeforeMethod } from '@/helpers/counterCheckout'
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
 import { deliveryOrderEditTotal } from '@/helpers/orderEdit'
+import { calculateDiscount } from '@/helpers/discount'
 import { validateCustomerPhone } from '@/helpers/customerPhone'
 import terminalCheckout from '@/mixins/terminalCheckout'
 import { completePhone, phoneLookupMixin, matchingFrozenPhoneSession } from '@/helpers/clientPhone'
@@ -839,7 +843,8 @@ export default {
     ] },
     counterPaymentMethods() { return getPaymentMethodOptions(this.$store.get('shop/shop_payment_methods'), this.checkoutTerminalReader) },
     deliveryAttemptLocked() {
-      return this.$store.get('cart/clientOrderPayload')?.fulfillment_type === 'delivery' &&
+      return !this.isOrderEditActive &&
+        this.$store.get('cart/clientOrderPayload')?.fulfillment_type === 'delivery' &&
         ['pending', 'uncertain', 'stripe_prepared'].includes(this.$store.get('cart/clientOrderStatus'))
     },
     qrCheckoutAwaitingReceipt() {
@@ -865,10 +870,10 @@ export default {
       return this.$store.get('staticURL').replace(/\/+$/, '')
     },
     dataCart() {
-      return this.$store.get('cart/dataCart')
+      return this.$store.get(this.isOrderEditActive ? 'orderEdit/draftCart' : 'cart/dataCart')
     },
     totalCart() {
-      return this.$store.get('cart/totalCart')
+      return this.$store.get(this.isOrderEditActive ? 'orderEdit/draftTotal' : 'cart/totalCart')
     },
     insertId() {
       return this.$store.get('cart/insertId')
@@ -1028,8 +1033,27 @@ export default {
     orderEditDelivery() {
       return this.$store.get('orderEdit/delivery')
     },
+    orderEditAdditionsOnly() {
+      return this.$store.get('orderEdit/additionsOnly') === true
+    },
+    orderEditPreparationDiscount() {
+      return this.$store.get('orderEdit/preparationDiscount')
+    },
+    orderEditDisplayTotal() {
+      if (this.orderEditAdditionsOnly) return this.orderEditNewTotal
+      if (this.orderEditDelivery) return this.orderEditDeliveryTotal
+      if (this.orderEditPreparationDiscount) {
+        return calculateDiscount({ subtotal: this.totalCart, ...this.orderEditPreparationDiscount }).total
+      }
+      return this.totalCart
+    },
+    orderEditNewTotal() {
+      return this.roundPrice(Number(this.$store.get('orderEdit/originalOrderTotal')) + Number(this.totalCart))
+    },
     orderEditDeliveryLocked() {
-      return Boolean(this.$store.get('orderEdit/deliveryAttempt'))
+      return this.isOrderEditActive && Boolean(
+        this.$store.get('orderEdit/loading') || this.$store.get('orderEdit/deliveryAttempt')
+      )
     },
     orderEditDeliveryTotal() {
       return deliveryOrderEditTotal(this.totalCart, this.orderEditDelivery)
@@ -1057,7 +1081,9 @@ export default {
     },
     primaryActionDisabled() {
       if (this.isOrderEditActive) {
-        return this.loadingBtn || this.hasReconfigurationRequired || Boolean(this.orderEditDelivery && !this.dataCart?.length)
+        return this.loadingBtn || this.hasReconfigurationRequired ||
+          Boolean(this.orderEditPreparationDiscount && !this.orderEditDirty) ||
+          Boolean((this.orderEditDelivery || this.orderEditAdditionsOnly || this.orderEditPreparationDiscount) && !this.dataCart?.length)
       }
       return !this.isValue || this.loadingBtn || this.qrCheckoutAwaitingReceipt || !this.checkoutPayloadCanStart || !this.deliveryCanPay
     },
@@ -1095,6 +1121,7 @@ export default {
       )
     },
     checkoutButtonLabel() {
+      if (this.orderEditAdditionsOnly || this.orderEditPreparationDiscount) return 'Valider'
       if (this.isOrderEditActive) return this.orderEditDeliveryLocked ? 'Reprendre la modification' : 'Enregistrer les modifications'
       if (this.isStripeCheckout && this.stripePaymentReady) {
         return 'Confirmer le paiement'
@@ -1577,12 +1604,12 @@ export default {
         0
       )
       this.total = total
+      if (this.isOrderEditActive) {
+        return this.$store.dispatch('orderEdit/setDraft', { cart: nextCart || [], total })
+      }
       this.$store.dispatch('cart/setTocart', nextCart)
       this.$store.dispatch('cart/setTotal', total)
       this.$store.dispatch('cart/setIndex', index)
-      if (this.isOrderEditActive) {
-        this.$store.dispatch('orderEdit/updateDirty', nextCart || [])
-      }
     },
     async changeQuantity(lineIndex, delta) {
       if (this.deliveryAttemptLocked || this.orderEditDeliveryLocked) return
@@ -2040,12 +2067,12 @@ export default {
       if (this.isQrClient) this.scheduleStripeAutoPrepare()
     },
     async submitPrimaryAction() {
-      if (this.loyaltyCoversTotal) {
-        await this.submitLoyaltyFreeOrder()
-        return
-      }
       if (this.isOrderEditActive) {
         await this.saveOrderEdit()
+        return
+      }
+      if (this.loyaltyCoversTotal) {
+        await this.submitLoyaltyFreeOrder()
         return
       }
       if (this.phoneLookupEnabled) {
@@ -2062,6 +2089,7 @@ export default {
         this.$emit('show-menu')
         return
       }
+      this.allowRouteLeave = true
       this.$router.push('/menus')
     },
     finishOrderEdit(orderId) {
@@ -2073,6 +2101,10 @@ export default {
     },
     async saveOrderEdit() {
       const orderId = this.orderEditId
+      if ((this.orderEditAdditionsOnly || this.orderEditPreparationDiscount) && !this.dataCart?.length) {
+        this.checkoutErrorMessage = 'La commande en préparation doit contenir au moins un article.'
+        return
+      }
       if (this.orderEditDelivery && !this.dataCart?.length) {
         this.checkoutErrorMessage = 'La commande en livraison doit contenir au moins un article.'
         return
@@ -2095,6 +2127,7 @@ export default {
         this.loadingBtn = false
       }
 
+      if (result?.cancelled) return
       if (!result || !result.ok) {
         const error = result && result.error
         this.checkoutErrorMessage =

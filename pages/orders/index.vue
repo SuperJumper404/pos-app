@@ -138,7 +138,7 @@
           <OrderPaymentStatus :order="item" />
         </template>
         <template #[`item.status`]="{ item }">
-          <OrderPreparationStatus :value="item.status" />
+          <OrderPreparationStatus :value="item.status" :modified="isModifiedPreparation(item)" />
         </template>
         <template #[`item.actions`]="{ item }">
           <div class="orders-actions">
@@ -339,6 +339,7 @@ import OrderPaymentStatus from '@/components/orders/OrderPaymentStatus.vue'
 import OrderPreparationStatus from '@/components/orders/OrderPreparationStatus.vue'
 import RequestedReadyBadge from '@/components/orders/RequestedReadyBadge.vue'
 import formatdate from '@/helpers/formatdate'
+import { isModifiedPreparation } from '@/helpers/orderEdit'
 import moment from 'moment'
 import price from '@/helpers/price'
 import {
@@ -539,6 +540,7 @@ export default {
   },
   methods: {
     isProviderRefundable,
+    isModifiedPreparation,
     countOrdersByStatus(status) {
       return this.dataOrders.filter((order) => order.status === status).length
     },
@@ -552,6 +554,7 @@ export default {
       return this.dataOrders.filter(filter)
     },
     orderLaneStatusText(order) {
+      if (isModifiedPreparation(order)) return 'Modifiée'
       const labels = {
         1: 'En attente',
         2: 'En préparation',
@@ -561,6 +564,7 @@ export default {
       return labels[order.status] || 'Statut inconnu'
     },
     orderLaneChipClass(order) {
+      if (isModifiedPreparation(order)) return 'orders-lane-order__chip--modified'
       const classes = {
         1: 'orders-lane-order__chip--warning',
         2: 'orders-lane-order__chip--success',
@@ -1431,6 +1435,11 @@ export default {
 .orders-lane-order__chip--success {
   background: var(--se-color-success-soft) !important;
   color: var(--se-color-success) !important;
+}
+
+.orders-lane-order__chip--modified {
+  background: var(--se-color-brand-purple-soft) !important;
+  color: var(--se-color-brand-purple) !important;
 }
 
 .orders-lane-order__chip--primary {

@@ -12,6 +12,11 @@ export const state = () => ({
   orderNumber: '',
   contentRevision: null,
   originalCart: [],
+  draftCart: [],
+  draftTotal: 0,
+  additionsOnly: false,
+  preparationDiscount: null,
+  originalOrderTotal: 0,
   originalTakeaway: false,
   takeaway: false,
   dirty: false,
@@ -55,6 +60,11 @@ const clear = (dispatch) => {
   dispatch('set/orderNumber', '')
   dispatch('set/contentRevision', null)
   dispatch('set/originalCart', [])
+  dispatch('set/draftCart', [])
+  dispatch('set/draftTotal', 0)
+  dispatch('set/additionsOnly', false)
+  dispatch('set/preparationDiscount', null)
+  dispatch('set/originalOrderTotal', 0)
   dispatch('set/originalTakeaway', false)
   dispatch('set/takeaway', false)
   dispatch('set/dirty', false)
@@ -69,12 +79,20 @@ const clear = (dispatch) => {
 
 const startSession = (dispatch, editable, cart) => {
   const order = editable.order || {}
+  const preparingEdit = editable.preparing_edit === true
+  const additionsOnly = !preparingEdit && editable.additions_only === true
 
   dispatch('set/active', true)
   dispatch('set/orderId', Number(order.id))
   dispatch('set/orderNumber', String(order.ordernumber))
   dispatch('set/contentRevision', editable.content_revision)
   dispatch('set/originalCart', clone(cart))
+  dispatch('set/additionsOnly', additionsOnly)
+  dispatch('set/preparationDiscount', preparingEdit ? {
+    type: order.discount_type,
+    value: order.discount_value,
+  } : null)
+  dispatch('set/originalOrderTotal', additionsOnly ? Number(order.subtotal) : 0)
   const takeaway = [true, 1, '1'].includes(order.is_takeaway)
   dispatch('set/originalTakeaway', takeaway)
   dispatch('set/takeaway', takeaway)
@@ -91,13 +109,11 @@ const startSession = (dispatch, editable, cart) => {
   }
   dispatch('set/delivery', delivery)
   dispatch('set/deliveryAttempt', null)
-  dispatch('cart/setTocart', clone(cart), { root: true })
-  dispatch('cart/setTotal', Number(delivery ? order.subtotal_before_discount : order.subtotal), { root: true })
-  dispatch(
-    'cart/setIndex',
-    cart.reduce((total, line) => total + Number(line.qty || 0), 0),
-    { root: true }
-  )
+  dispatch('set/draftCart', clone(cart))
+  const total = additionsOnly ? 0 : Number(delivery || preparingEdit
+    ? order.subtotal_before_discount ?? order.subtotal
+    : order.subtotal)
+  dispatch('set/draftTotal', total)
 }
 
 export const actions = {
@@ -129,7 +145,7 @@ export const actions = {
         return { ok: false, data: null, error: null, cancelled: true }
       }
       const editable = response.data.data
-      const cart = editableOrderToCart(
+      const cart = editable.additions_only === true && editable.preparing_edit !== true ? [] : editableOrderToCart(
         editable,
         rootState.products.dataProduct || []
       )
@@ -150,8 +166,15 @@ export const actions = {
     }
   },
 
-  updateDirty({ dispatch, state, rootState }, cart) {
-    const currentCart = cart || rootState.cart.dataCart || []
+  setDraft({ dispatch, state }, { cart, total }) {
+    if (!state.active) return
+    dispatch('set/draftCart', clone(cart))
+    dispatch('set/draftTotal', total)
+    return dispatch('updateDirty', cart)
+  },
+
+  updateDirty({ dispatch, state }, cart) {
+    const currentCart = cart || state.draftCart
     const dirty =
       isOrderEditDirty(state.originalCart, currentCart) ||
       state.takeaway !== state.originalTakeaway
@@ -162,26 +185,30 @@ export const actions = {
     }
   },
 
-  setTakeaway({ dispatch, rootState }, value) {
-    if (rootState.orderEdit?.delivery) return
+  setTakeaway({ dispatch, state }, value) {
+    if (state.delivery || state.additionsOnly || state.preparationDiscount) return
     dispatch('set/takeaway', value === true)
-    return dispatch('updateDirty', rootState.cart.dataCart || [])
+    return dispatch('updateDirty')
   },
 
-  async save({ dispatch, state, rootState }) {
-    if (state.loading) return { ok: false }
-    const cart = Array.isArray(rootState.cart.dataCart)
-      ? rootState.cart.dataCart
-      : []
+  async save({ dispatch, state }) {
+    if (!state.active || state.loading) return { ok: false }
+    const requestId = state.beginRequestId
+    const cart = state.draftCart
     if (state.delivery && !cart.length) {
       return { ok: false, error: { message: 'La commande en livraison doit contenir au moins un article.' } }
     }
+    if ((state.additionsOnly || state.preparationDiscount) && !cart.length) {
+      return { ok: false, error: { message: 'La commande en préparation doit contenir au moins un article.' } }
+    }
     let payload = cartToOrderEditPayload({
       contentRevision: state.contentRevision,
-      expectedTotal: state.delivery ? deliveryOrderEditTotal(rootState.cart.totalCart, state.delivery) : rootState.cart.totalCart,
+      expectedTotal: state.delivery ? deliveryOrderEditTotal(state.draftTotal, state.delivery) : state.draftTotal,
       isTakeaway: state.takeaway,
       cart,
     })
+    if (state.additionsOnly) payload.additions_only = true
+    if (state.preparationDiscount) payload.preparing_edit = true
     if (state.delivery) {
       if (!Number.isSafeInteger(state.delivery.feeCents) || !Number.isInteger(state.delivery.version)) {
         return { ok: false, error: { message: 'Les frais de livraison sont indisponibles. Rechargez la commande.' } }
@@ -201,6 +228,7 @@ export const actions = {
         payload,
         { headers: authHeaders() }
       )
+      if (state.beginRequestId !== requestId) return { ok: false, cancelled: true }
       const data = response.data.data
       if (data && data.payment_refresh) {
         dispatch('set/contentRevision', data.content_revision)
@@ -215,6 +243,7 @@ export const actions = {
       }
       return { ok: true, data, error: null }
     } catch (error) {
+      if (state.beginRequestId !== requestId) return { ok: false, cancelled: true }
       const normalized = apiError(error)
       if (state.delivery && normalized.status >= 400 && normalized.status < 500) dispatch('set/deliveryAttempt', null)
       dispatch('set/message', normalized.message)
@@ -223,7 +252,7 @@ export const actions = {
       }
       return { ok: false, data: null, error: normalized }
     } finally {
-      dispatch('set/loading', false)
+      if (state.beginRequestId === requestId) dispatch('set/loading', false)
     }
   },
 
@@ -259,15 +288,9 @@ export const actions = {
     }
   },
 
-  cancel({ dispatch, state }) {
+  cancel({ dispatch }) {
     dispatch('invalidateBegin')
-    const clearCart = state.active === true
     clear(dispatch)
-    if (clearCart) {
-      dispatch('cart/setTocart', null, { root: true })
-      dispatch('cart/setTotal', 0, { root: true })
-      dispatch('cart/setIndex', 0, { root: true })
-    }
     return { ok: true, data: null, error: null }
   },
 

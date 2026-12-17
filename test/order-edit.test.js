@@ -13,6 +13,7 @@ const {
   canEditOrder,
   canStartComplementaryOrder,
   canUseOrderEditModal,
+  isModifiedPreparation,
   editableOrderToCart,
   cartToOrderEditPayload,
   isOrderEditDirty,
@@ -96,8 +97,14 @@ assert.strictEqual(canUseOrderEditModal(2, editable.order), false)
 assert.strictEqual(canUseOrderEditModal(3, editable.order), false)
 assert.strictEqual(
   canUseOrderEditModal(0, { ...editable.order, status: 2 }),
-  false
+  true
 )
+assert.strictEqual(canUseOrderEditModal(2, { ...editable.order, status: 2 }), false)
+assert.strictEqual(canUseOrderEditModal(0, { ...editable.order, status: 2, counter_checkout_hold: 'split' }), false)
+assert.strictEqual(isModifiedPreparation({ status: 2, content_modified_at: '2026-12-17 19:42:00' }), true)
+assert.strictEqual(isModifiedPreparation({ status: 3, content_modified_at: '2026-12-17 19:42:00' }), false)
+assert.strictEqual(isModifiedPreparation({ status: 2 }), false)
+assert.strictEqual(isModifiedPreparation(null), false)
 
 const cart = editableOrderToCart(editable, [product])
 assert.strictEqual(cart[0].id, 10)
@@ -173,8 +180,9 @@ assert.ok(
   'the active session must retain the API order number'
 )
 assert.ok(
-  storeSource.includes("dispatch('cart/setTotal', Number(order.subtotal), { root: true })"),
-  'the active session must use the API order subtotal'
+  storeSource.includes("dispatch('set/draftTotal', total)") &&
+  !storeSource.includes("dispatch('cart/setTotal'"),
+  'an edit initializes a separate draft total'
 )
 
 const usersSource = fs.readFileSync(require.resolve('../store/users.js'), 'utf8')
@@ -270,7 +278,7 @@ assert.ok(detailSource.includes('<TakeawayChip'))
 for (const headerContract of [
   'order-detail-header',
   'orderSummary.ordernumber',
-  'orderSummary.customer',
+  'orderCustomerName',
   'totalItemCount',
   'Nombre d’articles',
   'show-dine-in',
@@ -369,9 +377,12 @@ assert.match(
 )
 assert.match(
   cartEditSource,
-  /checkoutButtonLabel\(\)[\s\S]*if \(this\.isOrderEditActive\) return 'Enregistrer les modifications'/,
-  'the edit cart must keep saving as its primary action'
+  /checkoutButtonLabel\(\)\s*\{\s*if \(this\.orderEditAdditionsOnly \|\| this\.orderEditPreparationDiscount\) return 'Valider'/,
+  'Valider saves the preparation edit'
 )
+
+const preparationStatus = fs.readFileSync(require.resolve('../components/orders/OrderPreparationStatus.vue'), 'utf8')
+assert.strictEqual(loadVueComponentOptions(preparationStatus).computed.display.call({ modified: true }).label, 'Modifiée')
 
 const ordersSource = fs.readFileSync(require.resolve('../store/orders.js'), 'utf8')
 assert.ok(
@@ -528,7 +539,20 @@ const loadPageOptions = (source, dependencies, values) => {
     .replace('export default', 'return')
 
   // eslint-disable-next-line no-new-func
-  return new Function(...dependencies, 'terminalCheckout', 'phoneLookupMixin', 'matchingFrozenPhoneSession', executable)(...values, {}, require('../helpers/clientPhone').phoneLookupMixin, require('../helpers/clientPhone').matchingFrozenPhoneSession)
+  return new Function(
+    ...dependencies,
+    'terminalCheckout',
+    'phoneLookupMixin',
+    'matchingFrozenPhoneSession',
+    'require',
+    executable
+  )(
+    ...values,
+    {},
+    require('../helpers/clientPhone').phoneLookupMixin,
+    require('../helpers/clientPhone').matchingFrozenPhoneSession,
+    (specifier) => require(specifier.replace(/^@\//, '../'))
+  )
 }
 
 const runCartEditContracts = async () => {
@@ -536,6 +560,65 @@ const runCartEditContracts = async () => {
   const previousLocalStorage = global.localStorage
   global.localStorage = { getItem: () => 'token' }
   try {
+    const preparation = orderEditStore.state()
+    const checkout = {
+      dataCart: [{ id: 99, qty: 1 }],
+      totalCart: 20,
+      clientOrderStatus: 'uncertain',
+    }
+    const rootState = { products: { dataProduct: [product] }, cart: checkout }
+    const beforeCheckout = JSON.parse(JSON.stringify(checkout))
+    const dispatch = (type, payload) => {
+      if (type.startsWith('set/')) {
+        preparation[type.slice(4)] = payload
+        return null
+      }
+      assert.ok(!type.startsWith('cart/'), 'editing a different order must leave checkout untouched')
+      return orderEditStore.actions[type]({ dispatch, state: preparation, rootState }, payload)
+    }
+    const prepSession = { dispatch, state: preparation, rootState }
+    let updatedPayload
+    const editClient = {
+      $axios: {
+        get: async () => ({ data: { data: {
+          ...editable,
+          order: { ...editable.order, status: 2, subtotal: 17.1, subtotal_before_discount: 19, discount_type: 'percent', discount_value: 10 },
+          additions_only: true,
+          preparing_edit: true,
+        } } }),
+        patch: async (url, payload) => {
+          updatedPayload = payload
+          return { data: { data: { order_id: 42, total: 8.55 } } }
+        },
+      },
+    }
+    assert.strictEqual((await orderEditStore.actions.begin.call(editClient, prepSession, 42)).ok, true)
+    assert.strictEqual(preparation.draftCart[0].qty, 2)
+    assert.strictEqual(preparation.draftTotal, 19)
+    assert.strictEqual(preparation.additionsOnly, false)
+    await dispatch('setDraft', { cart: [], total: 0 })
+    assert.strictEqual((await orderEditStore.actions.save.call(editClient, prepSession)).ok, false)
+    assert.strictEqual(updatedPayload, undefined)
+    await dispatch('setDraft', { cart: [{ ...preparation.originalCart[0], qty: 1, subtotal: 9.5 }], total: 9.5 })
+    assert.strictEqual(preparation.dirty, true)
+    assert.strictEqual((await orderEditStore.actions.save.call(editClient, prepSession)).ok, true)
+    assert.strictEqual(updatedPayload.preparing_edit, true)
+    assert.strictEqual(updatedPayload.expected_total, 9.5)
+    assert.strictEqual(updatedPayload.items[0].quantity, 1)
+    assert.deepStrictEqual(checkout, beforeCheckout)
+
+    await orderEditStore.actions.begin.call(editClient, prepSession, 42)
+    let finishPreviousSave
+    const previousSave = orderEditStore.actions.save.call({
+      $axios: { patch: () => new Promise((resolve) => { finishPreviousSave = resolve }) },
+    }, prepSession)
+    await dispatch('cancel')
+    await orderEditStore.actions.begin.call(editClient, prepSession, 42)
+    finishPreviousSave({ data: { data: { order_id: 42, total: 17.1 } } })
+    assert.strictEqual((await previousSave).cancelled, true)
+    assert.strictEqual(preparation.active, true)
+    assert.strictEqual(preparation.draftCart[0].qty, 2)
+
     const emptyState = {
       ...orderEditStore.state(),
       active: true,
@@ -583,10 +666,8 @@ const runCartEditContracts = async () => {
     assert.deepStrictEqual(emptyPatch.payload.items, [])
     assert.strictEqual(emptyState.active, false)
     assert.ok(
-      emptyDispatches.some(
-        ([type, payload]) => type === 'cart/setTocart' && payload === null
-      ),
-      'a successful empty save must clean the cart session'
+      !emptyDispatches.some(([type]) => type.startsWith('cart/')),
+      'saving an edit must leave the checkout basket alone'
     )
 
     const refreshState = {
@@ -596,6 +677,8 @@ const runCartEditContracts = async () => {
       orderNumber: '0042',
       contentRevision: 'revision-1',
       originalCart: cart,
+      draftCart: cart,
+      draftTotal: 19,
       dirty: true,
       paymentProvider: 'stripe',
       paymentStatus: 'requires_payment',
@@ -716,12 +799,15 @@ const runCartEditContracts = async () => {
         'Loading',
         'ProductCustomizationWizard',
         'DeliveryOrderDialog',
+        'PickupReadyTimeSelect',
+        'LoyaltyGiftRequest',
+        'staffLoyaltyMixin',
         'cashierDelivery',
         'price',
         'mergeConfiguredCartLine',
         'replaceConfiguredCartLine',
       ],
-      [{}, {}, {}, {}, {}, () => [], () => []]
+      [{}, {}, {}, {}, {}, {}, {}, {}, () => [], () => []]
     )
     assert.ok(
       menusOptions.props && menusOptions.props.embeddedOrderEdit,
@@ -760,8 +846,8 @@ const runCartEditContracts = async () => {
         get(path) {
           const values = {
             'cart/dataCart': mountedCart,
-            'cart/totalCart': 19,
-            'cart/indexCart': 2,
+            'orderEdit/draftCart': mountedCart,
+            'orderEdit/draftTotal': 19,
             'products/dataProduct': [product],
           }
           return values[path]
@@ -773,6 +859,7 @@ const runCartEditContracts = async () => {
       },
       $router: { replace() {} },
     }
+    menuVm.indexCart = menusOptions.methods.indexCart
     await menusOptions.mounted.call(menuVm)
     assert.strictEqual(menuVm.cartItem[0].id, mountedCart[0].id)
     assert.strictEqual(menuVm.cartItem[0].qty, mountedCart[0].qty)
@@ -793,6 +880,8 @@ const runCartEditContracts = async () => {
         'Loading',
         'ProductCustomizationWizard',
         'CustomizationSummary',
+        'PickupReadyTimeSelect',
+        'staffLoyaltyMixin',
         'price',
         'applyServerQuoteToCart',
         'buildCheckoutPayloadSignature',
@@ -805,6 +894,8 @@ const runCartEditContracts = async () => {
       ],
       [
         () => null,
+        {},
+        {},
         {},
         {},
         {},

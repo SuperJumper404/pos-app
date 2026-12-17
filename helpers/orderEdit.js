@@ -12,6 +12,17 @@ const canEditOrder = (order = {}) =>
   Number(order.status) === 1 &&
   ['unpaid', 'requires_payment'].includes(String(order.payment_status))
 
+const canAddDuringPreparation = (order) =>
+  Number(order.status) === 2 &&
+  order.payment_status === 'unpaid' &&
+  [null, '', 'cash', 'counter'].includes(order.payment_provider ?? null) &&
+  !order.counter_checkout_hold && !order.payment_parts &&
+  !order.stripe_payment_intent_id && !order.stripe_terminal_payment_id &&
+  !order.pending_terminal_payment_id
+
+const isModifiedPreparation = (order) =>
+  Number(order?.status) === 2 && Boolean(order.content_modified_at)
+
 const canStartComplementaryOrder = (order = {}) =>
   order.payment_provider === 'stripe' && order.payment_status === 'paid'
 
@@ -20,7 +31,7 @@ const canUseOrderEditModal = (access, order = {}) =>
     ? order.delivery_id != null && [0, 1].includes(Number(access)) &&
       [1, 2, 3].includes(Number(order.status)) && order.payment_status === 'unpaid' &&
       !order.payment_provider && ['unassigned', 'assigned'].includes(order.delivery_status)
-    : Number(access) === 0 && canEditOrder(order)
+    : Number(access) === 0 && (canEditOrder(order) || canAddDuringPreparation(order))
 
 const deliveryOrderEditTotal = (subtotal, delivery) => {
   const discount = calculateDiscount({ subtotal, type: delivery.discountType, value: delivery.discountValue })
@@ -134,6 +145,7 @@ module.exports = {
   canEditOrder,
   canStartComplementaryOrder,
   canUseOrderEditModal,
+  isModifiedPreparation,
   deliveryOrderEditTotal,
   getEditableOrderChoiceIds,
   editableOrderToCart,

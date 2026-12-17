@@ -1555,7 +1555,7 @@ export default {
       return this.$store.get('cart/clientOrderOrderId') || null
     },
     hasUnsafeCheckoutAttempt() {
-      return (
+      return !this.isOrderEditActive && (
         Boolean(this.clientOrderOrderId) ||
         ['pending', 'uncertain', 'stripe_prepared'].includes(
           this.clientOrderStatus
@@ -1580,8 +1580,10 @@ export default {
         this.expressPayableTotal > 0)
     },
     expressCartLocked() {
-      return this.expressIsDelivery && this.expressDeliveryLocked ||
+      return !this.isOrderEditActive && (
+        this.expressIsDelivery && this.expressDeliveryLocked ||
         Boolean(this.expressPrepaymentAttempt) || isExpressPrepayment(this.expressPaymentLoading)
+      )
     },
     isOrderEditActive() {
       return this.$store.get('orderEdit/active') === true
@@ -1794,10 +1796,10 @@ export default {
     this.loadPage = true
     if (this.isOrderEditActive) {
       this.cartItem = JSON.parse(
-        JSON.stringify(this.$store.get('cart/dataCart') || [])
+        JSON.stringify(this.$store.get('orderEdit/draftCart') || [])
       )
-      this.total = Number(this.$store.get('cart/totalCart') || 0)
-      this.idxCart = Number(this.$store.get('cart/indexCart') || 0)
+      this.total = Number(this.$store.get('orderEdit/draftTotal') || 0)
+      this.indexCart()
       await Promise.all([
         this.$store.dispatch('products/getProducts'),
         this.$store.dispatch('shop/getCurrentShopInfo'),
@@ -2178,21 +2180,21 @@ export default {
       this.total = this.cartItem.reduce((sum, el) => {
         return this.roundPrice(sum + this.parsePrice(el.subtotal))
       }, 0)
+      if (this.isOrderEditActive) {
+        return this.$store.dispatch('orderEdit/setDraft', { cart: this.cartItem, total: this.total })
+      }
       this.$store.dispatch('cart/setTotal', this.total)
       this.$store.dispatch(
         'cart/setTocart',
         this.cartItem.length > 0 ? this.cartItem : null
       )
-      if (this.isOrderEditActive) {
-        this.$store.dispatch('orderEdit/updateDirty', this.cartItem)
-      }
     },
     indexCart() {
       this.idxCart = this.cartItem.reduce(
         (total, item) => total + Number(item.qty || 0),
         0
       )
-      this.$store.dispatch('cart/setIndex', this.idxCart)
+      if (!this.isOrderEditActive) this.$store.dispatch('cart/setIndex', this.idxCart)
     },
     showAlert(text, type) {
       this.alert = true
@@ -2315,15 +2317,7 @@ export default {
     },
     deleteBtn(params) {
       if (this.expressCartLocked) return
-      const newData = this.cartItem.filter((item) => {
-        return item.id !== params.id
-      })
-      this.cartItem = newData
-      if (this.cartItem.length === 0) {
-        this.cartItem = []
-        this.$store.dispatch('cart/setTotal', 0)
-        this.$store.dispatch('cart/setIndex', 0)
-      }
+      this.cartItem = this.cartItem.filter((item) => item.id !== params.id)
       this.totalPrice()
       this.indexCart()
     },
@@ -2335,7 +2329,11 @@ export default {
       this.$router.push('/cart')
     },
     async btnOrder() {
-      if (this.isKitchenClosed && !this.isOrderEditActive) {
+      if (this.isOrderEditActive) {
+        this.allowRouteLeave = true
+        return this.openCart()
+      }
+      if (this.isKitchenClosed) {
         this.showKitchenClosedSnackbar()
         return
       }

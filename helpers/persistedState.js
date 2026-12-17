@@ -52,7 +52,15 @@ const sanitizePersistedState = (state) => {
   delete nextState.clientPhone
   delete nextState.delivery
   delete nextState.courier
-  if (nextState.cart) nextState.cart = persistCart(nextState.cart)
+  delete nextState.orderEdit
+  if (nextState.cart) {
+    const cart = persistCart(nextState.cart)
+    // Older versions temporarily stored the edited order in the regular basket.
+    const legacyEdit = state.orderEdit?.active === true && !Object.prototype.hasOwnProperty.call(state.orderEdit, 'draftCart')
+    nextState.cart = legacyEdit && !cart.clientOrderOrderId && !cart.clientOrderPayload
+      ? { ...cart, dataCart: null, totalCart: 0, indexCart: 0 }
+      : cart
+  }
   return nextState
 }
 
