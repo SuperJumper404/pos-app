@@ -89,6 +89,16 @@ assert.deepStrictEqual(sanitizePersistedState(persisted), expectedPersisted)
 assert.deepStrictEqual(parsePersistedState(serializePersistedState(persisted, now), now), expectedPersisted)
 assert.deepStrictEqual(parsePersistedState(JSON.stringify(persisted), now), expectedPersisted)
 
+const checkoutBasket = { dataCart: [{ id: 8, qty: 1 }], totalCart: 12, indexCart: 1 }
+assert.deepStrictEqual(
+  sanitizePersistedState({ cart: checkoutBasket, orderEdit: { active: true, draftCart: [{ id: 9, qty: 1 }] } }),
+  { cart: checkoutBasket }
+)
+assert.deepStrictEqual(
+  sanitizePersistedState({ cart: checkoutBasket, orderEdit: { active: true } }),
+  { cart: { dataCart: null, totalCart: 0, indexCart: 0 } }
+)
+
 const googleProof = Buffer.from(JSON.stringify({ kind: 'address', addressSnapshot: {
   provider: 'google_places', placeId: 'fixture-place', latitude: 48.868, longitude: 2.306,
 } })).toString('base64url') + '.fixture-signature'

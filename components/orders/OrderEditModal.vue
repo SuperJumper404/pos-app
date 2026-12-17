@@ -8,7 +8,7 @@
   >
     <v-card>
       <v-toolbar dark color="primary">
-        <v-btn icon aria-label="Fermer la modification" :disabled="deliveryEditLocked" @click="requestClose">
+        <v-btn icon aria-label="Fermer la modification" :disabled="editLocked" @click="requestClose">
           <v-icon>mdi-close</v-icon>
         </v-btn>
         <v-toolbar-title class="se-modal-heading">
@@ -56,16 +56,20 @@ export default {
     step: 'menu',
   }),
   computed: {
-    deliveryEditLocked() { return Boolean(this.$store.get('orderEdit/deliveryAttempt')) },
+    editLocked() {
+      return Boolean(this.$store.get('orderEdit/loading') || this.$store.get('orderEdit/deliveryAttempt'))
+    },
   },
   watch: {
     value(isOpen) {
-      if (isOpen) this.step = 'menu'
+      if (isOpen) {
+        this.step = this.$store.get('orderEdit/preparationDiscount') ? 'cart' : 'menu'
+      }
     },
   },
   methods: {
     async requestClose() {
-      if (this.deliveryEditLocked) return
+      if (this.editLocked) return
       const unsafe =
         this.$store.get('orderEdit/dirty') === true ||
         Boolean(this.$store.get('orderEdit/paymentRefresh'))

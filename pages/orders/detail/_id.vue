@@ -1077,7 +1077,8 @@ export default {
     },
     requestOrderStart(type) {
       this.pendingStart = type
-      if (this.hasUnsafeCheckoutAttempt) {
+      const checkoutOrderId = Number(this.$store.get('cart/clientOrderOrderId'))
+      if (this.hasUnsafeCheckoutAttempt && (type !== 'edit' || checkoutOrderId === Number(this.loadedOrderId))) {
         this.pendingStart = null
         this.$store.dispatch(
           'notifications/error',
@@ -1086,7 +1087,7 @@ export default {
         this.$router.push('/cart')
         return
       }
-      if (this.hasLocalCart) {
+      if (type !== 'edit' && this.hasLocalCart) {
         this.pendingStart = type
         this.replaceCartDialog = true
         return

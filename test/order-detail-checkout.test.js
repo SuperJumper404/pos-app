@@ -350,6 +350,25 @@ test('modified order detail lets the badge style set both foreground and backgro
   assert.strictEqual(badge.label, 'Modifiée')
   assert.strictEqual(badge.color, undefined)
 })
+
+test('a checkout for a different order does not block editing', () => {
+  const { requestOrderStart } = detailPage.methods
+  const actions = []
+  let checkoutOrderId = 99
+  const detail = {
+    loadedOrderId: '42',
+    hasUnsafeCheckoutAttempt: true,
+    hasLocalCart: true,
+    startPendingOrder: () => actions.push('edit'),
+    $store: { get: () => checkoutOrderId, dispatch: () => {} },
+    $router: { push: (path) => actions.push(path) },
+  }
+  requestOrderStart.call(detail, 'edit')
+  assert.deepStrictEqual(actions, ['edit'])
+  checkoutOrderId = 42
+  requestOrderStart.call(detail, 'edit')
+  assert.deepStrictEqual(actions, ['edit', '/cart'])
+})
 const gift = { rewardId: 'dessert', name: 'Dessert offert', points: 40, productId: 7, conditions: '', status: 'requested', canAccept: true }
 const acceptedGift = { ...gift, status: 'accepted', canAccept: false }
 const giftPage = (accept) => {

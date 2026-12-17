@@ -342,17 +342,17 @@ test('delivery workspace opens the edit link by its delivery id and reloads the 
 })
 test('editing delivery articles keeps the accepted fee and retries the same submission', async () => {
   const store = load('store/orderEdit.js', { localStorage: { getItem: () => 'fixture-only' } })
-  const state = { ...store.state(), orderId: 31, contentRevision: 'revision',
+  const state = { ...store.state(), active: true, orderId: 31, contentRevision: 'revision',
+    draftCart: [{ id: 21, qty: 2 }], draftTotal: 20,
     delivery: { version: 2, feeCents: 400, discountType: 'percent', discountValue: 10 } }
-  const rootState = { cart: { dataCart: [{ id: 21, qty: 2 }], totalCart: 20 } }
   const dispatch = (name, value) => { if (name.startsWith('set/')) state[name.slice(4)] = value }
   const submissions = []
   const context = { $axios: { patch: (url, body) => {
     submissions.push(plain(body))
     return submissions.length === 1 ? Promise.reject(new Error('Fictional lost response')) : Promise.resolve({ data: { data: {} } })
   } } }
-  assert.equal((await store.actions.save.call(context, { state, rootState, dispatch })).ok, false)
-  assert.equal((await store.actions.save.call(context, { state, rootState, dispatch })).ok, true)
+  assert.equal((await store.actions.save.call(context, { state, dispatch })).ok, false)
+  assert.equal((await store.actions.save.call(context, { state, dispatch })).ok, true)
   assert.equal(submissions[0].delivery_edit_scope, 'items')
   assert.equal(submissions[0].expected_total, 22)
   assert.equal(submissions[0].address_resolution_token, undefined)
