@@ -21,7 +21,7 @@
         <template v-if="!preview">
           <p>
             Choisissez un catalogue JSON ou un ZIP contenant le JSON et les
-            photos.
+            photos des catégories, des produits et des choix.
           </p>
           <v-file-input
             v-model="sourceFile"
@@ -92,6 +92,15 @@
           </v-tabs>
           <v-tabs-items v-model="tab" class="catalog-import-tab-content">
             <v-tab-item>
+              <v-alert v-if="moveCount" dense text type="info" role="status">
+                {{ moveCount }}
+                {{
+                  moveCount === 1
+                    ? 'produit changera de catégorie.'
+                    : 'produits changeront de catégorie.'
+                }}
+                Les catégories vides seront conservées.
+              </v-alert>
               <v-simple-table
                 v-if="preview.changes.length"
                 dense
@@ -124,7 +133,8 @@
                 </template>
               </v-simple-table>
               <p v-else class="mb-0">
-                Aucune modification de catalogue détectée.
+                Aucune fiche à ajouter ou à modifier. Vérifiez les images dans
+                l’onglet Photos avant de confirmer.
               </p>
 
               <section
@@ -223,6 +233,12 @@ export default {
   },
   data: initialState,
   computed: {
+    moveCount() {
+      return this.preview
+        ? this.preview.changes.filter((change) => change.action === 'move')
+            .length
+        : 0
+    },
     images() {
       return syncImageSelections(
         this.preview?.imageTargets || [],
@@ -403,9 +419,12 @@ export default {
     },
     actionLabel(action) {
       return (
-        { create: 'Ajouter', update: 'Mettre à jour', match: 'Associer' }[
-          action
-        ] || action
+        {
+          create: 'Ajouter',
+          update: 'Mettre à jour',
+          match: 'Associer',
+          move: 'Déplacer',
+        }[action] || action
       )
     },
     displayChange(value) {

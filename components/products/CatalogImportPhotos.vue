@@ -35,7 +35,7 @@
       hide-details
       class="mb-3"
       prepend-inner-icon="mdi-magnify"
-      label="Rechercher un produit ou un choix"
+      label="Rechercher une catégorie, un produit ou un choix"
       @input="expanded = null"
     />
 
@@ -43,7 +43,7 @@
       {{
         targets.length
           ? 'Aucun résultat.'
-          : 'Aucun produit ou choix à illustrer.'
+          : 'Aucune catégorie, aucun produit ni choix à illustrer.'
       }}
     </p>
 
@@ -153,6 +153,12 @@
 <script>
 import ProductImageLibraryPicker from '@/components/products/ProductImageLibraryPicker'
 
+const imageDirectories = {
+  category: 'imgcategories',
+  product: 'imgproducts',
+  choice: 'imgcustomizations',
+}
+
 export default {
   name: 'CatalogImportPhotos',
   components: { ProductImageLibraryPicker },
@@ -247,7 +253,7 @@ export default {
       const image = target.existingImage
       if (/^(?:https?:|data:|\/)/.test(image)) return image
       const kind = target.existingImageKind || target.kind
-      const directory = kind === 'choice' ? 'imgcustomizations' : 'imgproducts'
+      const directory = imageDirectories[kind] || imageDirectories.product
       return `${site}/api/v1/${directory}/${encodeURIComponent(image)}`
     },
     async loadThumbnail(assetId) {
