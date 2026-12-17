@@ -108,6 +108,22 @@
                   </template>
                   <span>Tiroir caisse</span>
                 </v-tooltip>
+                <v-tooltip v-if="showExpressPrepayments" bottom>
+                  <template #activator="{ on, attrs }">
+                    <v-btn
+                      icon
+                      outlined
+                      class="express-command-button"
+                      aria-label="Reprendre un encaissement"
+                      v-bind="attrs"
+                      v-on="on"
+                      @click="openExpressPrepayments"
+                    >
+                      <v-icon>mdi-credit-card-clock-outline</v-icon>
+                    </v-btn>
+                  </template>
+                  <span>Reprendre un encaissement</span>
+                </v-tooltip>
               </div>
             </div>
             <div class="express-products-scroll">
@@ -620,7 +636,7 @@
                   >
                     <v-btn
                       class="cart-action-btn"
-                      :disabled="expressIsDelivery && expressDeliveryLocked"
+                      :disabled="expressCartLocked"
                       outlined
                       color="warning"
                       small
@@ -648,7 +664,7 @@
                       color="success"
                       small
                       icon
-                      :disabled="expressIsDelivery && expressDeliveryLocked"
+                      :disabled="expressCartLocked"
                       @click="plusBtn(itm, itemIndex)"
                     >
                       <v-icon>mdi-plus</v-icon>
@@ -685,7 +701,7 @@
               <div class="express-table-service-row">
                 <v-btn
                   class="express-table-button text-none justify-start"
-                  :disabled="expressIsDelivery && expressDeliveryLocked"
+                  :disabled="expressCartLocked"
                   color="grey lighten-3"
                   depressed
                   @click="openExpressTableDialog"
@@ -695,6 +711,7 @@
                 </v-btn>
                 <v-btn
                   class="express-service-button text-none justify-start"
+                  :disabled="expressCartLocked"
                   color="grey lighten-3"
                   depressed
                   @click="openExpressServiceDialog"
@@ -714,7 +731,7 @@
               <div class="express-customer-fields">
                 <v-text-field
                   v-model="expressCustomer"
-                  :disabled="expressIsDelivery && expressDeliveryLocked"
+                  :disabled="expressCartLocked"
                   dense
                   outlined
                   hide-details
@@ -724,7 +741,7 @@
                 />
                 <v-text-field
                   v-model="expressPhone"
-                  :disabled="expressIsDelivery && expressDeliveryLocked"
+                  :disabled="expressCartLocked"
                   dense
                   outlined
                   :hide-details="!phoneLookupEnabled"
@@ -753,24 +770,35 @@
                   Réessayer
                 </v-btn>
               </div>
-              <v-textarea
-                v-model="expressRemark"
-                :disabled="expressIsDelivery && expressDeliveryLocked"
-                class="express-note-field"
-                dense
-                outlined
-                hide-details
-                rows="2"
-                auto-grow
-                label="Note commande"
-                placeholder="Optionnel"
-                prepend-inner-icon="mdi-note-text-outline"
-              />
+              <div class="express-note-row">
+                <v-textarea
+                  v-model="expressRemark"
+                  :disabled="expressCartLocked"
+                  class="express-note-field"
+                  dense
+                  outlined
+                  hide-details
+                  rows="1"
+                  auto-grow
+                  label="Note commande"
+                  placeholder="Optionnel"
+                  prepend-inner-icon="mdi-note-text-outline"
+                />
+                <PickupReadyTimeSelect
+                  v-if="!isOrderEditActive"
+                  v-model="requestedReadyTime"
+                  compact
+                  :hours="$store.get('shop/shop_hours') || []"
+                  :disabled="expressCartLocked"
+                  label="Choisir l’heure de préparation"
+                />
+              </div>
               <div class="express-checkout-actions">
                 <v-btn
                   color="success"
                   class="express-cashout-button text-none font-weight-bold"
                   :disabled="expressSubmitDisabled"
+                  :loading="expressPaymentLoading === 'counter_terminal_prepaid'"
                   depressed
                   @click="openExpressPaymentDialog"
                 >
@@ -894,6 +922,7 @@
     <v-dialog
       v-if="!isOrderEditActive"
       v-model="expressPaymentDialog"
+      :persistent="expressPaymentLoading !== null"
       max-width="640"
     >
       <v-card class="payment-picker">
@@ -935,7 +964,7 @@
               class="express-payment-tile payment-choice text-none font-weight-bold"
               :class="`payment-choice--${method.tone}`"
               :disabled="expressSubmitDisabled"
-              :loading="expressPaymentLoading === method.value"
+              :loading="expressPaymentLoading === method.value || (isCheckoutTerminalMethod(method.value) && expressPaymentLoading === 'counter_terminal_prepaid')"
               depressed
               @click="submitExpressPayment(method.value)"
             >
@@ -943,6 +972,19 @@
               <span>{{ method.text }}</span>
             </v-btn>
           </div>
+          <v-btn
+            v-if="canStartExpressSplit"
+            class="text-none font-weight-bold mt-3"
+            color="primary"
+            block
+            outlined
+            :disabled="expressSubmitDisabled"
+            :loading="expressPaymentLoading === 'counter_split_prepaid'"
+            @click="startExpressSplitPayment"
+          >
+            <v-icon left>mdi-cash-multiple</v-icon>
+            Diviser le paiement
+          </v-btn>
           <div class="payment-picker-utilities">
             <v-btn
               v-if="!expressLoyaltyIsFree"
@@ -968,12 +1010,65 @@
         </v-card-text>
         <v-card-actions class="pt-0">
           <v-spacer />
-          <v-btn text class="text-none" @click="expressPaymentDialog = false">
+          <v-btn text class="text-none" :disabled="expressPaymentLoading !== null" @click="expressPaymentDialog = false">
             Retour
           </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <v-dialog v-if="expressPrepaymentIdentity && !isOrderEditActive" v-model="expressPrepaymentsDialog" max-width="520">
+      <v-card>
+        <v-card-title class="se-modal-title">Encaissements à reprendre</v-card-title>
+        <v-card-text>
+          <v-alert v-if="expressPrepaymentsError" dense outlined type="error" role="alert">
+            {{ expressPrepaymentsError }}
+          </v-alert>
+          <v-progress-linear v-if="expressPrepaymentsLoading" indeterminate color="primary" />
+          <v-btn
+            v-if="expressPrepaymentAttempt"
+            color="primary"
+            class="text-none my-2"
+            :loading="expressPaymentLoading !== null"
+            @click="retryExpressPrepayment"
+          >
+            Vérifier la dernière commande
+          </v-btn>
+          <v-list v-if="expressPrepayments.length" class="py-0">
+            <v-list-item
+              v-for="order in expressPrepayments"
+              :key="order.id"
+              :disabled="expressPaymentLoading !== null || !!expressPrepaymentAttempt"
+              @click="resumeExpressPrepayment(order)"
+            >
+              <v-list-item-content>
+                <v-list-item-title>Commande #{{ order.orderNumber || order.id }}</v-list-item-title>
+                <v-list-item-subtitle>Reste à payer {{ formatCurrency(order.remainingCents / 100) }}</v-list-item-subtitle>
+              </v-list-item-content>
+              <v-list-item-icon><v-icon>mdi-chevron-right</v-icon></v-list-item-icon>
+            </v-list-item>
+          </v-list>
+          <p v-else-if="!expressPrepaymentsLoading && !expressPrepaymentsError && !expressPrepaymentAttempt" class="mb-0">
+            Aucun paiement en attente.
+          </p>
+        </v-card-text>
+        <v-card-actions>
+          <v-btn v-if="expressPrepaymentsError" text class="text-none" @click="loadExpressPrepayments">Actualiser</v-btn>
+          <v-spacer />
+          <v-btn text class="text-none" @click="expressPrepaymentsDialog = false">Fermer</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <SplitPaymentDialog
+      v-if="expressSplitOrder && !isOrderEditActive"
+      :key="expressSplitOrder.id"
+      :order="expressSplitOrder"
+      express
+      @close="closeExpressSplit"
+      @discarded="closeExpressSplit"
+      @paid="expressSplitPaid"
+    />
 
     <v-dialog
       v-if="!isOrderEditActive"
@@ -1062,8 +1157,17 @@
       persistent
     >
       <v-card>
-        <v-card-title class="se-modal-title">Ticket de caisse</v-card-title>
+        <v-card-title class="se-modal-title">
+          {{ expressManualPaymentConfirmation ? 'Confirmer l’encaissement' : 'Ticket de caisse' }}
+        </v-card-title>
         <v-card-text>
+          <div v-if="expressManualPaymentConfirmation" class="mb-4">
+            <div class="d-flex justify-space-between">
+              <span>{{ pendingExpressPaymentMethod }}</span>
+              <strong>{{ formatCurrency(expressPayableTotal) }}</strong>
+            </div>
+            <p class="mb-0 mt-2">Confirmez une fois le paiement reçu.</p>
+          </div>
           <div class="express-receipt-grid">
             <v-btn
               class="express-receipt-tile text-none"
@@ -1079,7 +1183,7 @@
               </template>
               <template v-else>
                 <v-icon class="mb-2">mdi-printer-outline</v-icon>
-                <span>Imprimer ticket</span>
+                <span>{{ expressManualPaymentConfirmation ? 'Encaisser et imprimer' : 'Imprimer ticket' }}</span>
               </template>
             </v-btn>
             <v-btn
@@ -1089,7 +1193,7 @@
               @click="confirmExpressReceipt(false)"
             >
               <v-icon class="mb-2">mdi-receipt-text-remove-outline</v-icon>
-              <span>Pas de ticket</span>
+              <span>{{ expressManualPaymentConfirmation ? 'Encaisser sans ticket' : 'Pas de ticket' }}</span>
             </v-btn>
           </div>
         </v-card-text>
@@ -1098,7 +1202,7 @@
           <v-btn
             text
             class="text-none"
-            @click="expressReceiptDialog = false"
+            @click="closeExpressReceiptChoice"
           >
             Retour
           </v-btn>
@@ -1242,6 +1346,7 @@
 <script>
 import Loading from '@/components/loading'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
+import PickupReadyTimeSelect from '@/components/orders/PickupReadyTimeSelect.vue'
 import price from '@/helpers/price'
 import {
   buildCartCustomizationProduct,
@@ -1261,6 +1366,7 @@ import {
 import { getPaymentMethodOptions } from '@/helpers/paymentMethods'
 import { calculateDiscount } from '@/helpers/discount'
 import { buildCheckoutIntentSignature } from '@/helpers/counterCheckout'
+import { expressPrepaymentScope, isExpressPrepayment, splitPrepayment, terminalPrepayment } from '@/helpers/expressPrepayment'
 import { canUseStaffLoyalty, staffLoyaltyMixin } from '@/helpers/staffLoyalty'
 import DeliveryOrderDialog from '@/components/delivery/DeliveryOrderDialog.vue'
 import LoyaltyGiftRequest from '@/components/loyalty/LoyaltyGiftRequest.vue'
@@ -1274,8 +1380,10 @@ export default {
   components: {
     Loading,
     ProductCustomizationWizard,
+    PickupReadyTimeSelect,
     DeliveryOrderDialog,
     LoyaltyGiftRequest,
+    SplitPaymentDialog: () => import('@/components/cashregister/SplitPaymentDialog.vue'),
   },
   mixins: [price, cashierDelivery, terminalCheckout, phoneLookupMixin, staffLoyaltyMixin],
   async beforeRouteLeave(to, from, next) {
@@ -1292,7 +1400,7 @@ export default {
       next()
       return
     }
-    if (this.expressIsDelivery && this.expressPaymentLoading !== null) {
+    if ((this.expressIsDelivery && this.expressPaymentLoading !== null) || isExpressPrepayment(this.expressPaymentLoading)) {
       next(false)
       return
     }
@@ -1345,8 +1453,17 @@ export default {
     expressPhone: '',
     expressRemark: '',
     expressIsTakeaway: false,
+    requestedReadyTime: '',
     expressPaymentLoading: null,
     expressPaymentDialog: false,
+    expressPrepayments: [],
+    expressPrepaymentsDialog: false,
+    expressPrepaymentsLoading: false,
+    expressPrepaymentsError: '',
+    expressPrepaymentsRequest: 0,
+    expressPrepaymentEpoch: 0,
+    expressSplitOrder: null,
+    expressSplitReceipt: null,
     expressDiscountDialog: false,
     expressDiscountType: 'none',
     expressDiscountValue: 0,
@@ -1445,6 +1562,27 @@ export default {
         )
       )
     },
+    expressPrepaymentIdentity() {
+      return this.$store.get('authenticated') ? expressPrepaymentScope(this.$store.get('users/user')) : null
+    },
+    expressPrepaymentAttempt() {
+      const attempt = this.$store.get('cart/clientOrderPayload')
+      return this.hasUnsafeCheckoutAttempt && this.expressPrepaymentIdentity &&
+        attempt?.expressPrepaymentScope === this.expressPrepaymentIdentity &&
+        isExpressPrepayment(attempt.payment_mode) ? attempt : null
+    },
+    showExpressPrepayments() {
+      return Boolean(this.expressPrepaymentIdentity && !this.isOrderEditActive &&
+        (this.expressPrepaymentAttempt || this.expressPrepayments.length || this.expressPrepaymentsError))
+    },
+    canStartExpressSplit() {
+      return Boolean(this.expressPrepaymentIdentity && !this.isOrderEditActive && !this.expressIsDelivery &&
+        this.expressPayableTotal > 0)
+    },
+    expressCartLocked() {
+      return this.expressIsDelivery && this.expressDeliveryLocked ||
+        Boolean(this.expressPrepaymentAttempt) || isExpressPrepayment(this.expressPaymentLoading)
+    },
     isOrderEditActive() {
       return this.$store.get('orderEdit/active') === true
     },
@@ -1526,9 +1664,15 @@ export default {
       return this.expressIsTakeaway ? 'À emporter' : 'Sur place'
     },
     expressPaymentMethods() {
-      const terminalReader = this.expressLoyaltyReward && this.expressLoyaltyReward.totalCents < 50
+      const terminalReader = (!this.expressIsDelivery && (!this.expressPrepaymentIdentity || this.expressPayableTotal < 0.5)) ||
+        (this.expressLoyaltyReward && this.expressLoyaltyReward.totalCents < 50)
         ? null : this.checkoutTerminalReader
       return getPaymentMethodOptions(this.$store.get('shop/shop_payment_methods'), terminalReader)
+    },
+    expressManualPaymentConfirmation() {
+      const method = this.pendingExpressPaymentMethod
+      return Boolean(method && method !== 'loyalty_zero_total' && !this.expressIsDelivery &&
+        !this.isCheckoutTerminalMethod(method))
     },
     expressDiscountPercentages() {
       return (
@@ -1610,6 +1754,27 @@ export default {
     },
   },
   watch: {
+    expressPrepaymentIdentity: {
+      sync: true,
+      handler() {
+        this.expressPrepaymentEpoch++
+        this.expressPrepaymentsRequest++
+        this.expressPrepayments = []
+        this.expressPrepaymentsError = ''
+        this.expressPrepaymentsLoading = false
+        this.expressPrepaymentsDialog = false
+        this.expressSplitOrder = null
+        if (this.expressSplitReceipt) this.expressReceiptDialog = false
+        this.expressSplitReceipt = null
+        if (isExpressPrepayment(this.expressPaymentLoading)) {
+          this.expressPaymentLoading = null
+          this.expressReceiptPrinting = false
+          this.expressPaymentDialog = false
+          this.expressReceiptDialog = false
+        }
+        if (this._isMounted) this.loadExpressPrepayments()
+      },
+    },
     expressLoyaltyContextKey: { sync: true, handler() { this.expressLoyaltyReward = null } },
     expressGiftScope: { sync: true, handler() { this.expressLoyaltyGiftRewardId = null } },
     dataTables(points) {
@@ -1650,9 +1815,12 @@ export default {
 
     if (this.hasUnsafeCheckoutAttempt) {
       this.restorePersistedCheckoutCart()
-      this.loadPage = false
-      this.$router.replace('/cart')
-      return
+      if (!this.expressPrepaymentAttempt) {
+        this.loadPage = false
+        this.$router.replace('/cart')
+        return
+      }
+      this.expressPrepaymentsDialog = true
     }
 
     const shouldResetRejectedCheckout = [
@@ -1689,6 +1857,7 @@ export default {
       this.$store.dispatch('shop/getCurrentShopInfo'),
       this.$store.dispatch('servicePoints/getAll'),
     ]
+    if (this.expressPrepaymentIdentity) calls.push(this.loadExpressPrepayments())
     if (!Array.isArray(existingCart) || existingCart.length === 0) {
       calls.push(
         this.$store.dispatch('cart/setTotal', 0),
@@ -1714,7 +1883,7 @@ export default {
 
   methods: {
     onClientPhoneResolved(result) {
-      if ((this.expressIsDelivery && this.expressDeliveryLocked) || String(this.expressCustomer || '').trim()
+      if (this.expressCartLocked || String(this.expressCustomer || '').trim()
         || result?.status !== 'resolved' || !result.customer?.name) return
       this.expressCustomer = result.customer.name
       this.clientPhoneSuggestedName = { phone: result.phone, name: result.customer.name, scope: this.phoneLookupScope }
@@ -1845,7 +2014,7 @@ export default {
       this.editingCartIndex = null
     },
     editCartLine(lineIndex, productStepId = null, refreshCatalog = false) {
-      if (this.expressIsDelivery && this.expressDeliveryLocked) return
+      if (this.expressCartLocked) return
       const line = this.cartItem[lineIndex]
       if (!line) return
 
@@ -1853,7 +2022,7 @@ export default {
       this.customizationCatalogRequest = request
       const openEditor = () => {
         if (this._isDestroyed || this.customizationCatalogRequest !== request ||
-          this.cartItem[lineIndex] !== line || (this.expressIsDelivery && this.expressDeliveryLocked)) return
+          this.cartItem[lineIndex] !== line || this.expressCartLocked) return
         this.customizationCatalogRequest = null
         const product = buildCartCustomizationProduct(line, this.dataProduct)
         if (!product.customization_steps?.length && !line.customization_steps?.length) return
@@ -1871,7 +2040,7 @@ export default {
       openEditor()
     },
     confirmCustomization(customization) {
-      if (this.expressIsDelivery && this.expressDeliveryLocked) return
+      if (this.expressCartLocked) return
       if (!this.selectedItem) return
 
       const isEditing = Number.isInteger(this.editingCartIndex)
@@ -2052,7 +2221,7 @@ export default {
       }
     },
     addToCart(params) {
-      if (this.expressIsDelivery && this.expressDeliveryLocked) return
+      if (this.expressCartLocked) return
       if (this.isKitchenClosed && !this.isOrderEditActive) {
         this.showKitchenClosedSnackbar()
         return
@@ -2094,7 +2263,7 @@ export default {
       this.showCartAddFeedback(params)
     },
     minusBtn(params, index) {
-      if (this.expressIsDelivery && this.expressDeliveryLocked) return
+      if (this.expressCartLocked) return
       const item = this.cartItem[index]
       if (!item) return
 
@@ -2118,7 +2287,7 @@ export default {
       this.indexCart()
     },
     plusBtn(params, index) {
-      if (this.expressIsDelivery && this.expressDeliveryLocked) return
+      if (this.expressCartLocked) return
       const item = this.cartItem[index]
       if (!item) return
 
@@ -2145,7 +2314,7 @@ export default {
       this.indexCart()
     },
     deleteBtn(params) {
-      if (this.expressIsDelivery && this.expressDeliveryLocked) return
+      if (this.expressCartLocked) return
       const newData = this.cartItem.filter((item) => {
         return item.id !== params.id
       })
@@ -2171,6 +2340,10 @@ export default {
         return
       }
 
+      if (this.expressPrepaymentAttempt) {
+        this.openExpressPrepayments()
+        return
+      }
       if (this.hasUnsafeCheckoutAttempt) {
         this.restorePersistedCheckoutCart()
         this.openCart()
@@ -2197,6 +2370,7 @@ export default {
     },
     clearMenuCart() {
       this.resetExpressDelivery()
+      this.requestedReadyTime = ''
       this.cartItem = []
       this.total = 0
       this.idxCart = 0
@@ -2215,11 +2389,128 @@ export default {
       this.showAlert('La récompense a changé ou n’est plus disponible. Vérifiez la carte et choisissez à nouveau.', 'warning')
       return true
     },
+    isExpressPrepaymentCurrent(scope, epoch) {
+      return Boolean(scope && scope === this.expressPrepaymentIdentity && epoch === this.expressPrepaymentEpoch &&
+        !this._isDestroyed && !this._isBeingDestroyed)
+    },
+    async loadExpressPrepayments() {
+      const scope = this.expressPrepaymentIdentity
+      if (!scope || this.isOrderEditActive) return
+      const epoch = this.expressPrepaymentEpoch
+      const request = ++this.expressPrepaymentsRequest
+      const current = () => this.isExpressPrepaymentCurrent(scope, epoch) && request === this.expressPrepaymentsRequest
+      this.expressPrepaymentsLoading = true
+      this.expressPrepaymentsError = ''
+      try {
+        const response = await this.$axios.get('/baseurl/api/v1/cash-register/split-prepayments', {
+          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+          skipGlobalErrorNotification: true,
+        })
+        const orders = response.data.data
+        if (!Array.isArray(orders)) throw new TypeError('Encaissements indisponibles.')
+        if (current()) this.expressPrepayments = orders
+      } catch (_) {
+        if (current()) this.expressPrepaymentsError = 'Impossible de récupérer les encaissements à reprendre.'
+      } finally {
+        if (current()) this.expressPrepaymentsLoading = false
+      }
+    },
+    openExpressPrepayments() {
+      if (!this.showExpressPrepayments) return
+      this.expressPrepaymentsDialog = true
+      this.loadExpressPrepayments()
+    },
+    startExpressSplitPayment() {
+      if (!this.canStartExpressSplit || this.expressSubmitDisabled) return
+      return this.prepareExpressPrepayment(splitPrepayment)
+    },
+    retryExpressPrepayment() {
+      if (!this.expressPrepaymentAttempt || this.expressPaymentLoading !== null) return
+      return this.prepareExpressPrepayment(this.expressPrepaymentAttempt.payment_mode, { retry: true })
+    },
+    async prepareExpressPrepayment(payment, { retry = false, wantsReceipt = null } = {}) {
+      const scope = this.expressPrepaymentIdentity
+      if (!scope) return
+      const epoch = this.expressPrepaymentEpoch
+      const hasLoyaltyReward = Boolean(this.expressLoyaltyReward || this.expressLoyaltyGiftRewardId)
+      this.expressPaymentLoading = payment
+      const result = await (retry
+        ? this.$store.dispatch('cart/retryCheckout')
+        : this.$store.dispatch('cart/checkoutOrder', {
+          customer: String(this.expressCustomer || '').trim() || 'Client comptoir',
+          servicePointId: this.expressSelectedTable,
+          total: this.roundPrice(this.expressCheckoutTotal),
+          discountType: this.expressDiscountType,
+          discountValue: this.expressDiscountValue,
+          payment,
+          remark: this.buildExpressRemark(),
+          phone: String(this.expressPhone || '').trim(),
+          isTakeaway: this.expressIsTakeaway,
+          requestedReadyTime: this.requestedReadyTime,
+          dataCart: this.cartItem,
+          ...this.expressLoyaltyCheckoutPayload,
+        }))
+      if (!this.isExpressPrepaymentCurrent(scope, epoch)) return
+      this.expressPaymentLoading = null
+      this.expressReceiptPrinting = false
+      if (!result?.ok || (!result.data?.orderId && !result.data?.checkoutClosed)) {
+        if (this.expressPrepaymentAttempt) {
+          this.expressPaymentDialog = false
+          this.openExpressPrepayments()
+        }
+        if (hasLoyaltyReward && this.recoverExpressLoyalty(result)) return
+        this.showAlert(result?.error?.message || 'Impossible de préparer la commande à encaisser.', 'error')
+        if (result?.error?.root_product_step_id) await this.recoverExpressCustomization(result.error)
+        return
+      }
+      this.clearMenuCart()
+      this.expressCustomer = ''
+      this.expressPhone = ''
+      this.expressRemark = ''
+      this.clearExpressDiscount({ reopenPaymentDialog: false })
+      this.expressIsTakeaway = false
+      this.expressPaymentDialog = false
+      if (result.data.checkoutClosed) {
+        this.expressPrepaymentsDialog = false
+        this.loadExpressPrepayments()
+        this.showAlert(result.data.message || 'Cette commande est déjà encaissée et clôturée.', 'info')
+        return
+      }
+      return this.resumeExpressPrepayment({
+        id: result.data.orderId,
+        orderNumber: result.data.orderNumber,
+        kind: payment === terminalPrepayment ? 'terminal' : 'split',
+      }, wantsReceipt)
+    },
+    resumeExpressPrepayment(order, wantsReceipt = null) {
+      if (!this.expressPrepaymentIdentity || this.isOrderEditActive || this.expressPaymentLoading !== null ||
+        this.expressPrepaymentAttempt) return
+      this.expressPrepaymentsDialog = false
+      if (order.kind === 'terminal') {
+        const location = this.terminalCheckoutLocation(order.id, wantsReceipt)
+        return this.$router.push({
+          ...location, query: { ...location.query, expressPrepayment: '1' },
+        })
+      }
+      this.expressSplitOrder = { id: order.id, ordernumber: order.orderNumber }
+    },
+    closeExpressSplit() {
+      this.expressSplitOrder = null
+      this.loadExpressPrepayments()
+    },
+    expressSplitPaid(snapshot) {
+      if (snapshot.paid !== true || !this.expressSplitOrder || String(snapshot.orderId) !== String(this.expressSplitOrder.id)) return
+      this.closeExpressSplit()
+      this.expressSplitReceipt = snapshot
+      this.expressReceiptDialog = true
+      this.$store.dispatch('notifications/success', 'Commande encaissée et envoyée en cuisine.')
+    },
     submitExpressPayment(paymentMethod) {
       if (this.isOrderEditActive) return
       if (this.expressSubmitDisabled) return
       if ((paymentMethod === 'loyalty_zero_total') !== this.expressLoyaltyIsFree) return
-      if (this.expressLoyaltyReward && this.expressLoyaltyReward.totalCents < 50 && this.isCheckoutTerminalMethod(paymentMethod)) return
+      if (!this.expressIsDelivery && (!this.expressPrepaymentIdentity || this.expressPayableTotal < 0.5) &&
+        this.isCheckoutTerminalMethod(paymentMethod)) return
       this.pendingExpressPaymentMethod = paymentMethod
       this.pendingExpressLoyaltyReward = this.expressLoyaltyReward
       this.expressPaymentDialog = false
@@ -2245,6 +2536,7 @@ export default {
         remark: this.buildExpressRemark(),
         phone: String(this.expressPhone || '').trim(),
         isTakeaway: this.expressIsTakeaway,
+        requestedReadyTime: this.requestedReadyTime,
         dataCart: this.cartItem,
         stripe: false,
         ...deliveryPayload,
@@ -2286,7 +2578,7 @@ export default {
       if (target) return this.editCartLine(target.lineIndex, target.productStepId, true)
       return this.$store.dispatch('products/getProducts', { preserveOnError: true })
     },
-    async printExpressReceipt(result, paymentMethod, checkoutContext = null) {
+    async printExpressReceipt(result, paymentMethod, checkoutContext = null, splitReceipt = null) {
       const orderId = result && result.data && result.data.orderId
       if (!orderId) {
         throw new Error('La commande est introuvable pour l’impression.')
@@ -2297,6 +2589,7 @@ export default {
         this.$store.dispatch('orders/getDetailOrder', orderId),
       ])
       if (!this.isExpressCheckoutActorCurrent(checkoutContext)) return
+      if (splitReceipt && !this.isExpressPrepaymentCurrent(splitReceipt.scope, splitReceipt.epoch)) return
       if (!orderLoaded || !detailsLoaded) {
         throw new Error('Impossible de récupérer les données du ticket.')
       }
@@ -2316,6 +2609,7 @@ export default {
           String(this.expressCustomer || '').trim() || 'Client comptoir',
         fallbackTable: this.selectedExpressTableName,
         fallbackRemark: this.expressRemark,
+        paymentParts: splitReceipt?.parts,
       })
 
       return sendReceiptBundle({
@@ -2325,9 +2619,38 @@ export default {
         dispatch: this.$store.dispatch,
       })
     },
+    closeExpressReceiptChoice() {
+      if (this.expressReceiptPrinting) return
+      const reopenPaymentPicker = this.expressManualPaymentConfirmation
+      this.expressReceiptDialog = false
+      this.expressSplitReceipt = null
+      this.pendingExpressPaymentMethod = null
+      this.pendingExpressLoyaltyReward = null
+      if (reopenPaymentPicker) this.openExpressPaymentDialog()
+    },
     async confirmExpressReceipt(wantsReceipt) {
       if (this.isOrderEditActive) return
       if (this.expressReceiptPrinting) return
+      if (this.expressSplitReceipt) {
+        const snapshot = this.expressSplitReceipt
+        const scope = this.expressPrepaymentIdentity
+        const epoch = this.expressPrepaymentEpoch
+        if (wantsReceipt) {
+          this.expressReceiptPrinting = true
+          try {
+            await this.printExpressReceipt({ data: { orderId: snapshot.orderId } }, 'Paiement fractionné', null, {
+              scope, epoch, parts: snapshot.parts,
+            })
+          } catch (error) {
+            if (this.isExpressPrepaymentCurrent(scope, epoch)) this.showAlert(error.message, 'error')
+          } finally {
+            this.expressReceiptPrinting = false
+          }
+        }
+        this.expressSplitReceipt = null
+        this.expressReceiptDialog = false
+        return
+      }
       const paymentMethod = this.pendingExpressPaymentMethod
       const pendingReward = this.pendingExpressLoyaltyReward
       if (wantsReceipt) {
@@ -2351,20 +2674,28 @@ export default {
         this.showAlert('Le total a changé. Vérifiez la commande avant de l’encaisser.', 'warning')
         return
       }
+      const terminal = this.isCheckoutTerminalMethod(paymentMethod)
+      if (terminal && !this.expressIsDelivery) {
+        if (!this.expressPrepaymentIdentity || this.expressPayableTotal < 0.5) {
+          this.expressReceiptPrinting = false
+          return
+        }
+        return this.prepareExpressPrepayment(terminalPrepayment, { wantsReceipt })
+      }
       const deliveryPayload = this.buildExpressDeliveryPayload()
       const checkoutContext = this.beginExpressCheckout()
       this.expressPaymentLoading = paymentMethod
-      const terminal = this.isCheckoutTerminalMethod(paymentMethod)
       const result = await this.$store.dispatch(terminal || loyaltyOnly ? 'cart/checkoutOrder' : 'cart/checkoutCounterPayBefore', {
         customer: String(this.expressCustomer || '').trim() || 'Client comptoir',
         servicePointId: this.expressSelectedTable,
         total: this.roundPrice(this.expressCheckoutTotal),
         discountType: this.expressDiscountType,
         discountValue: this.expressDiscountValue,
-        payment: terminal ? (this.expressIsDelivery ? 'Paiement a la livraison' : 'Paiement au comptoir') : paymentMethod,
+        payment: terminal ? 'Paiement a la livraison' : paymentMethod,
         remark: this.buildExpressRemark(),
         phone: String(this.expressPhone || '').trim(),
         isTakeaway: this.expressIsTakeaway,
+        requestedReadyTime: this.requestedReadyTime,
         dataCart: this.cartItem,
         ...deliveryPayload,
         ...this.expressLoyaltyCheckoutPayload,
@@ -2417,7 +2748,7 @@ export default {
         this.$router.push(`/orders/detail/${orderId}`)
         return
       }
-      if (this.expressIsDelivery && this.expressDeliveryLocked) return
+      if (this.expressCartLocked) return
       this.clearMenuCart()
     },
     pageProduct() {
@@ -3324,9 +3655,27 @@ export default {
   min-height: 44px !important;
 }
 
+.express-note-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--se-space-2);
+}
+
+.express-note-field {
+  flex: 1;
+  min-width: 0;
+}
+
 .express-note-field ::v-deep textarea {
-  line-height: 1.25;
-  min-height: 34px;
+  line-height: var(--se-line-body);
+  min-height: calc(var(--se-touch-target) - var(--se-space-3));
+}
+
+@supports (field-sizing: content) {
+  .express-note-field ::v-deep textarea {
+    field-sizing: content;
+    height: auto !important;
+  }
 }
 
 .express-choice-row,
@@ -3378,13 +3727,25 @@ export default {
 }
 
 .express-cashout-button {
-  min-height: 68px !important;
+  border-radius: var(--se-radius-sm);
+  min-height: calc(var(--se-touch-target) + var(--se-space-3)) !important;
   min-width: 0 !important;
+  width: 100%;
+}
+
+.express-cashout-button:not(.v-btn--disabled) {
+  color: var(--se-color-surface) !important;
+}
+
+.express-cashout-button:focus-visible {
+  outline: 2px solid var(--se-color-primary);
+  outline-offset: 2px;
 }
 
 .express-cashout-button ::v-deep .v-btn__content {
   align-items: center;
   display: flex;
+  gap: var(--se-space-2);
   justify-content: space-between;
   min-width: 0;
   width: 100%;
@@ -3393,14 +3754,18 @@ export default {
 .express-cashout-label {
   align-items: center;
   display: inline-flex;
+  line-height: var(--se-line-tight);
   min-width: 0;
+  text-align: left;
+  white-space: normal;
 }
 
 .express-cashout-total {
-  font-size: 1.35rem;
-  font-weight: 900;
-  line-height: 1.1;
-  margin-left: 12px;
+  flex: none;
+  font-size: var(--se-font-title);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--se-weight-bold);
+  line-height: var(--se-line-tight);
   white-space: nowrap;
 }
 

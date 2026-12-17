@@ -58,7 +58,7 @@ export default {
         path: `/cashregister/payout/${Number(orderId)}`,
         query: {
           modals: 'true', orders: [Number(orderId)], terminal: '1', collectOnly: '1',
-          receipt: wantsReceipt ? '1' : '0', returnTo: this.$route.path,
+          ...(wantsReceipt != null && { receipt: wantsReceipt ? '1' : '0' }), returnTo: this.$route.path,
           ...(discount.type ? { discountType: discount.type, discountValue: String(discount.value || 0) } : {}),
         },
       }

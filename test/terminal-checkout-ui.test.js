@@ -25,10 +25,12 @@ const main = async () => {
   const page = load('pages/menus.vue').default
   const calls = []
   const context = {
+    ...page.methods,
     pendingExpressPaymentMethod: 'stripe_terminal', expressReceiptPrinting: false,
     expressSubmitDisabled: false, isOrderEditActive: false, expressIsDelivery: false,
+    expressPrepaymentIdentity: '2:8', expressPrepaymentEpoch: 0, expressPaymentLoading: null,
     expressCustomer: 'Client', expressPhone: '', expressRemark: '', expressSelectedTable: 3,
-    expressCheckoutTotal: 12, expressDiscountType: 'none', expressDiscountValue: 0,
+    expressCheckoutTotal: 12, expressPayableTotal: 12, expressDiscountType: 'none', expressDiscountValue: 0,
     cartItem: [{ productID: 1, qty: 1 }], expressIsTakeaway: false,
     checkoutTerminalReader: { id: 7, label: 'Terrasse', isActive: true },
     $route: { path: '/caisse/menu' },
@@ -43,10 +45,11 @@ const main = async () => {
   Object.assign(context, load('mixins/terminalCheckout.js').default.methods)
   await page.methods.confirmExpressReceipt.call(context, true)
   assert.strictEqual(calls[0][0], 'cart/checkoutOrder')
-  assert.strictEqual(calls[0][1].payment, 'Paiement au comptoir')
+  assert.strictEqual(calls[0][1].payment, 'counter_terminal_prepaid')
   const destination = calls.find(call => call[0] === 'navigate')[1]
   assert.strictEqual(destination.query.terminal, '1')
   assert.strictEqual(destination.query.collectOnly, '1')
+  assert.strictEqual(destination.query.expressPrepayment, '1')
   assert.strictEqual(destination.query.returnTo, '/caisse/menu')
   assert.strictEqual(destination.query.receipt, '1')
   assert.strictEqual(destination.query.orders[0], 22)

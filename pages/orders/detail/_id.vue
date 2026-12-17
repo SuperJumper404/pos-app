@@ -74,6 +74,10 @@
                 small
               />
             </div>
+            <div v-if="orderSummary.requested_ready_time" class="order-detail-header__field">
+              <span class="order-detail-header__label">Heure de préparation</span>
+              <RequestedReadyBadge :value="orderSummary.requested_ready_time" />
+            </div>
           </div>
           <section aria-label="Client" class="order-detail-customer">
             <v-icon color="primary" aria-hidden="true">mdi-account-outline</v-icon>
@@ -572,6 +576,7 @@ import OrderEditModal from '@/components/orders/OrderEditModal'
 import OrderCustomerContact from '@/components/orders/OrderCustomerContact.vue'
 import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import TakeawayChip from '@/components/orders/TakeawayChip'
+import RequestedReadyBadge from '@/components/orders/RequestedReadyBadge.vue'
 import VatBreakdown from '@/components/orders/VatBreakdown'
 import { deliveryChargeFor } from '@/helpers/vat'
 import CustomizationSummary from '@/components/products/CustomizationSummary'
@@ -615,6 +620,7 @@ export default {
     OrderCustomerContact,
     DeliveryStatus,
     TakeawayChip,
+    RequestedReadyBadge,
     VatBreakdown,
     CustomizationSummary,
   },

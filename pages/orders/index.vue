@@ -124,6 +124,7 @@
               >
                 <v-icon x-small>mdi-basket</v-icon>
               </v-chip>
+              <RequestedReadyBadge :value="item.requested_ready_time" />
             </div>
             <div class="order-reference__date">
               {{ orderHour(item.created) }} • {{ orderDayMonth(item.created) }}
@@ -239,6 +240,7 @@
               <div class="orders-lane-order__number">
                 #{{ order.ordernumber }}
                 <DeliveryStatus v-if="isDeliveryOrder(order)" :value="order.delivery_status" order-reference />
+                <RequestedReadyBadge :value="order.requested_ready_time" />
               </div>
               <div class="orders-lane-order__meta">
                 {{ order.service_point_name || 'Sans table' }}
@@ -335,6 +337,7 @@
 import DeliveryStatus from '@/components/delivery/DeliveryStatus.vue'
 import OrderPaymentStatus from '@/components/orders/OrderPaymentStatus.vue'
 import OrderPreparationStatus from '@/components/orders/OrderPreparationStatus.vue'
+import RequestedReadyBadge from '@/components/orders/RequestedReadyBadge.vue'
 import formatdate from '@/helpers/formatdate'
 import moment from 'moment'
 import price from '@/helpers/price'
@@ -344,7 +347,7 @@ import {
 } from '@/helpers/orderTicket'
 const { isProviderRefundable } = require('@/helpers/paymentStatus')
 export default {
-  components: { DeliveryStatus, OrderPaymentStatus, OrderPreparationStatus },
+  components: { DeliveryStatus, OrderPaymentStatus, OrderPreparationStatus, RequestedReadyBadge },
   mixins: [formatdate, price],
   middleware: 'auth',
   data() {

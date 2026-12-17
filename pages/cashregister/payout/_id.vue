@@ -112,7 +112,7 @@
 
         <v-card-actions class="cashregister-payout-actions se-modal-actions">
           <v-btn
-            v-if="requiresPaymentMethod"
+            v-if="requiresPaymentMethod && !expressPrepayment"
             :disabled="paymentControlsLocked || hasDeliveryOrders"
             outlined
             color="warning"
@@ -130,6 +130,15 @@
             :to="{ path: '/livraison', query: { deliveryEdit: String(deliveryEditOrder.delivery_id) } }"
           >
             <v-icon left small>mdi-map-marker-outline</v-icon>Modifier l’adresse de livraison
+          </v-btn>
+          <v-btn
+            v-if="canDiscardExpressTerminal"
+            color="error"
+            text
+            class="text-none"
+            @click="discardExpressTerminal"
+          >
+            Annuler la commande
           </v-btn>
           <v-spacer></v-spacer>
 
@@ -150,7 +159,7 @@
             class="cashregister-payout-action se-modal-action se-modal-action--secondary text-none"
             @click="btnNo"
           >
-            {{ showTerminalStatus ? 'Fermer' : 'Annuler' }} <v-icon small right>mdi-close-circle</v-icon>
+            {{ showTerminalStatus || expressPrepayment ? 'Fermer' : 'Annuler' }} <v-icon small right>mdi-close-circle</v-icon>
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -345,6 +354,7 @@ const samePayoutRouteIdentity = (left, right) => {
   const rightIds = normalizeOrderIds(right.query.orders).sort((a, b) => a - b)
   return left.params.id === right.params.id &&
     left.query.mode === right.query.mode &&
+    left.query.expressPrepayment === right.query.expressPrepayment &&
     left.query.settlementKey === right.query.settlementKey &&
     String(left.query.tableId || '') === String(right.query.tableId || '') &&
     leftIds.join(',') === rightIds.join(',')
@@ -381,6 +391,7 @@ export default {
       ordersToArchive: normalizeOrderIds(this.$route.query.orders),
       loadingBtn: false,
       ordersLoaded: false,
+      expressTerminalOrder: null,
       selectedPaymentMethod: null,
       pendingPaymentMethod: null,
       receiptDialog: false,
@@ -412,6 +423,14 @@ export default {
   computed: {
     collectOnly() {
       return this.$route.query.collectOnly === '1' && this.$route.query.terminal === '1'
+    },
+    expressPrepayment() {
+      return this.collectOnly && this.$route.query.expressPrepayment === '1' &&
+        this.ordersToArchive.length === 1 && this.ordersToArchive[0] === Number(this.id)
+    },
+    canDiscardExpressTerminal() {
+      return this.expressPrepayment && this.ordersLoaded && this.expressTerminalOrder?.payment_status === 'unpaid' &&
+        !this.expressTerminalOrder.pending_terminal_payment_id && !this.paymentControlsLocked
     },
     payoutReturnPath() {
       const path = this.$route.query.returnTo
@@ -479,6 +498,7 @@ export default {
       return this.$store.get('shop/shop_payment_methods')
     },
     dataOrders() {
+      if (this.expressPrepayment) return this.expressTerminalOrder ? [this.expressTerminalOrder] : []
       return this.$store.get('orders/dataOrders') || []
     },
     selectedOrders() {
@@ -551,7 +571,7 @@ export default {
       })
     },
     effectiveDiscount() {
-      if (this.discountType === null || this.hasDeliveryOrders) {
+      if (this.discountType === null || this.hasDeliveryOrders || this.expressPrepayment) {
         return calculateDiscount({
           subtotal: this.paymentSummary.dueAmount,
           type: 'none',
@@ -654,6 +674,7 @@ export default {
     clearCashierPayout() {
       this.disposeTerminalFlow()
       this.ordersLoaded = false
+      this.expressTerminalOrder = null
       this.receiptDialog = false
       this.dialog = false
       this.tableSettlement = null
@@ -846,6 +867,47 @@ export default {
     async terminalDispatch(action, payload) {
       try { return await this.$store.dispatch(action, payload) } catch (error) { return false }
     },
+    async loadPayoutOrders(generation, refresh) {
+      if (!this.expressPrepayment) return this.terminalDispatch('orders/getAllOrder', refresh)
+      try {
+        const orderId = this.ordersToArchive[0]
+        const response = await this.$axios.get(`/baseurl/api/v1/cash-register/terminal-prepayments/${orderId}`, {
+          headers: { Authorization: `Bearer ${this.cashierToken || localStorage.getItem('token')}` },
+          skipGlobalErrorNotification: true,
+        })
+        if (!this.terminalRequestIsCurrent(generation)) return false
+        const order = response.data.data
+        this.expressTerminalOrder = Number(order?.id) === orderId ? order : null
+        return Boolean(this.expressTerminalOrder)
+      } catch (_) {
+        if (this.terminalRequestIsCurrent(generation)) this.expressTerminalOrder = null
+        return false
+      }
+    },
+    async discardExpressTerminal() {
+      if (!this.canDiscardExpressTerminal || !window.confirm('Annuler cette commande en attente de paiement ?')) return
+      const generation = this.terminalGeneration
+      this.loadingBtn = true
+      try {
+        const orderId = this.ordersToArchive[0]
+        const response = await this.$axios.post(`/baseurl/api/v1/cash-register/orders/${orderId}/split/discard`, {}, {
+          headers: { Authorization: `Bearer ${this.cashierToken || localStorage.getItem('token')}` },
+          skipGlobalErrorNotification: true,
+        })
+        if (!this.terminalRequestIsCurrent(generation)) return
+        if (response.data.data?.discarded) {
+          this.rememberTerminalAttempt(null)
+          this.dialog = false
+          await this.$router.push(this.payoutReturnPath)
+        }
+      } catch (error) {
+        if (this.terminalRequestIsCurrent(generation)) {
+          this.terminalNotice = error.response?.data?.message || 'Impossible d’annuler cette commande.'
+        }
+      } finally {
+        if (this.terminalRequestIsCurrent(generation)) this.loadingBtn = false
+      }
+    },
     async refreshPayoutReader() {
       const generation = this.terminalGeneration
       const provider = this.selectedTerminalProvider
@@ -862,7 +924,7 @@ export default {
       this.terminalChecking = true
       const settlementDraft = this.restoreTableSettlementDraft()
       const settlementContext = settlementDraft && this.tableSettlementContext()
-      const loaded = await this.terminalDispatch('orders/getAllOrder')
+      const loaded = await this.loadPayoutOrders(generation)
       if (!this.terminalRequestIsCurrent(generation) ||
         (settlementContext && !this.tableSettlementRequestIsCurrent(settlementContext))) return
       this.ordersLoaded = loaded === true
@@ -888,7 +950,7 @@ export default {
         }
         const type = this.$route.query.discountType
         const value = Number(this.$route.query.discountValue)
-        if (!this.hasDeliveryOrders && ['none', 'amount', 'percent'].includes(type) && Number.isFinite(value) && value >= 0) {
+        if (!this.hasDeliveryOrders && !this.expressPrepayment && ['none', 'amount', 'percent'].includes(type) && Number.isFinite(value) && value >= 0) {
           this.discountType = type
           this.discountValue = value
         }
@@ -915,7 +977,7 @@ export default {
         const attempt = saved || {
           ...cashRegisterTerminalPayload({
             orderIds: this.retryActive ? this.retryDueOrderIds : this.paymentSummary.dueOrderIds,
-            discountType: this.hasDeliveryOrders || this.discountType === null ? null : this.effectiveDiscountType,
+            discountType: this.hasDeliveryOrders || this.expressPrepayment || this.discountType === null ? null : this.effectiveDiscountType,
             discountValue: this.effectiveDiscountValue,
           }),
           ...(this.selectedTerminalProvider === 'mollie' && { provider: 'mollie' }),
@@ -941,7 +1003,7 @@ export default {
       }
     },
     async refreshTerminalOrders(generation) {
-      const loaded = await this.terminalDispatch('orders/getAllOrder', { refresh: Date.now() })
+      const loaded = await this.loadPayoutOrders(generation, { refresh: Date.now() })
       if (!this.terminalRequestIsCurrent(generation)) return false
       this.ordersLoaded = loaded === true
       if (!this.ordersLoaded || this.selectedOrders.length !== this.ordersToArchive.length) {
@@ -1052,9 +1114,9 @@ export default {
     setTerminalReceiptOrders(orders, payment) {
       this.terminalReceiptOrders = terminalReceiptSnapshot(orders, payment).map(settled => {
         const original = orders.find(order => order.id === settled.id)
-        if (original.delivery_id == null) return settled
+        if (original.delivery_id == null && !this.expressPrepayment) return settled
         if (Math.round(Number(original.subtotal) * 100) !== Math.round(Number(settled.subtotal) * 100)) {
-          throw new TypeError('Le montant regle differe du devis livraison accepte.')
+          throw new TypeError('Le montant réglé diffère du montant de la commande.')
         }
         return { ...settled, subtotal_before_discount: original.subtotal_before_discount,
           discount_type: original.discount_type, discount_value: original.discount_value,
@@ -1103,6 +1165,9 @@ export default {
       } else if (['failed', 'canceled'].includes(payment.status)) {
         this.terminalState = payment.status
         this.rememberTerminalAttempt(null)
+        if (this.expressPrepayment && Number(this.expressTerminalOrder?.pending_terminal_payment_id) === payment.id) {
+          this.expressTerminalOrder = { ...this.expressTerminalOrder, pending_terminal_payment_id: null }
+        }
       } else {
         this.terminalRecovery()
       }
@@ -1164,7 +1229,7 @@ export default {
     },
     paymentMethodTone: getPaymentMethodTone,
     openDiscountDialog() {
-      if (this.hasDeliveryOrders) return
+      if (this.hasDeliveryOrders || this.expressPrepayment) return
       if (!this.requiresPaymentMethod || this.paymentControlsLocked) return
       this.discountDraftType =
         !this.discountType || this.discountType === 'none'
@@ -1175,7 +1240,7 @@ export default {
       this.discountDialog = true
     },
     applyDiscount() {
-      if (this.hasDeliveryOrders) return
+      if (this.hasDeliveryOrders || this.expressPrepayment) return
       const preview = this.discountPreview
       if (!preview.value || !preview.amount) {
         this.clearDiscount()
@@ -1580,6 +1645,9 @@ export default {
           this.printReceiptsForOrders(orders, terminalReaderLabel(this.terminalPayment || {}))
         }
         this.resolveTerminalArchives(this.terminalReceiptOrders.map(order => Number(order.id)))
+        if (this.expressPrepayment) {
+          this.$store.dispatch('notifications/success', 'Commande encaissée et envoyée en cuisine.')
+        }
         this.receiptDialog = false
         this.dialog = false
         await this.$router.push(this.payoutReturnPath)

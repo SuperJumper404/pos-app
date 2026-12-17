@@ -4,7 +4,7 @@
       <v-card-title class="d-flex justify-space-between">
         <div>
           <div class="text-h6">Diviser le paiement</div>
-          <div class="text-body-2">Commande #{{ order.ordernumber || order.id }}</div>
+          <div class="text-body-2">Commande #{{ (snapshot && snapshot.orderNumber) || order.ordernumber || order.id }}</div>
         </div>
         <v-btn icon aria-label="Fermer" :disabled="busy" @click="close">
           <v-icon>mdi-close</v-icon>
@@ -82,13 +82,16 @@
             <v-progress-circular v-else indeterminate color="primary" size="22" width="2" aria-label="Paiement en attente" />
           </template>
           <v-btn v-else-if="retry" depressed color="primary" class="text-none" :loading="busy" @click="addPart(retry)">Réessayer cette part</v-btn>
-          <v-btn v-else-if="snapshot && snapshot.remainingCents === 0" depressed color="primary" class="text-none" :loading="busy" @click="finish">
+          <v-btn v-else-if="!express && snapshot && snapshot.remainingCents === 0" depressed color="primary" class="text-none" :loading="busy" @click="finish">
             Clôturer et voir le ticket
           </v-btn>
           <v-btn v-else-if="snapshot" depressed color="primary" class="text-none" :loading="busy" :disabled="!validPart" @click="submit">
             {{ method === stripeMethod ? 'Envoyer au TPE' : 'Enregistrer la part' }}
           </v-btn>
           <v-btn v-else-if="error" depressed color="primary" class="text-none" @click="refresh">Réessayer</v-btn>
+          <v-btn v-if="canDiscard" text color="error" class="text-none" :disabled="busy" @click="discardOrder">
+            Annuler la commande
+          </v-btn>
         </div>
       </v-card-actions>
     </v-card>
@@ -114,12 +117,15 @@ const partLabels = {
 
 export default {
   mixins: [price],
-  props: { order: { type: Object, required: true } },
+  props: {
+    order: { type: Object, required: true },
+    express: { type: Boolean, default: false },
+  },
   data() {
     return {
       snapshot: null, error: '', terminalNotice: '', busy: false, timer: null, reader: null,
       readerLoading: false, readerLookupFailed: false,
-      method: '', amount: '', retry: null, stripeMethod, closed: false,
+      method: '', amount: '', retry: null, stripeMethod, closed: false, actorKey: null,
     }
   },
   computed: {
@@ -154,6 +160,10 @@ export default {
     pending() {
       return this.snapshot?.parts?.find(part => ['creating', 'processing'].includes(part.status)) || null
     },
+    canDiscard() {
+      return this.express && this.snapshot && !this.snapshot.paid && !this.retry &&
+        !this.pending && this.snapshot.remainingCents === this.snapshot.totalCents
+    },
     validPart() {
       const cents = parseDeclarationCents(this.amount)
       const minimum = this.method === stripeMethod ? 50 : 1
@@ -162,6 +172,7 @@ export default {
     },
   },
   mounted() {
+    this.actorKey = this.retryKey
     try { this.retry = JSON.parse(sessionStorage.getItem(this.retryKey)) } catch (_) { this.retry = null }
     this.refresh()
     this.loadReader()
@@ -169,6 +180,14 @@ export default {
   beforeDestroy() {
     this.closed = true
     clearTimeout(this.timer)
+  },
+  watch: {
+    retryKey(next) {
+      if (!this.actorKey || next === this.actorKey) return
+      this.closed = true
+      clearTimeout(this.timer)
+      this.$emit('close')
+    },
   },
   methods: {
     async loadReader() {
@@ -204,8 +223,9 @@ export default {
     rememberRetry(part) {
       this.retry = part
       try {
-        if (part) sessionStorage.setItem(this.retryKey, JSON.stringify(part))
-        else sessionStorage.removeItem(this.retryKey)
+        const key = this.actorKey || this.retryKey
+        if (part) sessionStorage.setItem(key, JSON.stringify(part))
+        else sessionStorage.removeItem(key)
       } catch (_) { /* The current dialog can retry without session storage. */ }
     },
     async request(path, data) {
@@ -216,7 +236,16 @@ export default {
         timeout: 20000,
       }
       const response = data === undefined ? await this.$axios.get(url, config) : await this.$axios.post(url, data, config)
+      if (this.closed || this.actorKey !== this.retryKey) throw new Error('Cet encaissement est fermé.')
       return response.data.data
+    },
+    updateSnapshot(snapshot) {
+      const wasPaid = this.snapshot?.paid
+      this.snapshot = snapshot
+      if (snapshot.receiptId || snapshot.paid || snapshot.parts?.some(part => part.requestId === this.retry?.requestId)) {
+        this.rememberRetry(null)
+      }
+      if (this.express && snapshot.paid === true && !wasPaid) this.$emit('paid', snapshot)
     },
     scheduleCheck() {
       clearTimeout(this.timer)
@@ -240,10 +269,7 @@ export default {
     refresh() {
       return this.run(async () => {
         const wasPending = this.pending
-        this.snapshot = await this.request('')
-        if (this.snapshot.receiptId || this.snapshot.parts.some(part => part.requestId === this.retry?.requestId)) {
-          this.rememberRetry(null)
-        }
+        this.updateSnapshot(await this.request(''))
         if (wasPending && !this.pending) {
           this.amount = ''
           this.terminalNotice = ''
@@ -260,7 +286,7 @@ export default {
         this.terminalNotice = ''
         this.rememberRetry(part)
         try {
-          this.snapshot = await this.request('/parts', part)
+          this.updateSnapshot(await this.request('/parts', part))
         } catch (error) {
           if ([400, 404, 409, 422].includes(error.response?.status)) this.rememberRetry(null)
           throw error
@@ -276,7 +302,7 @@ export default {
     },
     cancelPart() {
       return this.run(async () => {
-        this.snapshot = await this.request(`/parts/${this.pending.requestId}/cancel`, {})
+        this.updateSnapshot(await this.request(`/parts/${this.pending.requestId}/cancel`, {}))
         this.terminalNotice = terminalErrorMessage(this.snapshot.terminalError) || ''
       }, 'Impossible de vérifier l’annulation de la part.')
     },
@@ -285,6 +311,13 @@ export default {
         const receipt = await this.request('/finish', {})
         this.emitReceipt(receipt.id)
       }, 'Le ticket doit être vérifié. Réessayez de clôturer.')
+    },
+    discardOrder() {
+      if (!this.canDiscard || !window.confirm('Annuler cette commande en attente de paiement ?')) return
+      return this.run(async () => {
+        const result = await this.request('/discard', {})
+        if (result.discarded) this.$emit('discarded')
+      }, 'Impossible d’annuler cette commande.')
     },
   },
 }

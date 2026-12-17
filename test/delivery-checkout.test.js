@@ -1736,7 +1736,9 @@ test('cashier can explicitly collect delivery using the existing counter-paid mo
     page.deliverySettlement = 'counter'
     page.formuser.payment = 'Especes'
     page.total = 29
+    page.requestedReadyTime = '19:30'
     const payload = page.buildOrderPayload('Especes', false)
+    assert.equal(payload.requestedReadyTime, '19:30')
     assert.equal(payload.payment, 'counter_pay_before:Especes')
     assert.equal(payload.total, 29)
   } finally { page.$destroy() }
@@ -1840,8 +1842,13 @@ test('explicit switch from delivery to takeaway retains the verified context for
     page.fulfillmentType = 'delivery'
     await drainVue()
     page.fulfillmentType = 'takeaway'
+    page.requestedReadyTime = '20:15'
     const payload = page.buildOrderPayload('cash', false)
     assert.equal(payload.customerSession.customerId, personal.customerId)
+    assert.equal(payload.requestedReadyTime, '20:15')
+    assert.equal(payload.isTakeaway, true)
+    page.fulfillmentType = 'delivery'
+    assert.equal(page.buildOrderPayload('cash', false).requestedReadyTime, undefined)
     assert.equal(payload.customerSession.csrfToken, personal.csrfToken)
     assert.equal(payload.fulfillmentType, 'takeaway')
     assert.equal(payload.deliveryQuoteToken, undefined)

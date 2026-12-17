@@ -155,6 +155,39 @@ const start = async (h) => {
   await h.instance.requestReceiptChoice()
 }
 
+test('express terminal checkout reads the held order and recovers its pending payment', async () => {
+  const h = make({
+    orders: [],
+    routeOrderIds: [1],
+    tableName: '1',
+    routeQuery: { terminal: '1', collectOnly: '1', expressPrepayment: '1', returnTo: '/menus' },
+  })
+  h.state.user.token = 'cashier-token'
+  let held = order(1, {
+    status: 0, pending_terminal_payment_id: 91, terminal_provider: 'stripe',
+    subtotal_before_discount: 14, discount_type: 'amount', discount_value: 2, discount_amount: 2,
+  })
+  h.instance.$axios = {
+    async get(url, config) {
+      assert.equal(url, '/baseurl/api/v1/cash-register/terminal-prepayments/1')
+      assert.equal(config.headers.Authorization, 'Bearer cashier-token')
+      return { data: { data: held } }
+    },
+  }
+  await h.initialize()
+  assert.equal(count(h, 'orders/getAllOrder'), 0)
+  assert.equal(count(h, 'stripeTerminal/startPayment'), 0)
+  assert.equal(h.instance.terminalState, 'processing')
+  held = { ...held, status: 1, payment_status: 'paid', payment_provider: terminalMethod }
+  h.responses['stripeTerminal/refreshPayment'] = payment('succeeded')
+  await h.tick()
+  assert.equal(h.instance.terminalReceiptOrders[0].discount_amount, 2)
+  await h.instance.completeTerminalCheckout(false)
+  assert.equal(count(h, 'orders/archiveOrder'), 0)
+  assert.equal(count(h, 'notifications/success'), 1)
+  assert.equal(h.calls.find(call => call.name === 'navigate').payload, '/menus')
+})
+
 test('manual methods retain receipt choice then archive with their original method', async () => {
   for (const method of ['Espèces', 'Carte bancaire']) {
     const h = make()

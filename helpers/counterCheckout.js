@@ -24,11 +24,16 @@ const buildCheckoutIntentSignature = (params = {}) => {
     } : {}),
   }) : base
   if (params.fulfillmentType !== 'delivery') {
-    return params.mollieBankMethod
-      ? JSON.stringify({ legacy, mollieBankMethod: params.mollieBankMethod })
+    return params.mollieBankMethod || params.requestedReadyTime
+      ? JSON.stringify({
+        legacy,
+        ...(params.mollieBankMethod && { mollieBankMethod: params.mollieBankMethod }),
+        ...(params.requestedReadyTime && { requestedReadyTime: params.requestedReadyTime }),
+      })
       : legacy
   }
   return JSON.stringify({ legacy, fulfillmentType: 'delivery',
+    ...(params.requestedReadyTime && { requestedReadyTime: params.requestedReadyTime }),
     addressResolutionToken: params.addressResolutionToken,
     deliveryQuoteToken: params.deliveryQuoteToken,
     deliveryDetails: deliveryDetails(params.deliveryDetails),
