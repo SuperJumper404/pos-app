@@ -792,7 +792,6 @@ export default {
         return {
           key: 'modified',
           label: 'Modifiée',
-          color: 'primaryPurple',
           icon: 'mdi-pencil',
         }
       }

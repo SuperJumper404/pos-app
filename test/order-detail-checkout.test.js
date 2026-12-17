@@ -331,14 +331,25 @@ console.log('order detail checkout tests passed')
 const loadGiftModule = (file, source) => {
   const module = { exports: {} }
   const code = transformSync(source, { babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs'] }).code
+  const loadDependency = (name) => {
+    if (name === '@/helpers/orderEdit') return require('../helpers/orderEdit')
+    if (name.startsWith('@/')) return {}
+    return require(name.startsWith('.') ? path.resolve(path.dirname(file), name) : name)
+  }
   compileFunction(code, ['module', 'exports', 'require', 'localStorage'])(
-    module, module.exports, name => name.startsWith('@/') ? {} : require(
-      name.startsWith('.') ? path.resolve(path.dirname(file), name) : name
-    ), { getItem: () => 'staff-token' }
+    module, module.exports, loadDependency, { getItem: () => 'staff-token' }
   )
   return module.exports
 }
 const detailPage = loadGiftModule(path.join(root, 'pages/orders/detail/_id.vue'), parseComponent(detailSource).script.content).default
+test('modified order detail lets the badge style set both foreground and background', () => {
+  const badge = detailPage.computed.detailStatusMeta.call({
+    canUseStaffOrderActions: true,
+    orderSummary: { status: 2, content_modified_at: '2026-12-17 13:15:00' },
+  })
+  assert.strictEqual(badge.label, 'Modifiée')
+  assert.strictEqual(badge.color, undefined)
+})
 const gift = { rewardId: 'dessert', name: 'Dessert offert', points: 40, productId: 7, conditions: '', status: 'requested', canAccept: true }
 const acceptedGift = { ...gift, status: 'accepted', canAccept: false }
 const giftPage = (accept) => {
