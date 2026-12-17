@@ -1,7 +1,9 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const vm = require('node:vm')
 const test = require('node:test')
+const compiler = require('vue-template-compiler')
 const {
   createCatalogImportApi,
   reconcileImageOverrides,
@@ -17,6 +19,45 @@ const targets = [
   { key: 'product:reine', sourcePath: 'images/reine.png' },
   { key: 'choice:calzone:garniture:thon', sourcePath: 'images/thon.jpg' },
 ]
+
+test('previews current category photos and confirms replacements separately', () => {
+  const file = path.join(__dirname, '../components/products/CatalogImportPhotos.vue')
+  const { script, template } = compiler.parseComponent(fs.readFileSync(file, 'utf8'))
+  assert.deepEqual(compiler.compile(template.content).errors, [])
+  const context = { module: {}, ProductImageLibraryPicker: {} }
+  vm.runInNewContext(
+    script.content
+      .replace(/^import .*$/gm, '')
+      .replace('export default', 'module.exports ='),
+    context
+  )
+  const { methods } = context.module.exports
+  const target = {
+    key: 'category:pizza',
+    kind: 'category',
+    sourcePath: 'images/pizza.png',
+    existingImage: 'old pizza.png',
+  }
+  const assets = [{ id: 'new', path: 'images/pizza.png' }]
+  const component = {
+    ...methods,
+    $store: { get: () => 'https://shop.test/' },
+    images: syncImageSelections([target], assets, {}),
+    $emit(event, key, selection) {
+      assert.equal(event, 'select-image')
+      this.images[key] = selection
+    },
+  }
+  assert.equal(
+    component.currentPhotoUrl(target),
+    'https://shop.test/api/v1/imgcategories/old%20pizza.png'
+  )
+  assert.equal(component.images[target.key].replace, false)
+  component.setReplacement(target.key, true)
+  assert.equal(component.images[target.key].replace, true)
+  component.selectAsset(target.key, 'another')
+  assert.equal(component.images[target.key].replace, false)
+})
 
 test('uses an exact ZIP path and a unique upload name without opting into replacement', () => {
   const assets = [
@@ -154,4 +195,15 @@ test('opens the import from Products and routes overridden choice photos to the 
     /<CatalogImportDialog[\s\S]*?@applied="refreshImportedCatalogue"/
   )
   assert.match(choiceCard, /image_kind\s*===\s*'choice'/)
+})
+
+test('shows category moves separately from price changes before confirmation', () => {
+  const dialog = fs.readFileSync(
+    path.join(__dirname, '../components/products/CatalogImportDialog.vue'),
+    'utf8'
+  )
+  assert.match(dialog, /move: 'Déplacer'/)
+  assert.match(dialog, /change\.action === 'move'/)
+  assert.match(dialog, /displayChange\(change\.before\)/)
+  assert.match(dialog, /displayChange\(change\.after\)/)
 })
