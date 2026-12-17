@@ -13,6 +13,7 @@ const {
   canEditOrder,
   canStartComplementaryOrder,
   canUseOrderEditModal,
+  isModifiedPreparation,
   editableOrderToCart,
   cartToOrderEditPayload,
   isOrderEditDirty,
@@ -96,8 +97,14 @@ assert.strictEqual(canUseOrderEditModal(2, editable.order), false)
 assert.strictEqual(canUseOrderEditModal(3, editable.order), false)
 assert.strictEqual(
   canUseOrderEditModal(0, { ...editable.order, status: 2 }),
-  false
+  true
 )
+assert.strictEqual(canUseOrderEditModal(2, { ...editable.order, status: 2 }), false)
+assert.strictEqual(canUseOrderEditModal(0, { ...editable.order, status: 2, counter_checkout_hold: 'split' }), false)
+assert.strictEqual(isModifiedPreparation({ status: 2, content_modified_at: '2026-12-17 19:42:00' }), true)
+assert.strictEqual(isModifiedPreparation({ status: 3, content_modified_at: '2026-12-17 19:42:00' }), false)
+assert.strictEqual(isModifiedPreparation({ status: 2 }), false)
+assert.strictEqual(isModifiedPreparation(null), false)
 
 const cart = editableOrderToCart(editable, [product])
 assert.strictEqual(cart[0].id, 10)
@@ -173,8 +180,9 @@ assert.ok(
   'the active session must retain the API order number'
 )
 assert.ok(
-  storeSource.includes("dispatch('cart/setTotal', Number(order.subtotal), { root: true })"),
-  'the active session must use the API order subtotal'
+  storeSource.includes("const total = additionsOnly ? 0 : Number(delivery ? order.subtotal_before_discount : order.subtotal)") &&
+  storeSource.includes("dispatch('cart/setTotal', total, { root: true })"),
+  'an addition starts with an empty cart while normal edits retain the API subtotal'
 )
 
 const usersSource = fs.readFileSync(require.resolve('../store/users.js'), 'utf8')
@@ -270,7 +278,7 @@ assert.ok(detailSource.includes('<TakeawayChip'))
 for (const headerContract of [
   'order-detail-header',
   'orderSummary.ordernumber',
-  'orderSummary.customer',
+  'orderCustomerName',
   'totalItemCount',
   'Nombre d’articles',
   'show-dine-in',
@@ -369,9 +377,12 @@ assert.match(
 )
 assert.match(
   cartEditSource,
-  /checkoutButtonLabel\(\)[\s\S]*if \(this\.isOrderEditActive\) return 'Enregistrer les modifications'/,
-  'the edit cart must keep saving as its primary action'
+  /checkoutButtonLabel\(\)\s*\{\s*if \(this\.orderEditAdditionsOnly\) return 'Valider'/,
+  'Valider saves the articles added during preparation'
 )
+
+const preparationStatus = fs.readFileSync(require.resolve('../components/orders/OrderPreparationStatus.vue'), 'utf8')
+assert.strictEqual(loadVueComponentOptions(preparationStatus).computed.display.call({ modified: true }).label, 'Modifiée')
 
 const ordersSource = fs.readFileSync(require.resolve('../store/orders.js'), 'utf8')
 assert.ok(
@@ -528,7 +539,20 @@ const loadPageOptions = (source, dependencies, values) => {
     .replace('export default', 'return')
 
   // eslint-disable-next-line no-new-func
-  return new Function(...dependencies, 'terminalCheckout', 'phoneLookupMixin', 'matchingFrozenPhoneSession', executable)(...values, {}, require('../helpers/clientPhone').phoneLookupMixin, require('../helpers/clientPhone').matchingFrozenPhoneSession)
+  return new Function(
+    ...dependencies,
+    'terminalCheckout',
+    'phoneLookupMixin',
+    'matchingFrozenPhoneSession',
+    'require',
+    executable
+  )(
+    ...values,
+    {},
+    require('../helpers/clientPhone').phoneLookupMixin,
+    require('../helpers/clientPhone').matchingFrozenPhoneSession,
+    (specifier) => require(specifier.replace(/^@\//, '../'))
+  )
 }
 
 const runCartEditContracts = async () => {
@@ -716,12 +740,15 @@ const runCartEditContracts = async () => {
         'Loading',
         'ProductCustomizationWizard',
         'DeliveryOrderDialog',
+        'PickupReadyTimeSelect',
+        'LoyaltyGiftRequest',
+        'staffLoyaltyMixin',
         'cashierDelivery',
         'price',
         'mergeConfiguredCartLine',
         'replaceConfiguredCartLine',
       ],
-      [{}, {}, {}, {}, {}, () => [], () => []]
+      [{}, {}, {}, {}, {}, {}, {}, {}, () => [], () => []]
     )
     assert.ok(
       menusOptions.props && menusOptions.props.embeddedOrderEdit,
@@ -793,6 +820,8 @@ const runCartEditContracts = async () => {
         'Loading',
         'ProductCustomizationWizard',
         'CustomizationSummary',
+        'PickupReadyTimeSelect',
+        'staffLoyaltyMixin',
         'price',
         'applyServerQuoteToCart',
         'buildCheckoutPayloadSignature',
@@ -805,6 +834,8 @@ const runCartEditContracts = async () => {
       ],
       [
         () => null,
+        {},
+        {},
         {},
         {},
         {},

@@ -12,6 +12,8 @@ export const state = () => ({
   orderNumber: '',
   contentRevision: null,
   originalCart: [],
+  additionsOnly: false,
+  originalOrderTotal: 0,
   originalTakeaway: false,
   takeaway: false,
   dirty: false,
@@ -55,6 +57,8 @@ const clear = (dispatch) => {
   dispatch('set/orderNumber', '')
   dispatch('set/contentRevision', null)
   dispatch('set/originalCart', [])
+  dispatch('set/additionsOnly', false)
+  dispatch('set/originalOrderTotal', 0)
   dispatch('set/originalTakeaway', false)
   dispatch('set/takeaway', false)
   dispatch('set/dirty', false)
@@ -69,12 +73,15 @@ const clear = (dispatch) => {
 
 const startSession = (dispatch, editable, cart) => {
   const order = editable.order || {}
+  const additionsOnly = editable.additions_only === true
 
   dispatch('set/active', true)
   dispatch('set/orderId', Number(order.id))
   dispatch('set/orderNumber', String(order.ordernumber))
   dispatch('set/contentRevision', editable.content_revision)
   dispatch('set/originalCart', clone(cart))
+  dispatch('set/additionsOnly', additionsOnly)
+  dispatch('set/originalOrderTotal', additionsOnly ? Number(order.subtotal) : 0)
   const takeaway = [true, 1, '1'].includes(order.is_takeaway)
   dispatch('set/originalTakeaway', takeaway)
   dispatch('set/takeaway', takeaway)
@@ -92,7 +99,8 @@ const startSession = (dispatch, editable, cart) => {
   dispatch('set/delivery', delivery)
   dispatch('set/deliveryAttempt', null)
   dispatch('cart/setTocart', clone(cart), { root: true })
-  dispatch('cart/setTotal', Number(delivery ? order.subtotal_before_discount : order.subtotal), { root: true })
+  const total = additionsOnly ? 0 : Number(delivery ? order.subtotal_before_discount : order.subtotal)
+  dispatch('cart/setTotal', total, { root: true })
   dispatch(
     'cart/setIndex',
     cart.reduce((total, line) => total + Number(line.qty || 0), 0),
@@ -129,7 +137,7 @@ export const actions = {
         return { ok: false, data: null, error: null, cancelled: true }
       }
       const editable = response.data.data
-      const cart = editableOrderToCart(
+      const cart = editable.additions_only === true ? [] : editableOrderToCart(
         editable,
         rootState.products.dataProduct || []
       )
@@ -163,7 +171,7 @@ export const actions = {
   },
 
   setTakeaway({ dispatch, rootState }, value) {
-    if (rootState.orderEdit?.delivery) return
+    if (rootState.orderEdit?.delivery || rootState.orderEdit?.additionsOnly) return
     dispatch('set/takeaway', value === true)
     return dispatch('updateDirty', rootState.cart.dataCart || [])
   },
@@ -176,12 +184,16 @@ export const actions = {
     if (state.delivery && !cart.length) {
       return { ok: false, error: { message: 'La commande en livraison doit contenir au moins un article.' } }
     }
+    if (state.additionsOnly && !cart.length) {
+      return { ok: false, error: { message: 'Choisissez au moins un article à ajouter.' } }
+    }
     let payload = cartToOrderEditPayload({
       contentRevision: state.contentRevision,
       expectedTotal: state.delivery ? deliveryOrderEditTotal(rootState.cart.totalCart, state.delivery) : rootState.cart.totalCart,
       isTakeaway: state.takeaway,
       cart,
     })
+    if (state.additionsOnly) payload.additions_only = true
     if (state.delivery) {
       if (!Number.isSafeInteger(state.delivery.feeCents) || !Number.isInteger(state.delivery.version)) {
         return { ok: false, error: { message: 'Les frais de livraison sont indisponibles. Rechargez la commande.' } }

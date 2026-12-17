@@ -229,7 +229,10 @@
             >
               La cuisine est fermée. Aucune nouvelle commande possible.
             </v-alert>
-            <v-alert v-if="isOrderEditActive" type="info" text dense>
+            <v-alert v-if="orderEditAdditionsOnly" type="info" text dense>
+              Articles à ajouter à la commande #{{ orderEditNumber }}.
+            </v-alert>
+            <v-alert v-else-if="isOrderEditActive" type="info" text dense>
               Commande #{{ orderEditNumber }} — seuls les produits et leurs
               suppléments seront modifiés.
             </v-alert>
@@ -326,7 +329,7 @@
               </template>
             </template>
             <v-checkbox
-              v-if="isOrderEditActive && !orderEditDelivery"
+              v-if="isOrderEditActive && !orderEditDelivery && !orderEditAdditionsOnly"
               :input-value="orderEditTakeaway"
               label="À emporter"
               color="primary"
@@ -438,7 +441,7 @@
             <v-card-title>
               <h5>Total</h5>
               <v-spacer></v-spacer>
-              <h5>{{ formatCurrency(orderEditDelivery ? orderEditDeliveryTotal : payableCheckoutTotal) }}</h5>
+              <h5>{{ formatCurrency(orderEditAdditionsOnly ? orderEditNewTotal : orderEditDelivery ? orderEditDeliveryTotal : payableCheckoutTotal) }}</h5>
             </v-card-title>
             <v-alert v-if="loyaltyOnlinePaymentUnavailable && isStripeCheckout" type="info" text dense>
               Le montant restant est trop faible pour le paiement en ligne.
@@ -547,7 +550,7 @@
         <v-card-title class="se-modal-title">Le prix de la commande a changé</v-card-title>
         <v-card-text>
           Le nouveau total est de
-          <strong>{{ formatCurrency(orderEditDelivery ? orderEditDeliveryTotal : total) }}</strong
+          <strong>{{ formatCurrency(orderEditAdditionsOnly ? orderEditNewTotal : orderEditDelivery ? orderEditDeliveryTotal : total) }}</strong
           >. Voulez-vous continuer ?
         </v-card-text>
         <v-card-actions>
@@ -1028,6 +1031,12 @@ export default {
     orderEditDelivery() {
       return this.$store.get('orderEdit/delivery')
     },
+    orderEditAdditionsOnly() {
+      return this.$store.get('orderEdit/additionsOnly') === true
+    },
+    orderEditNewTotal() {
+      return this.roundPrice(Number(this.$store.get('orderEdit/originalOrderTotal')) + Number(this.totalCart))
+    },
     orderEditDeliveryLocked() {
       return Boolean(this.$store.get('orderEdit/deliveryAttempt'))
     },
@@ -1057,7 +1066,8 @@ export default {
     },
     primaryActionDisabled() {
       if (this.isOrderEditActive) {
-        return this.loadingBtn || this.hasReconfigurationRequired || Boolean(this.orderEditDelivery && !this.dataCart?.length)
+        return this.loadingBtn || this.hasReconfigurationRequired ||
+          Boolean((this.orderEditDelivery || this.orderEditAdditionsOnly) && !this.dataCart?.length)
       }
       return !this.isValue || this.loadingBtn || this.qrCheckoutAwaitingReceipt || !this.checkoutPayloadCanStart || !this.deliveryCanPay
     },
@@ -1095,6 +1105,7 @@ export default {
       )
     },
     checkoutButtonLabel() {
+      if (this.orderEditAdditionsOnly) return 'Valider'
       if (this.isOrderEditActive) return this.orderEditDeliveryLocked ? 'Reprendre la modification' : 'Enregistrer les modifications'
       if (this.isStripeCheckout && this.stripePaymentReady) {
         return 'Confirmer le paiement'
@@ -2073,6 +2084,10 @@ export default {
     },
     async saveOrderEdit() {
       const orderId = this.orderEditId
+      if (this.orderEditAdditionsOnly && !this.dataCart?.length) {
+        this.checkoutErrorMessage = 'Choisissez au moins un article à ajouter.'
+        return
+      }
       if (this.orderEditDelivery && !this.dataCart?.length) {
         this.checkoutErrorMessage = 'La commande en livraison doit contenir au moins un article.'
         return

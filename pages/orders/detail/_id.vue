@@ -302,7 +302,7 @@
           @click="printOrderTicket"
         >
           <v-icon class="order-detail-action__icon" color="white">mdi-printer-outline</v-icon>
-          <span class="order-detail-action__label">Imprimer commande</span>
+          <span class="order-detail-action__label">Imprimer</span>
         </v-btn>
         <v-btn
           v-if="canUseStaffOrderActions && canOpenOrderEditModal && !loadPage"
@@ -601,6 +601,7 @@ const {
   canEditOrder: isOrderEditable,
   canStartComplementaryOrder: canCreateComplementaryOrder,
   canUseOrderEditModal,
+  isModifiedPreparation,
 } = require('@/helpers/orderEdit')
 const {
   getPaymentStatusText,
@@ -787,6 +788,14 @@ export default {
       )
     },
     detailStatusMeta() {
+      if (this.canUseStaffOrderActions && isModifiedPreparation(this.orderSummary)) {
+        return {
+          key: 'modified',
+          label: 'Modifiée',
+          color: 'primaryPurple',
+          icon: 'mdi-pencil',
+        }
+      }
       switch (Number(this.orderSummary && this.orderSummary.status)) {
         case 2:
           return {
@@ -1641,6 +1650,11 @@ export default {
 .order-chip--done {
   background: #1976d2 !important;
   color: #ffffff !important;
+}
+
+.order-chip--modified {
+  background: var(--se-color-brand-purple-soft) !important;
+  color: var(--se-color-brand-purple) !important;
 }
 
 .order-chip--canceled,
