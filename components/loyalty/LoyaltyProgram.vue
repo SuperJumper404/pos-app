@@ -154,7 +154,7 @@
                       <div class="loyalty-field-grid">
                         <v-autocomplete
                           v-model="reward.productId"
-                          :items="catalog"
+                          :items="rewardProducts"
                           item-text="name"
                           item-value="id"
                           label="Produit offert"
@@ -262,7 +262,12 @@ export default {
   computed: {
     loyalty() { return this.$store.state.loyalty },
     isAdmin() { return isDeliveryAdmin(this.$store.state.users.user) },
-    catalog() { return (this.$store.state.products.dataProduct || []).map(product => ({ id: Number(product.id), name: product.name })) },
+    catalog() {
+      return (this.$store.state.products.dataProduct || []).map(product => ({
+        id: Number(product.id), name: product.name, sale_unit: product.sale_unit,
+      }))
+    },
+    rewardProducts() { return this.catalog.filter(product => product.sale_unit !== 'kg') },
     staffScope() { const user = this.$store.state.users.user; return JSON.stringify([user.id, user.shopid, user.access, user.module_permissions, user.session_subject]) },
     dirty() { return this.draft && programSnapshot(this.draft) !== this.savedDraft },
     examplePoints() {

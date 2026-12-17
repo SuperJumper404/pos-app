@@ -94,8 +94,9 @@ const getCustomizationSelections = (item = {}) =>
   ].find((selections) => Array.isArray(selections) && selections.length) ||
   item.customizationList
 
+const { weightLabel } = require('./weightedProduct')
 const receiptCustomizationLines = (item = {}) =>
-  groupCustomizationSelections(getCustomizationSelections(item))
+  item.weight_grams ? [`  ${weightLabel(item, 'EUR')}`] : groupCustomizationSelections(getCustomizationSelections(item))
     .flatMap((group) =>
       (group.choices || []).map((choice) => {
         const choiceName = String(choice.name || '').trim()

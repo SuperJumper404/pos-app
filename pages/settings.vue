@@ -342,6 +342,10 @@
               :users-loaded="printerUsersLoaded || printerUsers.length > 0"
               :busy="!formReady || loadingBtn"
             />
+            <template v-if="shopId && isAdmin">
+              <v-divider class="my-4" />
+              <ScaleSettings :key="shopId" :settings="printerSettings" :shop-id="shopId" />
+            </template>
           </v-card>
         </v-col>
 
@@ -663,6 +667,7 @@ export default {
     PaymentProviderSettings,
     ShopHourPicker,
     PrinterSettings,
+    ScaleSettings: () => import('@/components/settings/ScaleSettings.vue'),
 
     // QrcodeVue,
   },

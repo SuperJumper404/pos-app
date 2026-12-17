@@ -152,6 +152,7 @@
                     <div class="order-detail-product-name">
                       {{ itm.name }}
                     </div>
+                    <div v-if="itm.weight_grams" class="text-caption">{{ weightLabel(itm) }}</div>
                     <div class="order-detail-product-price">
                       {{ lineItemAmount(itm) }}
                     </div>

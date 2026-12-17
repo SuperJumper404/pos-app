@@ -33,11 +33,18 @@
             placeholder="Saisir la description du produit"
             required
           />
+          <ProductPricing
+            v-model="formeditproduct.price"
+            :sale-unit.sync="formeditproduct.sale_unit"
+            :has-steps="customizationConfig.length > 0"
+            :weight-restriction="weightRestriction"
+          />
           <v-switch
+            v-if="!byWeight"
             v-model="formeditproduct.track_stock"
             label="Suivre le stock"
           />
-          <div v-if="formeditproduct.track_stock">
+          <div v-if="tracksStock">
             <v-text-field
               v-model="formeditproduct.stock"
               label="Stock actuel"
@@ -81,18 +88,6 @@
               required
             />
           </div>
-          <br />
-          <v-text-field
-            v-model="formeditproduct.price"
-            label="Prix TTC"
-            type="number"
-            step="0.01"
-            class="d-inline-flex"
-            append-outer-icon="mdi-currency-eur"
-            :rules="[(v) => !!v || 'Prix requis']"
-            placeholder="Saisir le prix du produit"
-            required
-          />
           <v-radio-group
             v-model="formeditproduct.vat_rate_dine_in"
             label="TVA sur place"
@@ -111,8 +106,6 @@
             <v-radio label="10 %" :value="10"></v-radio>
             <v-radio label="20 %" :value="20"></v-radio>
           </v-radio-group>
-          <div class="text-caption grey--text mb-4">Le prix saisi est TTC.</div>
-          <br />
           <v-select
             v-model="formeditproduct.categoryid"
             :items="allCategory"
@@ -124,8 +117,9 @@
             required
           ></v-select>
 
-          <v-divider class="my-6"></v-divider>
+          <v-divider v-if="!byWeight" class="my-6" />
           <ProductStepConfigurator
+            v-if="!byWeight"
             v-model="customizationConfig"
             :order-mode.sync="customizationOrderMode"
             :available-steps="availableSteps"
@@ -161,6 +155,7 @@
 <script>
 import Loading from '@/components/loading'
 import ProductStepConfigurator from '@/components/customizations/ProductStepConfigurator'
+import ProductPricing from '@/components/products/ProductPricing'
 import { serializeProductCustomizationConfig } from '@/helpers/customizations'
 import price from '@/helpers/price'
 
@@ -252,6 +247,7 @@ const isOrderOnlyUpdate = (update) => Boolean(update?.order && update.steps === 
 export default {
   components: {
     Loading,
+    ProductPricing,
     ProductStepConfigurator,
   },
   mixins: [price],
@@ -275,6 +271,7 @@ export default {
         description: '',
         categoryid: '',
         price: '',
+        sale_unit: 'unit',
         stock: '',
         track_stock: true,
         stock_zero_behavior: 'block',
@@ -289,6 +286,25 @@ export default {
     }
   },
   computed: {
+    byWeight() {
+      return this.formeditproduct.sale_unit === 'kg'
+    },
+    weightRestriction() {
+      if (this.detailProduct[0]?.customization_steps?.length) {
+        return 'Pour vendre au poids, retirez les étapes de personnalisation et enregistrez le produit avant de changer son unité.'
+      }
+      const linkedStep = this.availableSteps.find((step) =>
+        (step.choices || []).some(
+          (choice) => Number(choice.linked_product_id) === Number(this.id)
+        )
+      )
+      return linkedStep
+        ? `Pour vendre au poids, retirez ce produit des choix de l’étape « ${linkedStep.name} ».`
+        : ''
+    },
+    tracksStock() {
+      return !this.byWeight && this.formeditproduct.track_stock
+    },
     staticURL() {
       return this.$store.get('staticURL').replace(/\/+$/, '')
     },
@@ -331,6 +347,7 @@ export default {
         name: product.name,
         categoryid: product.categoryid,
         price: product.price,
+        sale_unit: product.sale_unit || 'unit',
         stock: product.stock,
         track_stock: Number(product.track_stock) !== 0,
         stock_zero_behavior: product.stock_zero_behavior || 'block',
@@ -392,14 +409,15 @@ export default {
       const data = {
         name: this.formeditproduct.name,
         description: this.formeditproduct.description,
-        track_stock: this.formeditproduct.track_stock ? 1 : 0,
+        sale_unit: this.formeditproduct.sale_unit,
+        track_stock: this.tracksStock ? 1 : 0,
         price: this.roundPrice(this.formeditproduct.price),
         vat_rate: this.formeditproduct.vat_rate_dine_in,
         vat_rate_dine_in: this.formeditproduct.vat_rate_dine_in,
         vat_rate_takeaway: this.formeditproduct.vat_rate_takeaway,
         categoryid: this.formeditproduct.categoryid,
       }
-      if (this.formeditproduct.track_stock) {
+      if (this.tracksStock) {
         Object.assign(data, {
           stock: this.formeditproduct.stock,
           stock_zero_behavior: this.formeditproduct.stock_zero_behavior,
@@ -426,7 +444,7 @@ export default {
     async submitEditProduct() {
       let configUpdate
       try {
-        configUpdate = customizationUpdateFor(this)
+        configUpdate = this.byWeight ? null : customizationUpdateFor(this)
       } catch (error) {
         this.configurationValid = false
         this.configurationError = error.message

@@ -1684,7 +1684,7 @@ const loadCartModule = (uuidv4) => {
     .concat('\nreturn { state, mutations, actions }')
 
   // eslint-disable-next-line no-new-func
-  return new Function(
+  const module = new Function(
     'EasyAccess',
     'defaultMutations',
     'uuidv4',
@@ -1696,6 +1696,11 @@ const loadCartModule = (uuidv4) => {
     uuidv4,
     require
   )
+  const checkoutOrder = module.actions.checkoutOrder
+  module.actions.checkoutOrder = function (context, params) {
+    return checkoutOrder.call(this, { rootState: {}, ...context }, params)
+  }
+  return module
 }
 
 const applyCartStateDispatch = (state, type, payload) => {
@@ -1807,6 +1812,10 @@ const menusOptions = loadComponentOptions(
     'Loading',
     'ProductCustomizationWizard',
     'DeliveryOrderDialog',
+    'PickupReadyTimeSelect',
+    'LoyaltyGiftRequest',
+    'staffLoyaltyMixin',
+    'weighedCartLine',
     'buildCartCustomizationProduct',
     'getLinkedChoiceConfigurations',
     'getSelectedChoiceIds',
@@ -1815,7 +1824,7 @@ const menusOptions = loadComponentOptions(
     'mergeConfiguredCartLine',
     'replaceConfiguredCartLine',
   ],
-  [{}, {}, {}, buildCartCustomizationProduct, getLinkedChoiceConfigurations, getSelectedChoiceIds, {}, {}, mergeConfiguredCartLine, replaceConfiguredCartLine]
+  [{}, {}, {}, {}, {}, {}, require('../helpers/weightedProduct').weighedCartLine, buildCartCustomizationProduct, getLinkedChoiceConfigurations, getSelectedChoiceIds, {}, {}, mergeConfiguredCartLine, replaceConfiguredCartLine]
 )
 
 const menuProduct = {
@@ -2011,6 +2020,24 @@ assert.strictEqual(
 )
 assert.strictEqual(sharedCartVm.cartItem[0].qty, 2)
 
+const kgProduct = { id: 21, sale_unit: 'kg', price: 20, track_stock: 0 }
+const scaleVm = {
+  ...menusVm, cartItem: [], canWeigh: true, dataProduct: [kgProduct],
+  showCartAddFeedback() {},
+}
+for (const grams of [350, 350]) {
+  const size = scaleVm.cartItem.length
+  menusOptions.methods.addToCart.call(scaleVm, kgProduct)
+  assert.strictEqual(scaleVm.cartItem.length, size)
+  assert.strictEqual(scaleVm.weighingProduct.id, kgProduct.id)
+  menusOptions.methods.confirmWeighing.call(scaleVm, grams)
+}
+assert.deepStrictEqual(scaleVm.cartItem.map(item => item.subtotal), [7, 7])
+menusOptions.methods.plusBtn.call(scaleVm, kgProduct, 0)
+assert.strictEqual(scaleVm.cartItem[0].qty, 1)
+menusOptions.methods.minusBtn.call(scaleVm, kgProduct, 0)
+assert.strictEqual(scaleVm.cartItem.length, 1)
+
 const sharedStoreCartForMinus = [
   {
     id: 9,
@@ -2045,6 +2072,7 @@ const cartExecutable = cartPageSource
 
 // eslint-disable-next-line no-new-func
 const cartOptions = new Function(
+  'require',
   'loadStripe',
   'Loading',
   'ProductCustomizationWizard',
@@ -2065,8 +2093,11 @@ const cartOptions = new Function(
   'terminalCheckout',
   'phoneLookupMixin',
   'matchingFrozenPhoneSession',
+  'PickupReadyTimeSelect',
+  'staffLoyaltyMixin',
   cartExecutable
 )(
+  name => require(name.startsWith('@/') ? path.join(__dirname, '..', name.slice(2)) : name),
   () => null,
   {},
   {},
@@ -2086,7 +2117,9 @@ const cartOptions = new Function(
   () => false,
   {},
   require('../helpers/clientPhone').phoneLookupMixin,
-  require('../helpers/clientPhone').matchingFrozenPhoneSession
+  require('../helpers/clientPhone').matchingFrozenPhoneSession,
+  {},
+  {}
 )
 
 const cartEditVm = {
@@ -2190,11 +2223,12 @@ const loadProductEditOptions = () => {
   // eslint-disable-next-line no-new-func
   return new Function(
     'Loading',
+    'ProductPricing',
     'ProductStepConfigurator',
     'serializeProductCustomizationConfig',
     'price',
     executable
-  )({}, {}, serializeProductCustomizationConfig, {})
+  )({}, {}, {}, serializeProductCustomizationConfig, {})
 }
 
 const runReviewRegressionTests = async () => {

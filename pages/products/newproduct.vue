@@ -38,11 +38,17 @@
             placeholder="Saisir la description du produit"
             required
           ></v-text-field>
+          <ProductPricing
+            v-model="formproduct.price"
+            :sale-unit.sync="formproduct.sale_unit"
+            :has-steps="customizationConfig.length > 0"
+          />
           <v-switch
+            v-if="!byWeight"
             v-model="formproduct.track_stock"
             label="Suivre le stock"
           />
-          <div v-if="formproduct.track_stock">
+          <div v-if="tracksStock">
             <v-text-field
               v-model="formproduct.stock"
               label="Stock actuel"
@@ -86,17 +92,6 @@
               required
             />
           </div>
-
-          <v-text-field
-            v-model="formproduct.price"
-            label="Prix TTC"
-            type="number"
-            step="0.01"
-            append-outer-icon="mdi-currency-eur"
-            :rules="[(v) => !!v || 'Le prix du produit est requis']"
-            placeholder="Saisir le prix du produit"
-            required
-          ></v-text-field>
           <v-radio-group
             v-model="formproduct.vat_rate_dine_in"
             label="TVA sur place"
@@ -115,7 +110,6 @@
             <v-radio label="10 %" :value="10"></v-radio>
             <v-radio label="20 %" :value="20"></v-radio>
           </v-radio-group>
-          <div class="text-caption grey--text mb-4">Le prix saisi est TTC.</div>
           <v-select
             v-model="formproduct.categoryid"
             label="Catégorie"
@@ -126,8 +120,9 @@
             required
           ></v-select>
 
-          <v-divider class="my-6"></v-divider>
+          <v-divider v-if="!byWeight" class="my-6" />
           <ProductStepConfigurator
+            v-if="!byWeight"
             v-model="customizationConfig"
             :order-mode.sync="customizationOrderMode"
             :available-steps="availableSteps"
@@ -186,11 +181,12 @@
 <script>
 import ProductStepConfigurator from '@/components/customizations/ProductStepConfigurator'
 import ProductImageLibraryPicker from '@/components/products/ProductImageLibraryPicker'
+import ProductPricing from '@/components/products/ProductPricing'
 import { serializeProductCustomizationConfig } from '@/helpers/customizations'
 import price from '@/helpers/price'
 
 export default {
-  components: { ProductImageLibraryPicker, ProductStepConfigurator },
+  components: { ProductImageLibraryPicker, ProductPricing, ProductStepConfigurator },
   mixins: [price],
   middleware: 'auth',
   data: () => ({
@@ -208,6 +204,7 @@ export default {
       description: '',
       categoryid: '',
       price: '',
+      sale_unit: 'unit',
       stock: '',
       track_stock: true,
       stock_zero_behavior: 'block',
@@ -221,6 +218,12 @@ export default {
     },
   }),
   computed: {
+    byWeight() {
+      return this.formproduct.sale_unit === 'kg'
+    },
+    tracksStock() {
+      return !this.byWeight && this.formproduct.track_stock
+    },
     allCategory() {
       return this.$store.get('categories/dataCategories')
     },
@@ -282,8 +285,9 @@ export default {
       fd.append('categoryid', this.formproduct.categoryid)
       fd.append('image', this.formproduct.image)
       fd.append('description', this.formproduct.description)
-      fd.append('track_stock', this.formproduct.track_stock ? 1 : 0)
-      if (this.formproduct.track_stock) {
+      fd.append('sale_unit', this.formproduct.sale_unit)
+      fd.append('track_stock', this.tracksStock ? 1 : 0)
+      if (this.tracksStock) {
         fd.append('stock', this.formproduct.stock)
         fd.append('stock_zero_behavior', this.formproduct.stock_zero_behavior)
         fd.append('minimum_stock', this.formproduct.minimum_stock)

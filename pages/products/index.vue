@@ -158,9 +158,10 @@
             </p>
             <p class="product-list-cell">{{ items.category }}</p>
             <p class="product-list-cell">
-              {{ formatCurrency(items.price) }}
+              {{ formatCurrency(items.price) }}{{ items.sale_unit === 'kg' ? '/kg' : '' }}
             </p>
-            <p class="product-list-cell">Stock: {{ items.stock }}</p>
+            <p v-if="items.sale_unit === 'kg'" class="product-list-cell">Au poids</p>
+            <p v-else class="product-list-cell">Stock: {{ items.stock }}</p>
             <div class="product-list-cell">
               <v-switch
                 v-if="items.archived === 0"
@@ -277,8 +278,9 @@
               <v-card-text>
                 <p class="font-weight-bold">{{ itm.name }}</p>
                 <p>{{ itm.category }}</p>
-                <p>{{ formatCurrency(itm.price) }}</p>
-                <p>Stock: {{ itm.stock }}</p>
+                <p>{{ formatCurrency(itm.price) }}{{ itm.sale_unit === 'kg' ? '/kg' : '' }}</p>
+                <p v-if="itm.sale_unit === 'kg'">Au poids</p>
+                <p v-else>Stock: {{ itm.stock }}</p>
               </v-card-text>
             </div>
           </div>
@@ -733,8 +735,8 @@ export default {
   grid-template-columns:
     minmax(200px, 1fr)
     120px
-    82px
-    118px
+    108px
+    92px
     270px
     320px;
   min-width: 0;

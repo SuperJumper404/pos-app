@@ -139,7 +139,9 @@ export default {
   }),
   computed: {
     dataProduct() {
-      return this.$store.get('products/dataProduct')
+      return (this.$store.get('products/dataProduct') || []).filter(
+        (product) => product.sale_unit !== 'kg'
+      )
     },
   },
   mounted() {

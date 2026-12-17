@@ -764,7 +764,9 @@ export default {
       )
     },
     dataProducts() {
-      return this.$store.get('products/dataProduct') || []
+      return (this.$store.get('products/dataProduct') || []).filter(
+        (product) => product.sale_unit !== 'kg'
+      )
     },
     selectedStepProducts() {
       if (!this.selectedStep) return []

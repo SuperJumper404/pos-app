@@ -344,6 +344,8 @@ const buildConfigurationSignature = (productId, selectedIds, linkedChoiceConfigu
 }
 
 const mergeConfiguredCartLine = (cart, line) => {
+  // A weighing is a separate sale, even when two portions weigh the same.
+  if (line.weight_grams) return [...(Array.isArray(cart) ? cart : []), { ...line }]
   const selectedChoiceIds = getSelectedChoiceIds(line)
   const configurationSignature = buildConfigurationSignature(
     getProductId(line),
@@ -353,6 +355,7 @@ const mergeConfiguredCartLine = (cart, line) => {
   let merged = false
 
   const nextCart = (Array.isArray(cart) ? cart : []).map((cartLine) => {
+    if (cartLine.weight_grams) return cartLine
     const cartLineSelectedChoiceIds = getSelectedChoiceIds(cartLine)
     const cartLineSignature = buildConfigurationSignature(
       getProductId(cartLine),
@@ -415,6 +418,7 @@ const buildCheckoutItems = (cart) =>
     return {
       product_id: getProductId(line),
       quantity: Number(line.qty || line.quantity),
+      ...(line.weight_grams != null && { weight_grams: line.weight_grams }),
       selected_product_step_choice_ids: getSelectedChoiceIds(line),
       ...(linked.length && { linked_choice_configurations: linked }),
     }
@@ -433,7 +437,7 @@ const buildCheckoutPayloadSignature = (input = {}) => {
     return choiceOrder || compareLinkedChoiceConfigurations(
       left.linked_choice_configurations,
       right.linked_choice_configurations
-    ) || left.quantity - right.quantity
+    ) || left.quantity - right.quantity || (left.weight_grams || 0) - (right.weight_grams || 0)
   })
   const customer = input.customer
   const customerName =
@@ -466,7 +470,7 @@ const applyServerQuoteToCart = (cart, serverQuote) => {
   const quoteBySignature = new Map()
   for (const item of (serverQuote && serverQuote.items) || []) {
     quoteBySignature.set(
-      buildConfigurationSignature(
+      item.weight_grams ? `kg:${item.product_id}:${item.weight_grams}` : buildConfigurationSignature(
         item.product_id,
         item.selected_choice_ids || item.selected_product_step_choice_ids,
         item.linked_choice_configurations
@@ -482,6 +486,12 @@ const applyServerQuoteToCart = (cart, serverQuote) => {
       selectedChoiceIds,
       linkedChoiceConfigurationsForLine(line)
     )
+    if (line.weight_grams) {
+      const match = quoteBySignature.get(`kg:${getProductId(line)}:${line.weight_grams}`)
+      if (!match) return { ...line }
+      const price = roundPrice(match.unit_price)
+      return { ...line, price_per_kg: roundPrice(match.price_per_kg), price, subtotal: price }
+    }
     const quote = quoteBySignature.get(configurationSignature)
     if (!quote) {
       return { ...line, configurationSignature, selectedChoiceIds }

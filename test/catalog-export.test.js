@@ -107,6 +107,7 @@ test('reads the full current menu, retaining empty categories, options, photos a
   const [pizza, menu, archived] = doc.products
   assert.equal(pizza.categoryRef, 'pizza')
   assert.equal(pizza.hidden, true)
+  assert.equal(pizza.saleUnit, 'unit')
   assert.equal(pizza.priceCents, 999)
   assert.equal(
     pizza.imageUrl,
@@ -126,6 +127,15 @@ test('reads the full current menu, retaining empty categories, options, photos a
   assert.equal(archived.archived, true)
   assert.equal(archived.categoryRef, null)
   assert.ok(!JSON.stringify(doc).includes('PRIVATE'))
+})
+
+test('exports the sale unit alongside the per-kilogram price', async () => {
+  const { api, products } = source()
+  products.push({ id: 13, name: 'Fraises', price: '12.30', sale_unit: 'kg' })
+  const doc = await fetchCatalogSnapshot(api, 'PRIVATE', 'https://api.example')
+  const fruit = doc.products.find(({ id }) => id === 13)
+  assert.equal(fruit.saleUnit, 'kg')
+  assert.equal(fruit.priceCents, 1230)
 })
 
 test('rejects partial data instead of saving a misleading empty menu', async () => {

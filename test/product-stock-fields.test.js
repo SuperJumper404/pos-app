@@ -22,10 +22,10 @@ for (const source of [newProduct, editProduct]) {
 
 assert.match(
   newProduct,
-  /if \(this\.formproduct\.track_stock\) \{[\s\S]*fd\.append\('stock'/
+  /if \(this\.tracksStock\) \{[\s\S]*fd\.append\('stock'/
 )
 assert.match(editProduct, /product\.minimum_stock \?\? 1/)
 assert.match(editProduct, /product\.target_stock \?\? product\.stock \?\? 1/)
-assert.match(editProduct, /if \(this\.formeditproduct\.track_stock\) \{/)
+assert.match(editProduct, /if \(this\.tracksStock\) \{/)
 
 console.log('product stock fields tests passed')

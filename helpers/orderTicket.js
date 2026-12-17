@@ -57,7 +57,9 @@ const getCustomizationLabel = (choice = {}) => {
   return stepName ? `${stepName} : ${choiceName}` : choiceName
 }
 
+const { weightLabel } = require('./weightedProduct')
 const customizationLines = (item = {}) => {
+  if (item.weight_grams) return [weightLabel(item, 'EUR')]
   const choices = Array.isArray(item.customizationList) ? item.customizationList : []
   if (!choices.some((choice) => choice.selection_path?.length > 1)) {
     return choices.map(getCustomizationLabel).filter(Boolean)

@@ -69,6 +69,7 @@
                     >
                       {{ itm.name }}
                     </div>
+                    <div v-if="itm.weight_grams" class="text-caption">{{ weightLabel(itm) }}</div>
                     <div
                       class="font-weight-bold"
                       style="color: rgba(0, 0, 0, 0.8)"
@@ -99,13 +100,14 @@
                     icon
                     small
                     color="warning"
-                    aria-label="Retirer une unité"
+                    :aria-label="itm.weight_grams ? 'Retirer la pesée' : 'Retirer une unité'"
                     :disabled="deliveryAttemptLocked || orderEditDeliveryLocked"
                     @click="changeQuantity(itemIndex, -1)"
                   >
-                    <v-icon>mdi-minus</v-icon>
+                    <v-icon>{{ itm.weight_grams ? 'mdi-delete-outline' : 'mdi-minus' }}</v-icon>
                   </v-btn>
                   <v-btn
+                    v-if="!itm.weight_grams"
                     class="cart-summary-qty mx-2"
                     style="font-size: x-large"
                     color="success"
@@ -116,6 +118,7 @@
                     {{ itm.qty }}
                   </v-btn>
                   <v-btn
+                    v-if="!itm.weight_grams"
                     icon
                     small
                     color="success"
@@ -819,7 +822,10 @@ export default {
     siteVerifiedProfile() {
       return this.siteCheckoutSession && this.siteProfile?.session === this.siteCheckoutSession ? this.siteProfile.profile : null
     },
-    deliveryContext() { return this.isSiteCheckout || [0, 1, 4, 5].includes(this.access) },
+    deliveryContext() {
+      if ((this.dataCart || []).some(line => line.weight_grams)) return false
+      return this.isSiteCheckout || [0, 1, 4, 5].includes(this.access)
+    },
     isDelivery() { return this.fulfillmentType === 'delivery' },
     canChooseReadyTime() {
       return this.deliveryContext && !this.isOrderEditActive &&
@@ -1615,7 +1621,7 @@ export default {
       if (this.deliveryAttemptLocked || this.orderEditDeliveryLocked) return
       const cart = Array.isArray(this.dataCart) ? this.dataCart : []
       const line = cart[lineIndex]
-      if (!line) return
+      if (!line || (line.weight_grams && delta !== -1)) return
 
       const qty = Number(line.qty || 0) + Number(delta || 0)
       const nextCart = cart

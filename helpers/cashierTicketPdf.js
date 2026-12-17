@@ -5,6 +5,8 @@ const { CARD_TICKET_TITLE, cardTicketLines } = require('./cardTicket')
 
 const safePdfText = value => value == null ? '' : String(value)
 const formatVatRate = value => String(value).replace('.', ',') + ' %'
+const { weightLabel } = require('./weightedProduct')
+
 const renderReceipt = (payload, tickets, size) => {
   const doc = new JSPDF({
     orientation: 'portrait',
@@ -58,6 +60,7 @@ const renderReceipt = (payload, tickets, size) => {
       fontSize: 7.5,
       gap: 3,
     })
+    if (item.weight_grams) write(weightLabel(item), { fontSize: 7.5 })
   })
   receiptDeliveryLines(payload).forEach(lineText => write(lineText, { fontSize: 7.5 }))
   drawLine()

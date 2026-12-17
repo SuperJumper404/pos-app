@@ -1,7 +1,10 @@
 const { parsePrice, roundPrice, formatPrice } = require('./price-functions')
 
+const { weightLabel } = require('./weightedProduct')
+
 const price = {
   methods: {
+    weightLabel,
     parsePrice,
     roundPrice,
     formatPrice,

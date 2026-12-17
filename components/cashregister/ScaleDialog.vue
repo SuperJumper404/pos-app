@@ -1,0 +1,88 @@
+<template>
+  <v-dialog :value="true" max-width="430" aria-labelledby="scale-title" @input="!$event && $emit('close')">
+    <v-card class="se-modal">
+      <v-card-title id="scale-title" class="se-modal-title">
+        <v-icon color="primary" class="mr-2">mdi-scale</v-icon>
+        {{ product ? 'Pesée' : 'Test de la balance' }}
+      </v-card-title>
+      <v-card-text>
+        <div v-if="product" class="d-flex align-center justify-space-between mb-4">
+          <strong class="text-body-1 font-weight-bold">{{ product.name }}</strong>
+          <span class="text-no-wrap ml-2">{{ formatCurrency(product.price) }}/kg</span>
+        </div>
+        <div class="scale-display text-center pa-5">
+          <div class="text-h3 font-weight-bold">
+            {{ measurement.weightGrams == null ? '—' : measurement.weightGrams }} <span class="text-h5">g</span>
+          </div>
+          <div role="status" class="mt-2" :class="{ 'success--text text--darken-2': ready }">
+            <v-icon v-if="ready" small color="success">mdi-check-circle</v-icon>
+            {{ measurement.message }}
+          </div>
+        </div>
+        <div v-if="product" class="d-flex justify-space-between align-center mt-4">
+          <span>Total</span>
+          <strong class="text-h5">{{ amount ? formatCurrency(amount) : '—' }}</strong>
+        </div>
+        <p v-if="product && ready && !amount" class="error--text">Montant inférieur à un centime.</p>
+      </v-card-text>
+      <v-card-actions class="pa-4 pt-0">
+        <v-btn text class="text-none" type="button" @click="$emit('close')">{{ product ? 'Annuler' : 'Fermer' }}</v-btn>
+        <v-spacer />
+        <v-btn v-if="product" color="primary" depressed class="text-none" type="button"
+          :disabled="!ready || !amount" @click="confirm">Ajouter au panier</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+</template>
+
+<script>
+import price from '@/helpers/price'
+import { scalePairing, watchScale } from '@/helpers/scaleConnection'
+import { weighedAmount } from '@/helpers/weightedProduct'
+
+export default {
+  mixins: [price],
+  props: {
+    product: { type: Object, default: null },
+    shopId: { type: [String, Number], required: true },
+  },
+  data: () => ({ measurement: { message: 'Recherche de la balance…' } }),
+  computed: {
+    ready() { return this.measurement.stable === true && this.measurement.weightGrams > 0 },
+    amount() { return this.product ? weighedAmount(this.product.price, this.measurement.weightGrams) : 0 },
+  },
+  async mounted() {
+    try {
+      const pairing = await scalePairing(this.shopId)
+      if (this._isDestroyed) return
+      if (!pairing) {
+        this.measurement = { message: 'Sur ce poste, ouvrez Réglages puis Balance RS232 pour associer SmartPrint.' }
+        return
+      }
+      this.connection = watchScale(pairing, (value) => { this.measurement = value })
+    } catch {
+      this.measurement = { message: 'Impossible de charger la balance. Vérifiez le stockage local du navigateur.' }
+    }
+  },
+  beforeDestroy() {
+    this.connection?.close()
+  },
+  methods: {
+    confirm() {
+      const grams = this.connection?.grams()
+      if (!grams || grams !== this.measurement.weightGrams || !this.amount) return
+      this.connection.close()
+      this.$emit('confirm', grams)
+    },
+  },
+}
+</script>
+
+<style scoped>
+.scale-display {
+  background: var(--se-color-primary-soft, #e8f2ff);
+  border-radius: 12px;
+  color: #173c63;
+  font-variant-numeric: tabular-nums;
+}
+</style>

@@ -53,6 +53,7 @@
                   "
                 >
                   {{ itm.name }}<br />
+                  <div v-if="itm.weight_grams" class="text-caption">{{ weightLabel(itm) }}</div>
                   {{ formatCurrency(itm.subtotal) }}
                 </h6>
 
@@ -121,6 +122,7 @@
               </v-card-text>
               <v-card-text class="d-sm-none d-block">
                 <p class="font-weight-bold">{{ itm.name }}</p>
+                <div v-if="itm.weight_grams" class="text-caption">{{ weightLabel(itm) }}</div>
                 <p>
                   Qty: <b>{{ itm.qty }}</b> item
                 </p>

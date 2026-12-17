@@ -32,6 +32,7 @@ const added = { ...first, step_id: 5, choices: [] }
 
 const editOptions = readComponent('pages/products/edit/_id/index.vue', {
   Loading: {},
+  ProductPricing: {},
   ProductStepConfigurator: {},
   price: {},
   ...customization,
@@ -120,6 +121,7 @@ test('product creation selects shared order by default and submits the selected 
   const options = readComponent('pages/products/newproduct.vue', {
     ProductStepConfigurator: {},
     ProductImageLibraryPicker: {},
+    ProductPricing: {},
     price: {},
     ...customization,
   })

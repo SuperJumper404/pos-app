@@ -189,7 +189,7 @@ export default {
         head: [['QTE', 'PRODUIT', 'PRIX']],
         body: items.map((order) => [
           order.qty.toString(),
-          order.name,
+          order.weight_grams ? `${order.name}\n${this.weightLabel(order)}` : order.name,
           this.formatPrice(order.total),
         ]),
         columnStyles: {

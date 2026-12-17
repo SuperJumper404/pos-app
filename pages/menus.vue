@@ -169,7 +169,7 @@
                           À partir de
                           {{ formatCurrency(items.minimum_commandable_price) }}
                         </span>
-                        <span v-else>{{ formatCurrency(items.price) }}</span>
+                        <span v-else>{{ formatCurrency(items.price) }}{{ items.sale_unit === 'kg' ? '/kg' : '' }}</span>
                       </div>
                       <div
                         v-if="items.customization_available === false"
@@ -319,7 +319,7 @@
                               formatCurrency(items.minimum_commandable_price)
                             }}
                           </span>
-                          <span v-else>{{ formatCurrency(items.price) }}</span>
+                          <span v-else>{{ formatCurrency(items.price) }}{{ items.sale_unit === 'kg' ? '/kg' : '' }}</span>
                         </div>
                         <div
                           v-if="items.customization_available === false"
@@ -408,7 +408,7 @@
                             </span>
                             <span v-else>{{
                               formatCurrency(items.price)
-                            }}</span>
+                            }}{{ items.sale_unit === 'kg' ? '/kg' : '' }}</span>
                           </div>
                           <div
                             v-if="items.customization_available === false"
@@ -475,7 +475,7 @@
                       <span
                         class="mb-2"
                         style="font-weight: bold; font-size: medium"
-                        >{{ formatCurrency(items.price) }}</span
+                        >{{ formatCurrency(items.price) }}{{ items.sale_unit === 'kg' ? '/kg' : '' }}</span
                       >
                     </v-card-text>
                     <v-card-actions>
@@ -623,6 +623,7 @@
                       >
                         {{ itm.name }}
                       </div>
+                      <div v-if="itm.weight_grams" class="text-caption">{{ weightLabel(itm) }}</div>
                       <div class="cart-item-price font-weight-bold">
                         {{ formatCurrency(itm.price) }}
                       </div>
@@ -641,12 +642,14 @@
                       color="warning"
                       small
                       icon
+                      :aria-label="itm.weight_grams ? 'Retirer la pesée' : 'Retirer une unité'"
                       @click="minusBtn(itm, itemIndex)"
                     >
-                      <v-icon>mdi-minus</v-icon>
+                      <v-icon>{{ itm.weight_grams ? 'mdi-delete-outline' : 'mdi-minus' }}</v-icon>
                     </v-btn>
 
                     <v-btn
+                      v-if="!itm.weight_grams"
                       class="cart-qty-btn"
                       color="success"
                       fab
@@ -659,6 +662,7 @@
                     </v-btn>
 
                     <v-btn
+                      v-if="!itm.weight_grams"
                       class="cart-action-btn"
                       outlined
                       color="success"
@@ -898,7 +902,7 @@
             {{ previewItem.description }}
           </div>
           <div class="text-h6 font-weight-bold">
-            {{ formatCurrency(previewItem.price) }}
+            {{ formatCurrency(previewItem.price) }}{{ previewItem.sale_unit === 'kg' ? '/kg' : '' }}
           </div>
         </v-card-text>
 
@@ -1277,9 +1281,9 @@
             </v-btn>
             <v-btn v-if="canUseDeliveryService && !isOrderEditActive" class="express-service-tile text-none"
               :class="{ 'express-service-tile--active': expressIsDelivery }" :color="expressIsDelivery ? 'primary' : 'grey lighten-3'"
-              :dark="expressIsDelivery" :disabled="expressDeliveryUnavailable || expressDeliveryLocked" depressed @click="openExpressDeliveryDialog">
+              :dark="expressIsDelivery" :disabled="expressDeliveryUnavailable || expressDeliveryLocked || containsWeighing" depressed @click="openExpressDeliveryDialog">
               <v-icon class="mb-2">mdi-truck-delivery-outline</v-icon>
-              <span>Livraison<small v-if="expressIsDelivery" class="express-choice-state">Choisi</small></span>
+              <span>Livraison<small v-if="containsWeighing">Indisponible avec une pesée</small><small v-else-if="expressIsDelivery" class="express-choice-state">Choisi</small></span>
             </v-btn>
           </div>
         </v-card-text>
@@ -1292,6 +1296,15 @@
       :phone-profile="clientPhoneResult && clientPhoneResult.customer" :phone-lookup-message="clientPhoneMessage"
       :cart="expressDeliveryDialog || expressIsDelivery ? cartItem : []" :discount="expressDeliveryDiscount" :locked="expressDeliveryLocked"
       @address="expressDeliveryResolution = $event" @quote="expressDeliveryQuote = $event" @ready="expressDeliveryReady = $event" @confirm="confirmExpressDelivery" />
+
+    <ScaleDialog
+      v-if="weighingProduct && canWeigh"
+      :key="expressDeliveryShopId"
+      :product="weighingProduct"
+      :shop-id="expressDeliveryShopId"
+      @close="weighingProduct = null"
+      @confirm="confirmWeighing"
+    />
 
     <v-dialog
       v-model="customizationDialog"
@@ -1348,6 +1361,8 @@ import Loading from '@/components/loading'
 import ProductCustomizationWizard from '@/components/products/ProductCustomizationWizard'
 import PickupReadyTimeSelect from '@/components/orders/PickupReadyTimeSelect.vue'
 import price from '@/helpers/price'
+import { weighedCartLine } from '@/helpers/weightedProduct'
+import { canAccessModule } from '@/helpers/staffRoles'
 import {
   buildCartCustomizationProduct,
   findCartTargetForCheckoutError,
@@ -1383,6 +1398,7 @@ export default {
     PickupReadyTimeSelect,
     DeliveryOrderDialog,
     LoyaltyGiftRequest,
+    ScaleDialog: () => import('@/components/cashregister/ScaleDialog.vue'),
     SplitPaymentDialog: () => import('@/components/cashregister/SplitPaymentDialog.vue'),
   },
   mixins: [price, cashierDelivery, terminalCheckout, phoneLookupMixin, staffLoyaltyMixin],
@@ -1419,6 +1435,7 @@ export default {
     },
   },
   data: () => ({
+    weighingProduct: null,
     customizationDialog: false,
     previewDialog: false,
     previewItem: null,
@@ -1504,10 +1521,21 @@ export default {
     staticURL() {
       return this.$store.get('staticURL').replace(/\/+$/, '')
     },
+    canWeigh() {
+      const user = this.$store.get('users/user') || {}
+      const cashier = Number(user.access) === 1 && canAccessModule(user.access, 'cashregister', user.module_permissions)
+      return user.access != null && (Number(user.access) === 0 || cashier) &&
+        !['service_point', 'customer'].includes(user.session_subject) && this.expressDeliveryShopId > 0 &&
+        !this.isOrderEditActive && !this.expressIsDelivery
+    },
+    containsWeighing() {
+      return this.cartItem.some(line => line.weight_grams)
+    },
     dataProduct() {
       return this.$store
         .get('products/dataProduct')
         .filter((x) => x.archived === 0 && !this.isProductHidden(x))
+        .filter(x => x.sale_unit !== 'kg' || this.canWeigh)
     },
     dataTables() {
       return this.$store.get('servicePoints/items') || []
@@ -2222,6 +2250,21 @@ export default {
         })
       }
     },
+    confirmWeighing(grams) {
+      const product = this.weighingProduct
+      this.weighingProduct = null
+      if (!product || !this.canWeigh || this.expressCartLocked || this.isKitchenClosed) return
+      const current = this.dataProduct.find(item => item.id === product.id)
+      if (!current || current.sale_unit !== 'kg' || this.roundPrice(current.price) !== this.roundPrice(product.price)) {
+        return this.showAlert('Le produit a changé. Relancez la pesée.', 'error')
+      }
+      const line = weighedCartLine(current, grams)
+      if (!line) return
+      this.cartItem = mergeConfiguredCartLine(this.cartItem, line)
+      this.totalPrice()
+      this.indexCart()
+      this.showCartAddFeedback(line)
+    },
     addToCart(params) {
       if (this.expressCartLocked) return
       if (this.isKitchenClosed && !this.isOrderEditActive) {
@@ -2236,6 +2279,14 @@ export default {
 
       if (productTracksStock(params) && Number(params.stock) < 1) {
         this.showAlert('Produit non disponible', 'error')
+        return
+      }
+
+      if (params.sale_unit === 'kg') {
+        if (!this.canWeigh || (params.customization_steps || []).length || productTracksStock(params)) {
+          return this.showAlert('Pesée indisponible pour ce produit ou ce mode de vente.', 'error')
+        }
+        this.weighingProduct = { ...params }
         return
       }
 
@@ -2291,7 +2342,7 @@ export default {
     plusBtn(params, index) {
       if (this.expressCartLocked) return
       const item = this.cartItem[index]
-      if (!item) return
+      if (!item || item.weight_grams) return
 
       const nextQty = Number(item.qty || 0) + 1
       this.cartItem = this.cartItem.map((cartLine, itemIndex) => {

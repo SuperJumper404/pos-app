@@ -58,6 +58,7 @@ async function fetchCatalogSnapshot(axios, token, staticUrl) {
       sortOrder: p.sort_order,
       hidden: enabled(p.is_hidden),
       archived: enabled(p.archived),
+      saleUnit: p.sale_unit || 'unit',
       priceCents,
       minimumPriceCents: cents(p.minimum_commandable_price),
       imageUrl: photo(base, 'imgproducts', p.image),

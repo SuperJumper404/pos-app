@@ -132,6 +132,7 @@ const isKioskProductAvailable = (product = {}) => {
     tracksStock && product.stock != null && Number(product.stock) < 1
 
   return !(
+    product.sale_unit === 'kg' ||
     hidden ||
     archived ||
     outOfStock ||
