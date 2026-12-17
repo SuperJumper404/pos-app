@@ -32,8 +32,15 @@ const listdashboard = {
         },
         {
           icon: 'mdi-shape-plus',
-          title: 'Ajouter un nouvelle catégorie',
+          title: 'Ajouter une catégorie',
           routeName: 'categories-newcategory',
+          isAdmin: false,
+        },
+        {
+          icon: 'mdi-pencil',
+          title: 'Modifier la catégorie',
+          routeName: 'categories-edit-id',
+          hiddenFromMainNavigation: true,
           isAdmin: false,
         },
         {
