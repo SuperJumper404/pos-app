@@ -28,6 +28,7 @@
       <v-card-actions class="pa-4 pt-0">
         <v-btn text class="text-none" type="button" @click="$emit('close')">{{ product ? 'Annuler' : 'Fermer' }}</v-btn>
         <v-spacer />
+        <v-btn v-if="canReweigh" text color="primary" class="text-none mr-1" type="button" @click="reweigh">Repeser</v-btn>
         <v-btn v-if="product" color="primary" depressed class="text-none" type="button"
           :disabled="!ready || !amount" @click="confirm">Ajouter au panier</v-btn>
       </v-card-actions>
@@ -46,7 +47,7 @@ export default {
     product: { type: Object, default: null },
     shopId: { type: [String, Number], required: true },
   },
-  data: () => ({ measurement: { message: 'Recherche de la balance…' } }),
+  data: () => ({ measurement: { message: 'Recherche de la balance…' }, canReweigh: false }),
   computed: {
     ready() { return this.measurement.stable === true && this.measurement.weightGrams > 0 },
     amount() { return this.product ? weighedAmount(this.product.price, this.measurement.weightGrams) : 0 },
@@ -60,6 +61,7 @@ export default {
         return
       }
       this.connection = watchScale(pairing, (value) => { this.measurement = value })
+      this.canReweigh = true
     } catch {
       this.measurement = { message: 'Impossible de charger la balance. Vérifiez le stockage local du navigateur.' }
     }
@@ -68,6 +70,9 @@ export default {
     this.connection?.close()
   },
   methods: {
+    reweigh() {
+      this.connection?.reweigh()
+    },
     confirm() {
       const grams = this.connection?.grams()
       if (!grams || grams !== this.measurement.weightGrams || !this.amount) return
@@ -79,6 +84,10 @@ export default {
 </script>
 
 <style scoped>
+.v-card__actions {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
 .scale-display {
   background: var(--se-color-primary-soft, #e8f2ff);
   border-radius: 12px;

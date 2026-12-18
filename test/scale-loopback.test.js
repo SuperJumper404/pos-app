@@ -27,6 +27,16 @@ test('SmartPrint serial → WebSocket → SmartEat cart and checkout', { skip: !
       this.emit('close')
       callback()
     }
+
+    write(bytes, callback) {
+      this.requests = (this.requests || 0) + 1
+      callback()
+      if (bytes.toString('hex') === '0405') {
+        const weight = this.requests === 1 ? '00336' : '00500'
+        const frame = Buffer.from('\x0202\x1B3\x1B' + weight + '\x1B000000\x1B000000\x03')
+        setImmediate(() => this.emit('data', frame))
+      }
+    }
   }
   const settings = new Map()
   const runtime = createAgentRuntime({
@@ -64,4 +74,20 @@ test('SmartPrint serial → WebSocket → SmartEat cart and checkout', { skip: !
   assert.equal(buildCheckoutItems([item])[0].weight_grams, 350)
   await send('invalid\r\n')
   assert.equal(connection.grams(), null)
+  connection.close()
+
+  await runtime.control('scale:save', { enabled: true, protocol: 'dialog06', path: 'COM2', baudRate: 9600 })
+  const first = once(events, 'capture')
+  const dpcr = watchScale(pairing, (value) => {
+    if (value.capture) events.emit('capture', value)
+  }, BrowserSocket)
+  t.after(() => dpcr.close())
+  assert.equal((await first)[0].weightGrams, 336)
+  assert.equal(dpcr.grams(), 336)
+  const second = once(events, 'capture')
+  dpcr.reweigh()
+  assert.equal(dpcr.grams(), null)
+  assert.equal((await second)[0].weightGrams, 500)
+  assert.equal(dpcr.grams(), 500)
+  assert.equal(port.requests, 2)
 })

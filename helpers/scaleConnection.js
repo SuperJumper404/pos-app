@@ -3,6 +3,7 @@ const { validGrams } = require('./weightedProduct')
 
 const SCALE_ID = 'balance-1'
 const FRESH_MS = 2500
+const CAPTURE_MS = 15000
 const hex = bytes => Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('')
 const utf8 = text => new TextEncoder().encode(text)
 const validHex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
@@ -100,7 +101,7 @@ function watchScale({ host, key }, update, Socket = WebSocket, now = Date.now) {
           const clientNonce = hex(crypto.getRandomValues(new Uint8Array(16)))
           session = `${frame.nonce}:${clientNonce}`
           const proof = hex(await crypto.subtle.sign('HMAC', key, utf8(session)))
-          if (socket === ws) ws.send(JSON.stringify({ action: 'scale.subscribe', scaleId: SCALE_ID, clientNonce, proof }))
+          if (socket === ws) ws.send(JSON.stringify({ action: 'scale.subscribe', scaleId: SCALE_ID, clientNonce, proof, capture: true }))
           return
         }
         clearTimeout(deadline)
@@ -117,19 +118,27 @@ function watchScale({ host, key }, update, Socket = WebSocket, now = Date.now) {
             typeof stable !== 'boolean' || !Number.isSafeInteger(seq) || seq <= lastSeq ||
             !(weightGrams === 0 || validGrams(weightGrams)) || !validHex(signature)) throw new Error('Mesure incorrecte')
         lastSeq = seq
-        const signed = utf8(`${session}:${seq}:${weightGrams}:${stable ? 1 : 0}`)
+        const capture = frame.capture === true
+        const signed = utf8(`${session}:${seq}:${weightGrams}:${stable ? 1 : 0}${capture ? ':capture' : ''}`)
         const bytes = Uint8Array.from(signature.match(/../g), pair => parseInt(pair, 16))
         const authentic = await crypto.subtle.verify('HMAC', key, bytes, signed)
         if (socket !== ws || current !== version) return
         if (!authentic) throw new Error('Signature incorrecte')
         delay = 1000
         clearTimeout(expiry)
-        const remaining = FRESH_MS - (now() - received)
-        const stale = () => clear('Mesure expirée. En attente d’un nouveau poids…')
+        const validity = capture ? CAPTURE_MS : FRESH_MS
+        const remaining = validity - (now() - received)
+        const stale = () => clear(capture ? 'Pesée expirée. Appuyez sur Repeser.' : 'Mesure expirée. En attente d’un nouveau poids…')
         if (remaining <= 0) return stale()
-        reading = { weightGrams, stable, received, version: current }
+        reading = { weightGrams, stable, received, validity, version: current }
         expiry = setTimeout(stale, remaining)
-        update({ weightGrams, stable, message: !stable ? 'Poids instable' : weightGrams ? 'Poids stable' : 'Posez le produit sur la balance.' })
+        let message = !stable ? 'Poids instable' : weightGrams ? 'Poids stable' : 'Posez le produit sur la balance.'
+        if (capture) {
+          if (!stable) message = 'Moins de 40 g. Ajustez la quantité puis appuyez sur Repeser.'
+          else if (!weightGrams) message = 'Posez le produit puis appuyez sur Repeser.'
+          else message = 'Poids relevé. Si la quantité change, appuyez sur Repeser.'
+        }
+        update({ weightGrams, stable, message, capture })
       } catch {
         if (socket === ws) fail('Mesure non vérifiable. Contrôlez la balance et l’appairage.')
       }
@@ -137,10 +146,16 @@ function watchScale({ host, key }, update, Socket = WebSocket, now = Date.now) {
   }
   connect()
   return {
+    reweigh() {
+      if (stopped) return
+      clearTimeout(retry)
+      disconnect()
+      connect()
+    },
     grams() {
       if (!socket || socket.readyState !== 1 || !reading?.stable || reading.version !== version) return null
       const age = now() - reading.received
-      return age >= 0 && age < FRESH_MS && validGrams(reading.weightGrams) ? reading.weightGrams : null
+      return age >= 0 && age < reading.validity && validGrams(reading.weightGrams) ? reading.weightGrams : null
     },
     close() {
       stopped = true

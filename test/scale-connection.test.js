@@ -11,6 +11,48 @@ const secret = 'a1'.repeat(32)
 const sign = message => createHmac('sha256', secret).update(message).digest('hex')
 const product = { id: 8, name: 'Salade', price: '19.99', sale_unit: 'kg' }
 
+test('only a signed single capture lasts 15 seconds, reweighing invalidates the previous reading', async (t) => {
+  const pairing = await createPairing('127.0.0.1', secret)
+  let socket, proof, state
+  let clock = 0
+  class Socket {
+    constructor () { socket = this; this.readyState = 1 }
+    send (text) { proof = JSON.parse(text) }
+    close () { this.readyState = 3 }
+  }
+  const client = watchScale(pairing, (value) => { state = value }, Socket, () => clock)
+  t.after(() => client.close())
+  const emit = data => socket.onmessage({ data: JSON.stringify(data) })
+  const nonce = 'b'.repeat(64)
+  const capture = async (weight, stable, signed = true) => {
+    await emit({ event: 'scale.challenge', nonce })
+    assert.equal(proof.capture, true)
+    const body = [nonce, proof.clientNonce, 1, weight, Number(stable)]
+    if (signed) body.push('capture')
+    await emit({ event: 'scale.weight', seq: 1, scaleId: 'balance-1', connected: true,
+      stable, weightGrams: weight, capture: true, signature: sign(body.join(':')) })
+  }
+  await capture(336, true)
+  clock = 5000
+  assert.equal(client.grams(), 336)
+  assert.equal(state.capture, true)
+  const old = socket
+  client.reweigh()
+  assert.equal(old.readyState, 3)
+  assert.equal(client.grams(), null)
+  await capture(6, false)
+  assert.equal(client.grams(), null)
+  assert.match(state.message, /40 g/)
+  client.reweigh()
+  await capture(500, true)
+  clock += 15000
+  assert.equal(client.grams(), null)
+  client.reweigh()
+  await capture(500, true, false)
+  assert.equal(client.grams(), null)
+  assert.match(state.message, /non vérifiable/)
+})
+
 test('round to cents per weighing, reject invalid values and preserve ordinary unit pricing', () => {
   assert.equal(weighedAmount(1.01, 500), 0.51)
   assert.equal(weighedAmount(20, 350), 7)
