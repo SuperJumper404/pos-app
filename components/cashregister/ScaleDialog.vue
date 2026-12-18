@@ -11,10 +11,10 @@
           <span class="text-no-wrap ml-2">{{ formatCurrency(product.price) }}/kg</span>
         </div>
         <div class="scale-display text-center pa-5">
-          <div class="text-h3 font-weight-bold">
+          <div class="text-h3 font-weight-bold" :class="{ 'scale-previous': measurement.moving || (measurement.pending && !measurement.automatic) }">
             {{ measurement.weightGrams == null ? '—' : measurement.weightGrams }} <span class="text-h5">g</span>
           </div>
-          <div role="status" class="mt-2" :class="{ 'success--text text--darken-2': ready }">
+          <div role="status" class="mt-2 scale-status" :class="{ 'success--text text--darken-2': ready }">
             <v-icon v-if="ready" small color="success">mdi-check-circle</v-icon>
             {{ measurement.message }}
           </div>
@@ -33,9 +33,9 @@
       <v-card-actions class="pa-4 pt-0">
         <v-btn text class="text-none" type="button" @click="$emit('close')">{{ product ? 'Annuler' : 'Fermer' }}</v-btn>
         <v-spacer />
-        <v-btn v-if="canReweigh" text color="primary" class="text-none mr-1" type="button" @click="reweigh">{{ measurement.testUrl ? 'Réessayer' : 'Repeser' }}</v-btn>
+        <v-btn v-if="canReweigh" :disabled="measurement.pending && !measurement.automatic" text color="primary" class="text-none mr-1" type="button" @click="reweigh">{{ measurement.testUrl ? 'Réessayer' : 'Repeser' }}</v-btn>
         <v-btn v-if="product" color="primary" depressed class="text-none" type="button"
-          :disabled="!ready || !amount" @click="confirm">Ajouter au panier</v-btn>
+          :disabled="!ready || !amount" :loading="!!confirming" @click="confirm">Ajouter au panier</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
@@ -52,7 +52,7 @@ export default {
     product: { type: Object, default: null },
     shopId: { type: [String, Number], required: true },
   },
-  data: () => ({ measurement: { message: 'Recherche de la balance…' }, canReweigh: false }),
+  data: () => ({ measurement: { message: 'Recherche de la balance…' }, canReweigh: false, confirming: null }),
   computed: {
     ready() { return this.measurement.stable === true && this.measurement.weightGrams > 0 },
     amount() { return this.product ? weighedAmount(this.product.price, this.measurement.weightGrams) : 0 },
@@ -65,7 +65,8 @@ export default {
         this.measurement = { message: 'Sur ce poste, ouvrez Réglages puis Balance RS232 pour associer SmartPrint.' }
         return
       }
-      this.connection = watchScale(pairing, (value) => { this.measurement = value })
+      const options = { ...pairing, shopId: this.shopId, follow: true }
+      this.connection = watchScale(options, this.onMeasurement)
       this.canReweigh = true
     } catch {
       this.measurement = { message: 'Impossible de charger la balance. Vérifiez le stockage local du navigateur.' }
@@ -75,13 +76,33 @@ export default {
     this.connection?.close()
   },
   methods: {
+    onMeasurement(value) {
+      if (value.moving) {
+        this.confirming = null
+        this.measurement = { ...value, weightGrams: this.measurement.weightGrams }
+        return
+      }
+      if (value.automatic && this.measurement.moving) return
+      if (value.automatic && this.measurement.tracking) {
+        this.measurement = { ...this.measurement, pending: true, automatic: true }
+        return
+      }
+      const requested = this.confirming
+      this.confirming = null
+      this.measurement = value
+      if (requested && requested === value.weightGrams && value.stable) this.confirm()
+    },
     reweigh() {
       this.connection?.reweigh()
     },
     confirm() {
+      if (this.measurement.automatic) {
+        this.confirming = this.measurement.weightGrams
+        return
+      }
       const grams = this.connection?.grams()
       if (!grams || grams !== this.measurement.weightGrams || !this.amount) return
-      this.connection.close()
+      this.connection.close(true)
       this.$emit('confirm', grams)
     },
   },
@@ -99,4 +120,6 @@ export default {
   color: #173c63;
   font-variant-numeric: tabular-nums;
 }
+.scale-status { min-height: 3em; }
+.scale-previous { opacity: 0.55; }
 </style>

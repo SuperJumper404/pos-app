@@ -48,8 +48,10 @@ test('SmartPrint serial → WebSocket → SmartEat cart and checkout', { skip: !
   const { publicPort } = await runtime.start()
   await runtime.control('scale:save', { enabled: true, path: 'COM30', baudRate: 9600 })
   const pairing = await createPairing('127.0.0.1', await runtime.control('scale:key'))
+  let connections = 0
   class BrowserSocket extends WebSocket {
     constructor(url) {
+      connections++
       super(url.replace(':8989/', ':' + publicPort + '/'), { origin: 'https://caisse.smarteat.fr' })
     }
   }
@@ -77,8 +79,10 @@ test('SmartPrint serial → WebSocket → SmartEat cart and checkout', { skip: !
   connection.close()
 
   await runtime.control('scale:save', { enabled: true, protocol: 'dialog06', path: 'COM2', baudRate: 9600 })
+  const before = connections
   const first = once(events, 'capture')
-  const dpcr = watchScale(pairing, (value) => {
+  const checkout = { ...pairing, shopId: 7 }
+  const dpcr = watchScale(checkout, (value) => {
     if (value.capture) events.emit('capture', value)
   }, BrowserSocket)
   t.after(() => dpcr.close())
@@ -86,8 +90,20 @@ test('SmartPrint serial → WebSocket → SmartEat cart and checkout', { skip: !
   assert.equal(dpcr.grams(), 336)
   const second = once(events, 'capture')
   dpcr.reweigh()
+  dpcr.reweigh()
   assert.equal(dpcr.grams(), null)
   assert.equal((await second)[0].weightGrams, 500)
   assert.equal(dpcr.grams(), 500)
   assert.equal(port.requests, 2)
+  dpcr.close(true)
+  const next = once(events, 'capture')
+  const another = watchScale(checkout, (value) => {
+    if (value.capture) events.emit('capture', value)
+  }, BrowserSocket)
+  t.after(() => another.close())
+  assert.equal(another.grams(), null)
+  await next
+  assert.equal(another.grams(), 500)
+  assert.equal(port.requests, 3)
+  assert.equal(connections - before, 1)
 })

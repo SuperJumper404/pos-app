@@ -58,7 +58,7 @@ test('an immediate browser rejection and a SmartPrint pairing error have distinc
   assert.equal(state.testUrl, undefined)
 })
 
-test('only a signed single capture lasts 15 seconds, reweighing invalidates the previous reading', async (t) => {
+test('a signed capture lasts 6 seconds and older servers still reconnect to reweigh', async (t) => {
   const pairing = await createPairing('127.0.0.1', secret)
   let socket, proof, state
   let clock = 0
@@ -92,12 +92,96 @@ test('only a signed single capture lasts 15 seconds, reweighing invalidates the 
   assert.match(state.message, /40 g/)
   client.reweigh()
   await capture(500, true)
-  clock += 15000
+  clock += 6000
   assert.equal(client.grams(), null)
   client.reweigh()
   await capture(500, true, false)
   assert.equal(client.grams(), null)
   assert.match(state.message, /non vérifiable/)
+})
+
+test('checkout tracks changes briefly without overlapping reads or polling an empty plate', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const pairing = await createPairing('127.0.0.1', secret)
+  const requests = []
+  let socket, state, sent
+  class Socket {
+    constructor () { socket = this; this.readyState = 1 }
+    send (text) { requests.push(JSON.parse(text)); sent?.() }
+    close () { this.readyState = 3 }
+  }
+  const client = watchScale({ ...pairing, follow: true }, value => { state = value }, Socket)
+  t.after(() => client.close())
+  const emit = data => socket.onmessage({ data: JSON.stringify(data) })
+  const nonce = 'b'.repeat(64)
+  const capture = async weight => {
+    const turn = requests.length - 1
+    const prefix = nonce + ':' + requests[turn].clientNonce + (turn ? ':' + turn : '')
+    assert.equal(requests[turn].proof, sign(prefix))
+    await emit({ event: 'scale.weight', seq: 1, scaleId: 'balance-1', connected: true,
+      stable: true, weightGrams: weight, capture: true, signature: sign(prefix + ':1:' + weight + ':1:capture') })
+  }
+  await emit({ event: 'scale.challenge', nonce, reweigh: true })
+  await capture(336)
+  assert.equal(client.grams(), 336)
+  assert.equal(state.tracking, true)
+  const tick = ms => t.mock.timers.tick(ms)
+  const next = () => new Promise(resolve => { sent = resolve; tick(450) })
+  await next()
+  assert.equal(requests.length, 2)
+  assert.equal(client.grams(), null)
+  assert.equal(state.weightGrams, 336)
+  await emit({ event: 'scale.status', pending: true })
+  tick(500)
+  assert.equal(requests.length, 2)
+  await capture(500)
+  assert.equal(client.grams(), 500)
+  await next()
+  await capture(0)
+  tick(10000)
+  assert.equal(requests.length, 3)
+  assert.equal(client.grams(), null)
+  await client.reweigh()
+  await emit({ event: 'scale.status', moving: true, message: 'Instable' })
+  await next()
+  for (let i = 1; i <= 12; i++) {
+    await capture(600)
+    if (i < 12) await next()
+  }
+  assert.equal(state.tracking, true)
+  await next()
+  await capture(600)
+  assert.equal(state.tracking, false)
+  const count = requests.length
+  tick(20000)
+  assert.equal(requests.length, count)
+  assert.equal(client.grams(), null)
+})
+
+test('a checkout click during a refresh is honoured only when the new stable weight matches', () => {
+  const { component } = require('./helpers/vue-component')('components/cashregister/ScaleDialog.vue', { price: {} })
+  const added = []
+  const vm = {
+    ...component.data(), ...component.methods, amount: 4,
+    connection: { grams: () => vm.measurement.weightGrams, close: () => {} },
+    $emit: (event, grams) => added.push([event, grams]),
+  }
+  const weight = weightGrams => vm.onMeasurement({ weightGrams, stable: true, tracking: true })
+  weight(336)
+  vm.onMeasurement({ moving: true })
+  assert.equal(vm.measurement.weightGrams, 336)
+  assert.ok(!vm.measurement.stable)
+  weight(336)
+  vm.onMeasurement({ pending: true, automatic: true })
+  assert.equal(vm.measurement.weightGrams, 336)
+  vm.confirm()
+  weight(500)
+  assert.deepEqual(added, [])
+  vm.onMeasurement({ pending: true, automatic: true })
+  vm.confirm()
+  assert.deepEqual(added, [])
+  weight(500)
+  assert.deepEqual(added, [['confirm', 500]])
 })
 
 test('round to cents per weighing, reject invalid values and preserve ordinary unit pricing', () => {
