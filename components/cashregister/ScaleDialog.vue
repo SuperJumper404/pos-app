@@ -19,6 +19,11 @@
             {{ measurement.message }}
           </div>
         </div>
+        <div v-if="measurement.testUrl" class="mt-4">
+          <a :href="measurement.testUrl" target="_blank" rel="noopener noreferrer">Tester l’accès au PC SmartPrint</a>
+          <p class="mt-2 mb-0">Si le test ne répond pas, vérifiez l’adresse IP, le service Windows et le pare-feu de la caisse.</p>
+          <p class="mt-2 mb-0">Si le test indique « ok », vérifiez que la balance est activée dans SmartPrint et que le navigateur autorise le réseau local.</p>
+        </div>
         <div v-if="product" class="d-flex justify-space-between align-center mt-4">
           <span>Total</span>
           <strong class="text-h5">{{ amount ? formatCurrency(amount) : '—' }}</strong>
@@ -28,7 +33,7 @@
       <v-card-actions class="pa-4 pt-0">
         <v-btn text class="text-none" type="button" @click="$emit('close')">{{ product ? 'Annuler' : 'Fermer' }}</v-btn>
         <v-spacer />
-        <v-btn v-if="canReweigh" text color="primary" class="text-none mr-1" type="button" @click="reweigh">Repeser</v-btn>
+        <v-btn v-if="canReweigh" text color="primary" class="text-none mr-1" type="button" @click="reweigh">{{ measurement.testUrl ? 'Réessayer' : 'Repeser' }}</v-btn>
         <v-btn v-if="product" color="primary" depressed class="text-none" type="button"
           :disabled="!ready || !amount" @click="confirm">Ajouter au panier</v-btn>
       </v-card-actions>

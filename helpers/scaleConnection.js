@@ -42,14 +42,13 @@ function scalePairing(shopId, value) {
 }
 
 function watchScale({ host, key }, update, Socket = WebSocket, now = Date.now) {
-  let socket, retry, deadline, expiry, reading
+  let socket, deadline, expiry, reading
   let version = 0
   let stopped = false
-  let delay = 1000
-  const clear = (message) => {
+  const clear = (message, testUrl) => {
     clearTimeout(expiry)
     reading = null
-    update({ message })
+    update(testUrl ? { message, testUrl } : { message })
   }
   function disconnect() {
     clearTimeout(deadline)
@@ -57,11 +56,9 @@ function watchScale({ host, key }, update, Socket = WebSocket, now = Date.now) {
     socket = null
     if (previous) previous.close()
   }
-  function reconnect() {
+  function networkFailure(message) {
     disconnect()
-    clear('SmartPrint inaccessible. Vérifiez la balance et l’autorisation du réseau local. Nouvelle tentative…')
-    retry = setTimeout(connect, delay)
-    delay = Math.min(delay * 2, 10000)
+    clear(message, `http://${host}:8989/test`)
   }
   function connect() {
     if (stopped) return
@@ -74,7 +71,7 @@ function watchScale({ host, key }, update, Socket = WebSocket, now = Date.now) {
     try {
       ws = socket = new Socket(`ws://${host}:8989/ws`)
     } catch {
-      clear('Accès au réseau local refusé. Vérifiez les autorisations du navigateur.')
+      networkFailure('Connexion refusée par le navigateur. Vérifiez l’autorisation d’accès au réseau local.')
       return
     }
     let session
@@ -83,11 +80,23 @@ function watchScale({ host, key }, update, Socket = WebSocket, now = Date.now) {
       disconnect()
       clear(message)
     }
-    deadline = setTimeout(reconnect, 8000)
+    // Let the browser finish the local network permission prompt. Only a
+    // deliberate retry should initiate another connection (and weighing).
+    deadline = setTimeout(() => {
+      if (socket === ws) networkFailure(`Aucune réponse de SmartPrint sur ${host}:8989.`)
+    }, 30000)
+    ws.onopen = () => {
+      if (socket !== ws) return
+      clearTimeout(deadline)
+      deadline = setTimeout(() => {
+        if (socket === ws) networkFailure('SmartPrint a ouvert la connexion mais ne répond pas à l’appairage.')
+      }, 8000)
+    }
     ws.onclose = ({ code }) => {
       if (socket !== ws) return
       if (code === 4403) fail('Clé refusée. Vérifiez l’appairage dans les réglages.')
-      else reconnect()
+      else if (session) networkFailure('Connexion à SmartPrint interrompue. La pesée a été annulée.')
+      else networkFailure(`Connexion impossible à SmartPrint sur ${host}:8989.`)
     }
     ws.onmessage = async ({ data }) => {
       if (socket !== ws) return
@@ -124,7 +133,6 @@ function watchScale({ host, key }, update, Socket = WebSocket, now = Date.now) {
         const authentic = await crypto.subtle.verify('HMAC', key, bytes, signed)
         if (socket !== ws || current !== version) return
         if (!authentic) throw new Error('Signature incorrecte')
-        delay = 1000
         clearTimeout(expiry)
         const validity = capture ? CAPTURE_MS : FRESH_MS
         const remaining = validity - (now() - received)
@@ -148,7 +156,6 @@ function watchScale({ host, key }, update, Socket = WebSocket, now = Date.now) {
   return {
     reweigh() {
       if (stopped) return
-      clearTimeout(retry)
       disconnect()
       connect()
     },
@@ -159,7 +166,6 @@ function watchScale({ host, key }, update, Socket = WebSocket, now = Date.now) {
     },
     close() {
       stopped = true
-      clearTimeout(retry)
       clearTimeout(expiry)
       disconnect()
     },

@@ -11,6 +11,53 @@ const secret = 'a1'.repeat(32)
 const sign = message => createHmac('sha256', secret).update(message).digest('hex')
 const product = { id: 8, name: 'Salade', price: '19.99', sale_unit: 'kg' }
 
+test('a LAN timeout ends the attempt without polling and offers an explicit retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const sockets = []
+  class Socket {
+    constructor () { sockets.push(this) }
+    close () { this.onclose({ code: 1006 }) }
+  }
+  let state
+  const pairing = await createPairing('192.168.1.43', secret)
+  const client = watchScale(pairing, (value) => { state = value }, Socket)
+  t.after(() => client.close())
+  t.mock.timers.tick(8000)
+  t.mock.timers.tick(60000)
+  assert.equal(sockets.length, 1)
+  assert.equal(client.grams(), null)
+  assert.equal(state.testUrl, 'http://192.168.1.43:8989/test')
+  assert.match(state.message, /192\.168\.1\.43:8989/)
+  client.reweigh()
+  assert.equal(sockets.length, 2)
+  assert.equal(state.testUrl, undefined)
+  sockets[1].onclose({ code: 1006 })
+  t.mock.timers.tick(60000)
+  assert.equal(sockets.length, 2)
+  assert.equal(state.testUrl, 'http://192.168.1.43:8989/test')
+})
+
+test('an immediate browser rejection and a SmartPrint pairing error have distinct guidance', async (t) => {
+  const pairing = await createPairing('192.168.1.43', secret)
+  let state, socket
+  const update = value => { state = value }
+  class Refused {
+    constructor () { throw new Error('SecurityError') }
+  }
+  watchScale(pairing, update, Refused).close()
+  assert.match(state.message, /navigateur/)
+  assert.equal(state.testUrl, 'http://192.168.1.43:8989/test')
+  class Socket {
+    constructor () { socket = this }
+    close () {}
+  }
+  const client = watchScale(pairing, update, Socket)
+  t.after(() => client.close())
+  socket.onclose({ code: 4403 })
+  assert.match(state.message, /appairage/)
+  assert.equal(state.testUrl, undefined)
+})
+
 test('only a signed single capture lasts 15 seconds, reweighing invalidates the previous reading', async (t) => {
   const pairing = await createPairing('127.0.0.1', secret)
   let socket, proof, state
